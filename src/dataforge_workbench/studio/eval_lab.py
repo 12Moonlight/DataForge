@@ -41,7 +41,7 @@ _SPEECH_RULE_METRICS: dict[str, _SpeechMetric] = {"max_wer": "wer", "max_cer": "
 _SPEECH_MAX_UNITS = {"wer": _MAX_WORDS, "cer": _MAX_TEXT_CHARS}
 EVAL_RUBRIC_RULE_KINDS = frozenset({
     "exact_match", "contains", "not_contains", "regex", "json_valid",
-    "json_schema", "min_length", "max_length", "token_overlap", "word_count", *_SPEECH_RULE_METRICS,
+    "json_keys_present", "json_schema", "min_length", "max_length", "token_overlap", "word_count", *_SPEECH_RULE_METRICS,
 })
 MAX_RULES = 50
 MAX_SAMPLES = 500
@@ -253,7 +253,8 @@ class EvalRubricRule(_EvalContract):
         _number(self.weight, "weight", low=0)
         if self.target is not None:
             limit = MAX_REGEX_CHARS if self.kind == "regex" else MAX_SAMPLE_CHARS
-            _text(self.target, "target", optional=True, max_chars=limit)
+            field = "json_keys_present target" if self.kind == "json_keys_present" else "target"
+            _text(self.target, field, optional=True, max_chars=limit)
         if self.schema is not None and not isinstance(self.schema, dict):
             raise _invalid("schema")
         if self.kind in _SPEECH_RULE_METRICS:
@@ -774,6 +775,28 @@ def _length_threshold(rule: EvalRubricRule) -> float:
     return threshold
 
 
+_INVALID_KEY_CHAR = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+
+
+def _json_keys_present_target(rule: EvalRubricRule) -> list[str]:
+    target = rule.target
+    if not target or len(target) > MAX_SAMPLE_CHARS or _INVALID_KEY_CHAR.search(target):
+        raise _invalid("json_keys_present target")
+    target = target.strip()
+    if target.startswith("["):
+        valid, keys = _strict_json(target)
+        if not valid or not isinstance(keys, list):
+            raise _invalid("json_keys_present target")
+    else:
+        keys = [item.strip() for item in target.split(",", 128)]
+    if not 1 <= len(keys) <= 128 or any(
+        not isinstance(key, str) or len(key) > 256 or not key.strip() or _INVALID_KEY_CHAR.search(key)
+        for key in keys
+    ) or len(set(keys)) != len(keys):
+        raise _invalid("json_keys_present target")
+    return keys
+
+
 def _word_count_range(rule: EvalRubricRule) -> tuple[int, int]:
     """Read an inclusive min..max target, e.g. '20..50'."""
     target = rule.target or ""
@@ -791,7 +814,7 @@ def _word_count_range(rule: EvalRubricRule) -> tuple[int, int]:
 def _grade_rule(
     rule: EvalRubricRule,
     sample: EvalSampleScore,
-    operand: re.Pattern[str] | float | tuple[int, int] | None,
+    operand: re.Pattern[str] | float | tuple[int, int] | list[str] | None,
     parsed_json: tuple[bool, Any],
     schema_budget: SchemaWorkBudget | None = None,
 ) -> tuple[float, bool, str]:
@@ -825,10 +848,18 @@ def _grade_rule(
     elif kind == "regex":
         assert isinstance(operand, re.Pattern)
         passed = operand.search(output) is not None
-    elif kind in {"json_valid", "json_schema"}:
+    elif kind in {"json_valid", "json_schema", "json_keys_present"}:
         valid, value = parsed_json
         if not valid:
             return 0.0, False, "Output is not strict JSON"
+        if kind == "json_keys_present":
+            if not isinstance(value, dict):
+                return 0.0, False, "Output JSON is not an object"
+            assert isinstance(operand, list)
+            missing = [key for key in operand if key not in value]
+            if missing:
+                return 0.0, False, f"Missing JSON keys: {', '.join(missing)}"
+            return 1.0, True, "All expected JSON keys present"
         passed = kind == "json_valid" or (
             rule.schema is not None and _matches_schema(value, rule.schema, schema_budget)
         )
@@ -975,7 +1006,7 @@ def grade_rubric_suite(
     regex_rule_count = sum(rule.kind == "regex" for rule in rules)
     per_eval_cap = max(25_000, _MAX_SUITE_REGEX_WORK // max(1, len(samples) * regex_rule_count))
     remaining_work = _MAX_SUITE_REGEX_WORK
-    operands: dict[str, re.Pattern[str] | float | tuple[int, int]] = {}
+    operands: dict[str, re.Pattern[str] | float | tuple[int, int] | list[str]] = {}
     for rule in rules:
         if rule.kind == "regex":
             pattern, work = _compile_regex(
@@ -987,6 +1018,8 @@ def grade_rubric_suite(
             operands[rule.rule_id] = _length_threshold(rule)
         elif rule.kind == "word_count":
             operands[rule.rule_id] = _word_count_range(rule)
+        elif rule.kind == "json_keys_present":
+            operands[rule.rule_id] = _json_keys_present_target(rule)
         elif rule.kind == "json_schema":
             _check_schema(rule.schema)
     try:
@@ -994,7 +1027,7 @@ def grade_rubric_suite(
     except (TypeError, ValueError, RecursionError):
         raise _invalid("request JSON") from None
     speech_scores, expectation_results, speech_metrics = _speech_suite(request.samples, samples, rules, rule_metrics)
-    need_json = any(rule.kind in {"json_valid", "json_schema"} for rule in rules)
+    need_json = any(rule.kind in {"json_valid", "json_schema", "json_keys_present"} for rule in rules)
     active_schema_budget = schema_budget if schema_budget is not None else SchemaWorkBudget()
     scale = max(rule.weight for rule in rules) or 1.0
     weights = [rule.weight / scale for rule in rules]

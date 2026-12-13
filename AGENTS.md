@@ -10,7 +10,7 @@ DataForge exposes four interfaces over the same workspace SQLite state and conte
 
 | Interface | Best Used For | Structured Output / Control |
 | :--- | :--- | :--- |
-| **Fast Synchronized CLI (`dforge` · `dataforge.live.v1`)** | **Primary AI agent interface** covering all **77 RPC methods** via Desktop Live IPC (or `--headless` bundled sidecar): workspace, ingest, jobs, datasets, review, search, export, Model Studio, Eval Lab, diagnostics, and plugins | Single-line compact JSON (`-c`), on-demand `schema`, filters (`--fields`, `--limit`, `--max-bytes`, `--summary`), guardrails (`--dry-run`, `--yes`), async `--wait`, `$steps[i]` batch chaining, semantic exit codes |
+| **Fast Synchronized CLI (`dforge` · `dataforge.live.v1`)** | **Primary AI agent interface** covering all **91 Live IPC RPCs** (`92` incl. sidecar `shutdown`) via Desktop Live IPC (or `--headless` bundled sidecar): workspace, ingest, jobs, datasets, review, search, export, Model Studio, Eval Lab, diagnostics, and plugins | Single-line compact JSON (`-c`), on-demand `schema`, filters (`--fields`, `--limit`, `--max-bytes`, `--summary`), guardrails (`--dry-run`, `--yes`), async `--wait`, `$steps[i]` batch chaining, semantic exit codes |
 | **Python CLI (`dataforge`)** | Offline single-node pipeline execution, `tool` dispatcher, and `dataforge live` LiveClient wrapper | Append `--json` (or `--compact` under `dataforge live`) for machine-readable output |
 | **Python API (`dataforge_workbench.studio.service.StudioService`)** | Direct in-process Python automation (`execution_mode="local"`, SFT `.jsonl/.csv/.tsv` import, `weights_*`, `vector_*`, `adapter_compare`, `model_export`) | Returns structured Python `dict[str, Any]` |
 | **Desktop App (`DataForge.app`)** | Interactive workspace onboarding, human review queue (`Review`), visual weight/neuron heatmaps, browser-based Google OAuth login, built-in CLI terminal overlay | Tauri v2 UI + Live IPC TCP bridge (`dataforge.live.v1`) backed by pure-stdlib `dataforge-sidecar` |
@@ -50,7 +50,7 @@ DataForge exposes four interfaces over the same workspace SQLite state and conte
 5. **CLI Flag Boundary & Pure-CLI v2 Guardrails:**
    - **Never dump full schemas or guess payloads:** Use `dforge -c schema <method|ns>` (on-demand) before calling unfamiliar RPCs, and pass `--fields` / `--limit` / `--max-bytes` / `--summary` to minimize token usage.
    - **Preview & explicit confirmation:** Pass `--dry-run` to validate and preview mutating RPCs without writing state. The 9 destructive / owner-confirmed RPCs (`plugin.remove`, `plugin.developer_mode.set`, `plugin.repository.install`, `plugin.capability.install`, `plugin.trust_revision`, `studio.weights.stream_bake`, `studio.colab.disconnect`, `studio.pairs.delete`, `diagnostics.fix_safe`) fail closed with exit code `10` (`DF_CONFIRM_REQUIRED`) unless `-y` / `--yes` is passed.
-   - **Local & full-RPC parity:** `dforge studio` / `dforge eval` (via Desktop Live IPC or `--headless`), `StudioService`, and Desktop UI expose all **77 RPC methods** including `execution_mode="local"`, `"local_mlx"`, `"ssh_remote"`, SSH/HF Hub operations, SFT/pairs import, weight surgery, vector inspection/editing, adapter comparison, and GGUF/HF export. Only the legacy offline Python CLI subcommands (`dataforge studio finetune|steer-extract|steer-compare`) are restricted to `colab_api` or `notebook_fallback`; always pass `--json` on standalone `dataforge` calls.
+   - **Local & full-RPC parity:** `dforge studio` / `dforge eval` (via Desktop Live IPC or `--headless`), `StudioService`, and Desktop UI expose all **91 Live IPC RPC methods** including `execution_mode="local"`, `"local_mlx"`, `"ssh_remote"`, SSH/HF Hub operations, SFT/pairs import, weight surgery, vector inspection/editing, adapter comparison, and GGUF/HF export. Only the legacy offline Python CLI subcommands (`dataforge studio finetune|steer-extract|steer-compare`) are restricted to `colab_api` or `notebook_fallback`; always pass `--json` on standalone `dataforge` calls.
 
 ---
 
@@ -179,10 +179,10 @@ DataForge Desktop uses a **VS Code × Google Colab Hybrid** layout:
 
 ### 6.1 Zero-Guess Discovery
 - `dforge -c agent-brief` — Compact (~350 tokens) quick-reference for AI agents.
-- `dforge -c schema` — Compact index of all **77 RPC methods**, routes, and shortcut availability (does **not** dump parameter lists).
+- `dforge -c schema` — Compact index of all **91 Live IPC RPC methods** (`92` incl. `shutdown`), routes, and shortcut availability (does **not** dump parameter lists).
 - `dforge -c schema <namespace>` — Detailed specs for one namespace (e.g., `dforge -c schema review`).
 - `dforge -c schema <method>` — Single-method contract (`params`, `mutates`, `destructive`, `example`, e.g., `dforge -c schema studio.finetune.launch`).
-- Pass `--full` only when the full 77-method parameter catalog is strictly needed.
+- Pass `--full` only when the full 92-method parameter catalog is strictly needed.
 
 ### 6.2 Global Flags (Output Compression, Routing, Safety, Async Wait)
 - **Output:** `-j`/`--json`, `-c`/`--compact` (single-line compact JSON), `--fields <a,b.c>` (dot-path projection), `--limit <N>` (`N >= 1`), `--max-bytes <N>` (`N >= 64`), `--summary` (collapse arrays to counts + 3-item previews).
@@ -190,7 +190,7 @@ DataForge Desktop uses a **VS Code × Google Colab Hybrid** layout:
 - **Guardrails:** `--dry-run` (validate params & return normalized preview without mutating state), `-y`/`--yes` (required confirmation for the destructive / owner-confirmed RPCs: `plugin.remove`, `plugin.developer_mode.set`, `plugin.repository.install`, `plugin.capability.install`, `plugin.trust_revision`, `studio.weights.stream_bake`, `studio.colab.disconnect`, `studio.pairs.delete`, `diagnostics.fix_safe`).
 - **Async Wait:** `--wait`, `--interval-ms <N>` (default `1500`, `>= 10`), `--timeout <S>` (`>= 1`; also sets `timeout_s` on `studio cell`). While polling, NDJSON events (`wait.started`, `wait.tick`) stream to `stderr` so `stdout` stays a single valid JSON object.
 
-### 6.3 Complete 77/77 Shortcut Families
+### 6.3 Complete 91/91 Live Shortcut Families
 - **Live Sync & Shell:** `status|st`, `ws open|init|check` (`ws init --headless`), `go <ROUTE>`, `ui state|split|follow|toast`, `gpu on|off|toggle`, `watch|w`, `install-cli`, `completions <zsh|bash|fish>`
 - **Data Pipeline:** `src ingest|url-inspect|url-ingest|profiles`, `job ls|submit|status|cancel|resume|retry|wait`, `ds ls|search|get|rename|page`, `rev ls|get|accept|reject|edit`, `find`, `exp prepare|run`
 - **Model Studio & Eval Lab:** `studio|s overview|local|colab|colab-config|colab-login|specs|cell|disconnect|nb|pairs|pairs-add|pairs-del|pairs-from-ds|pairs-import|ft|extract|steer|compare-adapter|export|weights|weights-edit|bake|vector|vector-edit|runs|wait|cancel` and `eval runs|wait|steer|adapter|export|weights|vector`

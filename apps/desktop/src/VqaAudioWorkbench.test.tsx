@@ -172,11 +172,11 @@ describe("VqaAudioWorkbench", () => {
 });
 
 describe("Eval Lab multimodal rubric", () => {
-  it("offers all twelve rules and sends word ranges and speech normalization with model output", async () => {
+  it("offers all thirteen rules and sends word ranges and speech normalization with model output", async () => {
     render(<LanguageProvider><EvalLabV4Panel runs={[]} /></LanguageProvider>);
     const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Rule type" });
     expect(Array.from(select.options, ({ value }) => value)).toEqual([
-      "exact_match", "contains", "not_contains", "regex", "json_valid", "json_schema",
+      "exact_match", "contains", "not_contains", "regex", "json_valid", "json_schema", "json_keys_present",
       "min_length", "max_length", "token_overlap", "word_count", "max_wer", "max_cer",
     ]);
     fireEvent.change(select, { target: { value: "word_count" } });

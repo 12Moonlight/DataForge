@@ -15,7 +15,7 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 
 [Đọc báo cáo ngay trên GitHub](docs/CASE_STUDIES.md#sample) · [Tải HTML để mở ngoại tuyến](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/docs/assets/forge-impact.html) · [Chạy ví dụ](examples/case_studies/README.md)
 
-[Bản phát hành](https://github.com/rikkurea-boop/DataForge/releases) · [Lộ trình (`ROADMAP.md`)](docs/ROADMAP.md) · [Hướng dẫn MCP](docs/mcp.md) · [Thảo luận (`Discussions`)](https://github.com/rikkurea-boop/DataForge/discussions) · [Kiến trúc hệ thống](docs/ARCHITECTURE.md) · [Hướng dẫn build Desktop](docs/DESKTOP_RELEASE.md) · [Hướng dẫn cho AI Agent](AGENTS.md)
+[Bản phát hành](https://github.com/rikkurea-boop/DataForge/releases) · [Lộ trình (`ROADMAP.md`)](docs/ROADMAP.md) · [Hướng dẫn MCP](docs/mcp.md) · [Thảo luận (`Discussions`)](https://github.com/rikkurea-boop/DataForge/discussions) · [Ổn định & Hợp đồng](docs/STABILITY.md) · [Ma trận hỗ trợ](docs/SUPPORT_MATRIX.md) · [Hướng dẫn build Desktop](docs/DESKTOP_RELEASE.md) · [Hướng dẫn cho AI Agent](AGENTS.md)
 
 <p align="center">
   <picture>
@@ -38,7 +38,7 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 
 ## Tính năng chính
 
-Các nhãn dưới đây mô tả mức sẵn sàng của từng thao tác trong bản 0.7.x. Giao diện lập trình vẫn có thể thay đổi trước 1.0.
+Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.0.0`. Các giao diện CLI, Live IPC, MCP và schema `.v1` được khóa theo chính sách SemVer tại [`docs/STABILITY.md`](docs/STABILITY.md).
 
 | Mức | Phạm vi | Cách sử dụng |
 | --- | --- | --- |
@@ -75,15 +75,15 @@ Các framework lớn từ cộng đồng đã làm rất tốt bài toán huấn
 
 ### Ứng dụng Desktop (macOS, Windows & Linux)
 
-Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v0.7.1`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v0.7.1) (hoặc tự build từ mã nguồn):
+Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v1.0.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.0.0) (hoặc tự build từ mã nguồn):
 
 | Nền tảng | Kiến trúc | Bộ cài / Tải trực tiếp | Lưu ý lần chạy đầu |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_0.7.1_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.1/DataForge_0.7.1_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_0.7.1_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.1/DataForge_0.7.1_x64-setup.exe) · [`DataForge_0.7.1_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.1/DataForge_0.7.1_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_0.7.1_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.1/DataForge_0.7.1_amd64.deb) · [`DataForge_0.7.1_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.1/DataForge_0.7.1_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_0.7.1_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.0.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.0.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_x64-setup.exe) · [`DataForge_1.0.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.0.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_amd64.deb) · [`DataForge_1.0.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.0.0_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
 
-Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.1/SHA256SUMS.txt). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
+Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
 
 ### CLI & Gói Python (`dataforge-workbench`)
 
@@ -193,7 +193,8 @@ npm run build:release
 - [Bộ dữ liệu mẫu chạy thử (`examples/`)](examples/README.md) — Tệp văn bản, SFT JSONL và cặp steering mẫu
 - [Hướng dẫn vận hành cho AI Agent (`AGENTS.md`)](AGENTS.md) — Chỉ dẫn từng tab trên Desktop, lệnh CLI `--json`, API `StudioService` và xử lý mã lỗi
 - [Hướng dẫn máy chủ MCP (`docs/mcp.md`)](docs/mcp.md) — Kết nối Claude Desktop, Cursor, Antigravity, VS Code hoặc Codex qua `dforge mcp`
-- [Kiến trúc & Tài liệu kỹ thuật](docs/ARCHITECTURE.md)
+- [Chính sách ổn định & Khóa hợp đồng SemVer (`docs/STABILITY.md`)](docs/STABILITY.md)
+- [Ma trận hỗ trợ phần cứng & hệ điều hành (`docs/SUPPORT_MATRIX.md`)](docs/SUPPORT_MATRIX.md)
 - [Hướng dẫn build & phát hành Desktop đa nền tảng](docs/DESKTOP_RELEASE.md)
 - [Lộ trình công khai (`ROADMAP.md`)](docs/ROADMAP.md) · [Thảo luận cộng đồng (`Discussions`)](https://github.com/rikkurea-boop/DataForge/discussions)
 - [Nhật ký thay đổi (`CHANGELOG.md`)](CHANGELOG.md) · [Đóng góp (`CONTRIBUTING.md`)](CONTRIBUTING.md) · [Quy tắc ứng xử (`CODE_OF_CONDUCT.md`)](CODE_OF_CONDUCT.md) · [Chính sách bảo mật (`SECURITY.md`)](SECURITY.md)

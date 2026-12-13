@@ -259,6 +259,9 @@ import sys
 import zipfile
 from pathlib import Path
 
+# Keep trust_remote_code=False airtight on transformers>=5.x by blocking Hub kernel code execution.
+os.environ["USE_HUB_KERNELS"] = "0"
+
 CONFIG = json.loads({cfg_json!r})
 AUTO_INSTALL = {bool(auto_install)!r}
 

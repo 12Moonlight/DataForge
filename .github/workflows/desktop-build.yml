@@ -174,12 +174,16 @@ jobs:
                   stdout=subprocess.PIPE,
                   stderr=subprocess.PIPE,
               )
+              expected_version = json.loads(
+                  Path("apps/desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8")
+              )["version"]
               send(proc, {"protocol": "dataforge.desktop.v1", "type": "hello"})
               ready = recv(proc)
-              if ready.get("type") != "ready":
-                  fail_with_diagnostics(proc, f"unexpected handshake reply: {ready!r}")
+              if ready.get("type") != "ready" or ready.get("dataforge_version") != expected_version:
+                  fail_with_diagnostics(proc, f"unexpected handshake reply: {ready!r} (expected {expected_version!r})")
 
               for method, payload in [
+                  ("health.ping", {}),
                   ("workspace.init", {"workspace": str(ws)}),
                   ("source.ingest_file", {"workspace": str(ws), "source": str(sample)}),
                   ("shutdown", {}),
@@ -198,6 +202,8 @@ jobs:
                   resp = recv(proc)
                   if resp.get("id") != req_id or resp.get("ok") is not True:
                       fail_with_diagnostics(proc, f"request {method} failed: {resp!r}")
+                  if method == "health.ping" and (resp.get("result") or {}).get("dataforge_version") != expected_version:
+                      fail_with_diagnostics(proc, f"health.ping version mismatch: {resp!r} (expected {expected_version!r})")
 
               rc = proc.wait(timeout=15)
               if rc != 0:

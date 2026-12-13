@@ -10,7 +10,7 @@ entrypoint = "builtin.web_content"
 capabilities = ["source.url.inspect", "source.url.web", "extract.text"]
 permissions = ["network", "plugin_storage"]
 platforms = ["macos-arm64"]
-dataforge_compatibility = ">=0.1.0,<1.0.0"
+dataforge_compatibility = ">=0.1.0,<2.0.0"
 source = "builtin"
 revision = "builtin:1.0.0"
 dependencies = []

@@ -27,11 +27,24 @@ jobs:
           enable-cache: false
       - name: Build and smoke-test the distributions
         run: |
+          PYPROJECT_VER="$(python3 -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')"
           uv build
-          test -f dist/dataforge_workbench-*.whl
-          test -f dist/dataforge_workbench-*.tar.gz
+          whl_path=(dist/dataforge_workbench-*.whl)
+          sdist_path=(dist/dataforge_workbench-*.tar.gz)
+          test -f "${whl_path[0]}"
+          test -f "${sdist_path[0]}"
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            tag_ver="${GITHUB_REF_NAME#v}"
+            test "$PYPROJECT_VER" = "$tag_ver"
+          fi
           uv venv "$RUNNER_TEMP/pypi-smoke"
-          uv pip install --python "$RUNNER_TEMP/pypi-smoke/bin/python" dist/dataforge_workbench-*.whl
+          uv pip install --python "$RUNNER_TEMP/pypi-smoke/bin/python" "${whl_path[0]}"
+          INSTALLED_VER="$("$RUNNER_TEMP/pypi-smoke/bin/python" -c 'import importlib.metadata; print(importlib.metadata.version("dataforge-workbench"))')"
+          test "$INSTALLED_VER" = "$PYPROJECT_VER"
+          case "${sdist_path[0]}" in
+            *"-${PYPROJECT_VER}.tar.gz") ;;
+            *) echo "::error::sdist filename ${sdist_path[0]} does not match version ${PYPROJECT_VER}"; exit 1 ;;
+          esac
           "$RUNNER_TEMP/pypi-smoke/bin/dforge" --help
           "$RUNNER_TEMP/pypi-smoke/bin/python" -c "import dataforge_workbench"
       - name: Generate distribution checksums

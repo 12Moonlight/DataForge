@@ -1,0 +1,823 @@
+{
+  "command_count": 22,
+  "commands": [
+    {
+      "name": "artifacts",
+      "options": [
+        "--artifact-root",
+        "--json",
+        "--no-live",
+        "--run",
+        "--state-db",
+        "--workspace"
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "cache",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "explain",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "dataset",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "resume",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--run",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "retry",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--run",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "run",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--pair-manifest",
+            "--profile",
+            "--record-artifact",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "verify",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "diagnose",
+      "options": [
+        "--artifact-root",
+        "--json",
+        "--no-live",
+        "--run",
+        "--state-db",
+        "--workspace"
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "doctor",
+      "options": [
+        "--artifact-root",
+        "--asr-device",
+        "--asr-model",
+        "--compute-type",
+        "--docling-artifacts",
+        "--document-policy",
+        "--documents",
+        "--ffmpeg",
+        "--ffprobe",
+        "--fix",
+        "--json",
+        "--media",
+        "--no-live",
+        "--state-db",
+        "--teachers",
+        "--workspace"
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "export",
+      "options": [
+        "--artifact-root",
+        "--json",
+        "--no-live",
+        "--output",
+        "--run",
+        "--state-db",
+        "--workspace"
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "hf",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "cancel",
+          "options": [
+            "--cleanup-partial",
+            "--json",
+            "--no-live",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "downloads",
+          "options": [
+            "--json",
+            "--no-live",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "tree",
+          "options": [
+            "--json",
+            "--kind",
+            "--no-live",
+            "--ram-mb",
+            "--revision",
+            "--unified",
+            "--vram-mb",
+            "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "impact",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "compare",
+          "options": [
+            "--json",
+            "--min-samples",
+            "--no-live",
+            "--release-artifact-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "eval-ingest",
+          "options": [
+            "--json",
+            "--metric",
+            "--no-live",
+            "--platform",
+            "--split",
+            "--threshold",
+            "--train-digests",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "eval-run",
+          "options": [
+            "--batch-size",
+            "--json",
+            "--limit",
+            "--metric",
+            "--model",
+            "--model-args",
+            "--no-live",
+            "--output",
+            "--split",
+            "--tasks",
+            "--threshold",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "gate",
+          "options": [
+            "--allow-contamination-unknown",
+            "--allow-report-only",
+            "--json",
+            "--max-pass-to-fail",
+            "--max-regression-rate",
+            "--min-pass-rate",
+            "--min-samples",
+            "--no-live",
+            "--release-artifact-id",
+            "--workspace",
+            "--xray-baseline",
+            "--xray-candidate"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "import",
+          "options": [
+            "--base-id",
+            "--family",
+            "--json",
+            "--kind",
+            "--no-live",
+            "--strict-pin",
+            "--trainer",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "list",
+          "options": [
+            "--json",
+            "--no-live",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "report",
+          "options": [
+            "--allow-contamination-unknown",
+            "--allow-report-only",
+            "--json",
+            "--max-pass-to-fail",
+            "--max-regression-rate",
+            "--min-pass-rate",
+            "--min-samples",
+            "--no-live",
+            "--output-dir",
+            "--release-artifact-id",
+            "--stem",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "sweep",
+          "options": [
+            "--disabled",
+            "--json",
+            "--no-live",
+            "--scales",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "xray",
+          "options": [
+            "--baseline",
+            "--json",
+            "--no-live",
+            "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "init",
+      "options": [
+        "--artifact-root",
+        "--json",
+        "--no-live",
+        "--state-db",
+        "--workspace"
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "inspect",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "artifact",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "run",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "stage",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "live",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "batch",
+          "options": [
+            "--actor",
+            "--compact",
+            "--dry-run",
+            "--file",
+            "--stop-on-error",
+            "--ws",
+            "--yes",
+            "-y"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "completions",
+          "options": [],
+          "subcommands": []
+        },
+        {
+          "name": "go",
+          "options": [
+            "--actor",
+            "--compact",
+            "--query",
+            "--split"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "gpu",
+          "options": [
+            "--actor",
+            "--compact",
+            "--no-follow",
+            "--target"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "rpc",
+          "options": [
+            "--actor",
+            "--compact",
+            "--dry-run",
+            "--no-follow",
+            "--ws",
+            "--yes",
+            "-y"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "schema",
+          "options": [
+            "--compact",
+            "--full"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "status",
+          "options": [
+            "--compact"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "watch",
+          "options": [],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "multiworker",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "cancel",
+          "options": [
+            "--artifact-root",
+            "--job",
+            "--json",
+            "--no-live",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "recover",
+          "options": [
+            "--artifact-root",
+            "--job",
+            "--json",
+            "--no-live",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "run",
+          "options": [
+            "--artifact-root",
+            "--job",
+            "--json",
+            "--max-tasks",
+            "--no-live",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "status",
+          "options": [
+            "--artifact-root",
+            "--job",
+            "--json",
+            "--no-live",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "submit-replacement",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--review-id",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "submit-source",
+          "options": [
+            "--artifact-root",
+            "--asr-device",
+            "--asr-language",
+            "--asr-model",
+            "--compute-type",
+            "--docling-artifacts",
+            "--document-policy",
+            "--ffmpeg",
+            "--ffprobe",
+            "--json",
+            "--materialization",
+            "--no-live",
+            "--profile",
+            "--source-language",
+            "--state-db",
+            "--target-language",
+            "--teacher",
+            "--teacher-memory-mb",
+            "--teacher-model-id",
+            "--teacher-model-root",
+            "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "qa",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "inspect",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "resume",
+      "options": [
+        "--artifact-root",
+        "--asr-device",
+        "--asr-language",
+        "--asr-model",
+        "--compute-type",
+        "--docling-artifacts",
+        "--document-policy",
+        "--ffmpeg",
+        "--ffprobe",
+        "--json",
+        "--no-live",
+        "--profile",
+        "--run",
+        "--source-language",
+        "--state-db",
+        "--target-language",
+        "--teacher",
+        "--teacher-memory-mb",
+        "--teacher-model-id",
+        "--teacher-model-root",
+        "--workspace"
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "retry",
+      "options": [
+        "--artifact-root",
+        "--asr-device",
+        "--asr-language",
+        "--asr-model",
+        "--compute-type",
+        "--docling-artifacts",
+        "--document-policy",
+        "--ffmpeg",
+        "--ffprobe",
+        "--json",
+        "--no-live",
+        "--profile",
+        "--run",
+        "--source-language",
+        "--state-db",
+        "--target-language",
+        "--teacher",
+        "--teacher-memory-mb",
+        "--teacher-model-id",
+        "--teacher-model-root",
+        "--workspace"
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "run",
+      "options": [
+        "--artifact-root",
+        "--asr-device",
+        "--asr-language",
+        "--asr-model",
+        "--compute-type",
+        "--docling-artifacts",
+        "--document-policy",
+        "--ffmpeg",
+        "--ffprobe",
+        "--json",
+        "--no-live",
+        "--profile",
+        "--source",
+        "--source-language",
+        "--state-db",
+        "--target-language",
+        "--teacher",
+        "--teacher-memory-mb",
+        "--teacher-model-id",
+        "--teacher-model-root",
+        "--workspace"
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "state",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "explain",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--stage-index",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "options": [
+        "--artifact-root",
+        "--json",
+        "--no-live",
+        "--run",
+        "--state-db",
+        "--workspace"
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "studio",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "colab-login",
+          "options": [
+            "--client-id",
+            "--client-id-file",
+            "--client-secret",
+            "--json",
+            "--no-browser",
+            "--no-live",
+            "--timeout",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "colab-status",
+          "options": [
+            "--json",
+            "--no-live",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "finetune",
+          "options": [
+            "--base-model",
+            "--epochs",
+            "--execution-mode",
+            "--json",
+            "--learning-rate",
+            "--lora-r",
+            "--manifest",
+            "--no-live",
+            "--runtime-spec",
+            "--vaccine-vector-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "overview",
+          "options": [
+            "--json",
+            "--no-live",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "pairs-add",
+          "options": [
+            "--json",
+            "--negative",
+            "--no-live",
+            "--positive",
+            "--prompt",
+            "--trait",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "pairs-list",
+          "options": [
+            "--json",
+            "--no-live",
+            "--trait",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "steer-compare",
+          "options": [
+            "--alpha",
+            "--bake-mode",
+            "--execution-mode",
+            "--json",
+            "--no-live",
+            "--prompt",
+            "--vector-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "steer-extract",
+          "options": [
+            "--base-model",
+            "--execution-mode",
+            "--json",
+            "--layer-fraction",
+            "--no-live",
+            "--runtime-spec",
+            "--trait",
+            "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "teacher",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "cache-explain",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "status",
+          "options": [
+            "--artifact-root",
+            "--json",
+            "--no-live",
+            "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "tool",
+      "options": [
+        "--request-json",
+        "--workspace"
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "verify",
+      "options": [
+        "--all",
+        "--artifact",
+        "--artifact-root",
+        "--json",
+        "--no-live",
+        "--run",
+        "--state-db",
+        "--workspace"
+      ],
+      "subcommands": []
+    }
+  ],
+  "desktop_native_commands": [
+    "mcp"
+  ],
+  "entry_points": [
+    "dataforge",
+    "dataforge-workbench",
+    "dforge"
+  ],
+  "root_options": [
+    "--artifact-root",
+    "--state-db"
+  ],
+  "schema_version": "dataforge.contracts.cli_commands.v1"
+}

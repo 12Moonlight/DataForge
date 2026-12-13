@@ -436,7 +436,10 @@ import tempfile
 import unicodedata
 from contextlib import ExitStack, contextmanager
 from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path, PureWindowsPath, PureWindowsPath
+from pathlib import Path, PureWindowsPath
+
+# Keep trust_remote_code=False airtight on transformers>=5.x by blocking Hub kernel code execution.
+os.environ["USE_HUB_KERNELS"] = "0"
 
 SAMPLE_RATE = 16_000
 

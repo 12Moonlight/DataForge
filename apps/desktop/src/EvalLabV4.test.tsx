@@ -195,6 +195,32 @@ describe("EvalLabV4Panel", () => {
     await waitFor(() => expect(invokeMock.mock.calls.filter(([command]) => command === "studio_eval_results_list")).toHaveLength(2));
   });
 
+  it.each(["status, score", '["status", "score"]'])("validates and sends required JSON keys %s", async (target) => {
+    const copy = evalV4Strings("en");
+    invokeMock.mockImplementation(async (command: string) => command === "studio_eval_run_rubric" ? suite : { results: [] });
+    render(panel());
+    fireEvent.click(screen.getByRole("button", { name: copy.loadTemplate }));
+    fireEvent.change(screen.getByLabelText(copy.ruleKind), { target: { value: "json_keys_present" } });
+    expect(screen.queryByLabelText(copy.caseSensitive)).not.toBeInTheDocument();
+    const input = screen.getByLabelText(copy.jsonKeysTarget);
+    const run = screen.getByRole("button", { name: copy.runEval });
+    const tooManyKeys = Array.from({ length: 129 }, (_, idx) => `k${idx}`).join(", ");
+    const overlongKey = "k".repeat(257);
+    for (const value of ["", " , ", "[", "[]", '["status", " "]', '["status", 1]', "status, status", '["dup", "dup"]', tooManyKeys, overlongKey, "bad\u0000key"]) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.click(run);
+      expect(screen.getByRole("alert")).toHaveTextContent(copy.missingJsonKeysTarget);
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    }
+    expect(invokeMock).not.toHaveBeenCalledWith("studio_eval_run_rubric", expect.anything());
+    fireEvent.change(input, { target: { value: target } });
+    fireEvent.click(run);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("studio_eval_run_rubric", expect.objectContaining({
+      rubric: expect.objectContaining({ rules: [{ rule_id: "rule-1", kind: "json_keys_present", weight: 1, target }] }),
+    })));
+  });
+
   it("sends edited rules, JSON Lines samples and an explicit adapter path", async () => {
     invokeMock.mockImplementation(async (command: string) => command === "studio_eval_run_rubric" ? suite : { results: [] });
     render(panel());

@@ -155,7 +155,7 @@ function DiffTable({ result, copy }: { result: ExperimentDiffResult; copy: Copy 
   </>;
 }
 
-const ruleKinds = ["exact_match", "contains", "not_contains", "regex", "json_valid", "json_schema",
+const ruleKinds = ["exact_match", "contains", "not_contains", "regex", "json_valid", "json_schema", "json_keys_present",
   "min_length", "max_length", "token_overlap", "word_count", "max_wer", "max_cer"] as const satisfies readonly EvalRubricRule["kind"][];
 const normalizationProfiles = ["legacy_v1", "strict_unicode_v1", "vi_asr_v1"] as const;
 const presets = {
@@ -223,6 +223,35 @@ function parseSamples(text: string): Record<string, unknown>[] | "tooManySamples
   return items;
 }
 
+const INVALID_JSON_KEY_CHAR = /[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/;
+
+function validJsonKeysTarget(target: string): boolean {
+  const trimmed = target.trim();
+  if (!trimmed || trimmed.length > 65_536 || INVALID_JSON_KEY_CHAR.test(target)) {
+    return false;
+  }
+  try {
+    const isJsonList = trimmed.startsWith("[");
+    const keys: unknown = isJsonList
+      ? JSON.parse(trimmed)
+      : trimmed.split(",").map((item) => item.trim());
+    if (!Array.isArray(keys) || keys.length < 1 || keys.length > 128) {
+      return false;
+    }
+    const seen = new Set<string>();
+    for (const key of keys) {
+      if (typeof key !== "string" || key.length > 256 || !key.trim() || INVALID_JSON_KEY_CHAR.test(key)) {
+        return false;
+      }
+      if (seen.has(key)) return false;
+      seen.add(key);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function buildRubric(drafts: RuleDraft[], passThreshold: string, name: string):
   Omit<EvalRubricSpec, "rubric_id"> | EvalV4StringKey {
   if (drafts.length > 50) return "tooManyRules";
@@ -254,7 +283,10 @@ function buildRubric(drafts: RuleDraft[], passThreshold: string, name: string):
       return "invalidNumbers";
     }
     const rule: EvalRubricRule = { rule_id: rule_id.trim(), kind, weight: numericWeight };
-    if (hasTarget(kind)) {
+    if (kind === "json_keys_present") {
+      if (!validJsonKeysTarget(target.trim())) return "missingJsonKeysTarget";
+      rule.target = target.trim();
+    } else if (hasTarget(kind)) {
       if (target) rule.target = target;
       rule.case_sensitive = case_sensitive;
     }
@@ -466,8 +498,10 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
           <input type="number" min="0" step="any" value={rule.weight} disabled={locked}
             onChange={(event) => updateRule(rule.key, { weight: event.currentTarget.value })} />
         </label>
-        {hasTarget(rule.kind) && <label className="studio-field">{copy.target}
-          <input value={rule.target} disabled={locked} onChange={(event) => updateRule(rule.key, { target: event.currentTarget.value })} />
+        {(hasTarget(rule.kind) || rule.kind === "json_keys_present") && <label className="studio-field">
+          {rule.kind === "json_keys_present" ? copy.jsonKeysTarget : copy.target}
+          <input placeholder={rule.kind === "json_keys_present" ? copy.jsonKeysPlaceholder : undefined}
+            value={rule.target} disabled={locked} onChange={(event) => updateRule(rule.key, { target: event.currentTarget.value })} />
         </label>}
         {hasThreshold(rule.kind) && <label className="studio-field">{isSpeechRule(rule.kind) ? copy.speechThreshold : copy.threshold}
           <input type="number" min="0" max={isSpeechRule(rule.kind) ? 2 : undefined} step="any" value={rule.threshold} disabled={locked}

@@ -1,0 +1,94 @@
+{
+  "enums": {
+    "artifact_kinds": [
+      "gguf_export",
+      "hf_checkpoint",
+      "hf_merged_export",
+      "peft_lora_adapter"
+    ],
+    "bundle_modalities": [
+      "audio_stt",
+      "text",
+      "vlm"
+    ],
+    "bundle_splits": [
+      "train",
+      "val",
+      "test"
+    ],
+    "comparison_statuses": [
+      "COMPARABLE",
+      "CONTAMINATION_UNKNOWN",
+      "INCONCLUSIVE",
+      "NOT_COMPARABLE",
+      "STALE"
+    ],
+    "contamination_statuses": [
+      "CLEAN",
+      "CONTAMINATED",
+      "CONTAMINATION_UNKNOWN"
+    ],
+    "eval_rubric_rule_kinds": [
+      "contains",
+      "exact_match",
+      "json_keys_present",
+      "json_schema",
+      "json_valid",
+      "max_cer",
+      "max_length",
+      "max_wer",
+      "min_length",
+      "not_contains",
+      "regex",
+      "token_overlap",
+      "word_count"
+    ],
+    "gate_exit_codes": {
+      "FAIL": 1,
+      "INCONCLUSIVE": 2,
+      "PASS": 0
+    },
+    "gate_verdicts": [
+      "FAIL",
+      "INCONCLUSIVE",
+      "PASS"
+    ],
+    "model_families": [
+      "text_llm",
+      "vlm",
+      "whisper_asr"
+    ],
+    "trainer_sources": [
+      "axolotl",
+      "dataforge",
+      "generic_hf",
+      "llama_factory",
+      "peft",
+      "trl",
+      "unknown",
+      "unsloth"
+    ],
+    "verification_tiers": [
+      "REPORT_ONLY_UNVERIFIED",
+      "VERIFIED_HARNESS",
+      "VERIFIED_LOCAL"
+    ]
+  },
+  "protocols": {
+    "desktop_sidecar": "dataforge.desktop.v1",
+    "live_ipc": "dataforge.live.v1",
+    "plugin": "dataforge.plugin.v1",
+    "tools_api": "dataforge.tools.v1"
+  },
+  "schema_version": "dataforge.contracts.schemas.v1",
+  "schemas": {
+    "impact_artifact": "dataforge.impact.artifact.v1",
+    "impact_comparison": "dataforge.impact.comparison.v1",
+    "impact_eval_run": "dataforge.impact.eval_run.v1",
+    "impact_gate": "dataforge.impact.gate.v1",
+    "impact_lora_sweep": "dataforge.impact.lora_sweep.v1",
+    "impact_report": "dataforge.impact.report.v1",
+    "multimodal_bundle": "dataforge.multimodal.bundle.v1",
+    "training_preset": "dataforge.training_preset.v1"
+  }
+}

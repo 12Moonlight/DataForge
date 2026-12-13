@@ -211,15 +211,19 @@ def test_required_containment_cannot_be_disabled_by_environment(tmp_path, monkey
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX preexec hook")
-def test_local_reports_enforced_only_after_successful_child_setup(tmp_path, monkeypatch):
+@pytest.mark.parametrize("allow_network", [True, False])
+def test_local_reports_enforced_only_after_successful_child_setup(tmp_path, monkeypatch, allow_network):
     monkeypatch.setattr(sandbox.sys, "platform", "linux")
     monkeypatch.delenv("DATAFORGE_SANDBOX_MODE", raising=False)
     monkeypatch.setattr(sandbox, "apply_linux_landlock", lambda *a, **kw: True)
+    monkeypatch.setattr(sandbox, "_isolate_linux_network", lambda: True)
     result = run_local_script(
         script="print('sandbox-test')", uploads=[], work_dir=tmp_path / "run",
         python_executable=sys.executable, workspace_dir=tmp_path, timeout_s=15,
+        allow_network=allow_network,
     )
     assert result["sandbox"]["enforced"] is True
+    assert result["sandbox"]["network_isolated"] is (not allow_network)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX preexec hook")

@@ -9,21 +9,27 @@ import difflib
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = REPO_ROOT / "src"
 PROTOCOL_PY = REPO_ROOT / "src" / "dataforge_workbench" / "desktop" / "protocol.py"
 ERRORS_PY = REPO_ROOT / "src" / "dataforge_workbench" / "desktop" / "errors.py"
 MAIN_PY = REPO_ROOT / "src" / "dataforge_workbench" / "desktop" / "__main__.py"
 CATALOG_PY = REPO_ROOT / "src" / "dataforge_workbench" / "diagnostics" / "catalog.py"
+PYPROJECT_TOML = REPO_ROOT / "pyproject.toml"
 LIVE_IPC_RS = REPO_ROOT / "apps" / "desktop" / "src-tauri" / "src" / "live_ipc.rs"
+CLI_FAST_RS = REPO_ROOT / "apps" / "desktop" / "src-tauri" / "src" / "cli_fast.rs"
 MCP_RS = REPO_ROOT / "apps" / "desktop" / "src-tauri" / "src" / "mcp.rs"
 
 CONTRACTS_DIR = REPO_ROOT / "contracts"
 METHODS_JSON = CONTRACTS_DIR / "live" / "methods.json"
 MCP_TOOLS_JSON = CONTRACTS_DIR / "mcp" / "tools.json"
 ERROR_CODES_JSON = CONTRACTS_DIR / "errors" / "codes.json"
+CLI_COMMANDS_JSON = CONTRACTS_DIR / "cli" / "commands.json"
+SCHEMAS_JSON = CONTRACTS_DIR / "schemas" / "manifests.json"
 
 CONTROL_LANE_METHODS = frozenset(
     {
@@ -183,6 +189,112 @@ def _extract_protocol_error_codes() -> dict[str, Any]:
     }
 
 
+def _inspect_argparse_node(parser: argparse.ArgumentParser) -> dict[str, Any]:
+    options: set[str] = set()
+    subcommands: list[dict[str, Any]] = []
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for name, subparser in sorted(action.choices.items()):
+                subcommands.append({"name": name, **_inspect_argparse_node(subparser)})
+        else:
+            for opt in action.option_strings:
+                if opt not in ("-h", "--help"):
+                    options.add(opt)
+    return {
+        "options": sorted(options),
+        "subcommands": subcommands,
+    }
+
+
+def _extract_cli_commands() -> dict[str, Any]:
+    if str(SRC_DIR) not in sys.path:
+        sys.path.insert(0, str(SRC_DIR))
+    from dataforge_workbench.cli.parser import _build_parser
+
+    pyproject_doc = tomllib.loads(PYPROJECT_TOML.read_text(encoding="utf-8"))
+    scripts = pyproject_doc.get("project", {}).get("scripts", {})
+    entry_points = sorted(str(name) for name in scripts)
+
+    cli_fast_text = CLI_FAST_RS.read_text(encoding="utf-8")
+    if '"mcp" => crate::mcp::run_mcp_cli' not in cli_fast_text:
+        raise ValueError(f"Expected 'mcp' dispatch handler missing from {CLI_FAST_RS}")
+
+    root = _inspect_argparse_node(_build_parser())
+    top_commands = root["subcommands"]
+    return {
+        "schema_version": "dataforge.contracts.cli_commands.v1",
+        "entry_points": entry_points,
+        "desktop_native_commands": ["mcp"],
+        "root_options": root["options"],
+        "command_count": len(top_commands),
+        "commands": top_commands,
+    }
+
+
+def _extract_schemas_contract() -> dict[str, Any]:
+    if str(SRC_DIR) not in sys.path:
+        sys.path.insert(0, str(SRC_DIR))
+    from dataforge_workbench.cli.live_client import LIVE_PROTOCOL
+    from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION
+    from dataforge_workbench.impact.gate import _EXIT_CODES, IMPACT_GATE_SCHEMA
+    from dataforge_workbench.impact.models import (
+        ARTIFACT_KINDS,
+        COMPARISON_STATUSES,
+        CONTAMINATION_STATUSES,
+        GATE_VERDICTS,
+        IMPACT_ARTIFACT_SCHEMA,
+        IMPACT_COMPARISON_SCHEMA,
+        IMPACT_EVAL_SCHEMA,
+        IMPACT_REPORT_SCHEMA,
+        IMPACT_SWEEP_SCHEMA,
+        MODEL_FAMILIES,
+        TRAINER_SOURCES,
+        VERIFICATION_TIERS,
+    )
+    from dataforge_workbench.plugins.models import PLUGIN_PROTOCOL
+    from dataforge_workbench.studio.bundles import (
+        BUNDLE_SCHEMA_VERSION,
+        VALID_BUNDLE_MODALITIES,
+        VALID_BUNDLE_SPLITS,
+    )
+    from dataforge_workbench.studio.eval_lab import EVAL_RUBRIC_RULE_KINDS
+    from dataforge_workbench.studio.recipe_io import TRAINING_PRESET_SCHEMA_VERSION
+    from dataforge_workbench.tools.api import API_VERSION
+
+    return {
+        "schema_version": "dataforge.contracts.schemas.v1",
+        "protocols": {
+            "desktop_sidecar": PROTOCOL_VERSION,
+            "live_ipc": LIVE_PROTOCOL,
+            "plugin": PLUGIN_PROTOCOL,
+            "tools_api": API_VERSION,
+        },
+        "schemas": {
+            "multimodal_bundle": BUNDLE_SCHEMA_VERSION,
+            "training_preset": TRAINING_PRESET_SCHEMA_VERSION,
+            "impact_artifact": IMPACT_ARTIFACT_SCHEMA,
+            "impact_eval_run": IMPACT_EVAL_SCHEMA,
+            "impact_comparison": IMPACT_COMPARISON_SCHEMA,
+            "impact_report": IMPACT_REPORT_SCHEMA,
+            "impact_gate": IMPACT_GATE_SCHEMA,
+            "impact_lora_sweep": IMPACT_SWEEP_SCHEMA,
+        },
+        "enums": {
+            "model_families": sorted(MODEL_FAMILIES),
+            "artifact_kinds": sorted(ARTIFACT_KINDS),
+            "trainer_sources": sorted(TRAINER_SOURCES),
+            "verification_tiers": sorted(VERIFICATION_TIERS),
+            "comparison_statuses": sorted(COMPARISON_STATUSES),
+            "contamination_statuses": sorted(CONTAMINATION_STATUSES),
+            "gate_verdicts": sorted(GATE_VERDICTS),
+            "gate_exit_codes": dict(sorted(_EXIT_CODES.items())),
+            "bundle_modalities": sorted(VALID_BUNDLE_MODALITIES),
+            "bundle_splits": list(VALID_BUNDLE_SPLITS),
+            "eval_rubric_rule_kinds": sorted(EVAL_RUBRIC_RULE_KINDS),
+        },
+    }
+
+
 def build_contracts() -> dict[Path, dict[str, Any]]:
     py_methods, required_map, optional_map, protocol_version = _parse_python_protocol()
     rust_methods = _parse_rust_rpc_methods()
@@ -237,10 +349,14 @@ def build_contracts() -> dict[Path, dict[str, Any]]:
     }
 
     errors_doc = _extract_protocol_error_codes()
+    cli_doc = _extract_cli_commands()
+    schemas_doc = _extract_schemas_contract()
     return {
         METHODS_JSON: methods_doc,
         MCP_TOOLS_JSON: mcp_doc,
         ERROR_CODES_JSON: errors_doc,
+        CLI_COMMANDS_JSON: cli_doc,
+        SCHEMAS_JSON: schemas_doc,
     }
 
 

@@ -10,7 +10,7 @@ entrypoint = "builtin.media"
 capabilities = ["extract.media"]
 permissions = ["plugin_storage", "ffmpeg"]
 platforms = ["macos-arm64"]
-dataforge_compatibility = ">=0.1.0,<1.0.0"
+dataforge_compatibility = ">=0.1.0,<2.0.0"
 source = "builtin"
 revision = "builtin:1.0.0"
 dependencies = []

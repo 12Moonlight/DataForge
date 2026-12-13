@@ -24,10 +24,16 @@ from .models import (
     ImpactEvalSample,
 )
 from .paired_stats import compare_eval_runs
-from .report_export import export_impact_report
+from .report_export import _sanitize_artifact_payload, export_impact_report
 from .report_ingest import ingest_external_report
 from .store import ImpactStore
 from .xray import diff_model_xray, inspect_model_xray
+
+
+def _public_report_artifact(artifact: ImpactArtifact, eval_provenance: Any) -> dict[str, Any]:
+    payload = _sanitize_artifact_payload(artifact.to_dict())
+    payload["evaluation_provenance"] = eval_provenance
+    return payload
 
 
 def _parse_model_args(model_args: Any) -> dict[str, str]:
@@ -309,8 +315,8 @@ class ImpactService:
         })
         return export_impact_report(
             comparison, gate_result=gate, xray=xray,
-            baseline_artifact={**baseline.to_dict(), "evaluation_provenance": before.metadata.get("provenance")},
-            candidate_artifact={**candidate.to_dict(), "evaluation_provenance": after.metadata.get("provenance")},
+            baseline_artifact=_public_report_artifact(baseline, before.metadata.get("provenance")),
+            candidate_artifact=_public_report_artifact(candidate, after.metadata.get("provenance")),
             output_dir=self.workspace / "studio" / "impact_reports" if output_dir is None else output_dir, stem=stem,
         )
 

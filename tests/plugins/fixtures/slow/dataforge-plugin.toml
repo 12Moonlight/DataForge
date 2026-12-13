@@ -10,7 +10,7 @@ entrypoint = "builtin.test_slow"
 capabilities = ["transform"]
 permissions = ["plugin_storage"]
 platforms = ["macos-arm64"]
-dataforge_compatibility = ">=0.1.0,<1.0.0"
+dataforge_compatibility = ">=0.1.0,<2.0.0"
 source = "local"
 revision = "test-fixture"
 dependencies = []

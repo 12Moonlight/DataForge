@@ -142,7 +142,7 @@ def test_packaged_sidecar_application_diagnostic_keeps_process_alive(tmp_path) -
     assert frames[2]["diagnostics"] == [
         {"code": "DF911", "severity": "ERROR", "summary": "PLUGIN_URL_UNSUPPORTED"}
     ]
-    assert frames[3]["result"] == {"state": "healthy", "dataforge_version": "0.7.1"}
+    assert frames[3]["result"] == {"state": "healthy", "dataforge_version": "1.0.0"}
     assert frames[4]["result"] == {"state": "stopping"}
 
 
@@ -225,7 +225,7 @@ entrypoint = "fixture_plugin:handle"
 capabilities = ["transform"]
 permissions = []
 platforms = ["macos-arm64"]
-dataforge_compatibility = ">=0.1.0,<1.0.0"
+dataforge_compatibility = ">=0.1.0,<2.0.0"
 source = "community"
 # Revision A is intentionally retained as descriptive manifest metadata; trust uses the Git SHA above.
 revision = "revision-a"

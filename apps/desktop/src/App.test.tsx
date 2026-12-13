@@ -116,7 +116,7 @@ describe("DataForge desktop D3 product journey", () => {
 
   it("shows the backend version, clears it on disconnect and updates it on reconnect", async () => {
     const fallback = invokeMock.getMockImplementation()!;
-    let version = " 0.7.1 ";
+    let version = " 1.0.0 ";
     invokeMock.mockImplementation(async (command: string) => {
       if (command !== "health_ping") return fallback(command);
       if (!version) throw new Error("backend went offline");
@@ -127,15 +127,15 @@ describe("DataForge desktop D3 product journey", () => {
     try {
       await act(async () => { render(<App />); });
       const versionLabel = document.querySelector(".statusbar-version");
-      expect(versionLabel).toHaveTextContent(/^DataForge 0\.7\.1$/);
+      expect(versionLabel).toHaveTextContent(/^DataForge 1\.0\.0$/);
 
       version = "";
       await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
       expect(versionLabel).toHaveTextContent(/^DataForge$/);
 
-      version = "0.7.2";
+      version = "1.0.1";
       await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-      expect(versionLabel).toHaveTextContent(/^DataForge 0\.7\.2$/);
+      expect(versionLabel).toHaveTextContent(/^DataForge 1\.0\.1$/);
     } finally {
       cleanup();
       vi.useRealTimers();

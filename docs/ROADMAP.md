@@ -2,6 +2,8 @@
 
 DataForge is an open-source desktop app and CLI for taking raw, messy local files all the way to QA-verified datasets, LoRA/DPO/ORPO fine-tunes, activation steering, O(1)-RAM `.safetensors` weight surgery, and standalone GGUF / HuggingFace Merged exports.
 
+**Product direction (post-`v1.0.0`)** — [Find, run and improve a local model](#local-models-local-serving-and-clients) in one workspace once `v1.0.0` GA ships. Users can chat in DataForge or keep using an OpenAI-compatible client such as Hermes. Fine-tuning is optional.
+
 For full details on what has already shipped, see [`CHANGELOG.md`](../CHANGELOG.md). To pick up a task or propose a change, see [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [GitHub Discussions](https://github.com/rikkurea-boop/DataForge/discussions).
 
 ---
@@ -48,9 +50,17 @@ Following architecture, security, and product strategy review, the path from `v0
 - **Community Validation:** Publish 2–3 reproducible case studies (e.g., Unsloth fine-tune regression check, Vietnamese adapter capability retention) to validate real-world demand.
 - *(Optional, capacity-permitting)* **Simple LoRA Scale Sweep:** Toggle and scale standard LoRA adapters with real inference, automatically marking prior evaluations `STALE` when parameters change.
 
-### Stage 3 — `v1.0.0` (Production GA): Freeze, Sign & Ship
-- **Frozen SemVer Contracts:** Lock JSON-RPC (`dataforge.desktop.v1` / `dataforge.live.v1`), `dforge` CLI, `dforge mcp`, multimodal bundle manifests, and eval/impact report schemas under strict Semantic Versioning guarantees.
-- **Signed 3-OS Distribution & Provenance:** Add macOS Developer ID notarization and Windows Authenticode signing alongside `SHA256SUMS.txt`, Minisign signatures, and SLSA build provenance, with a public documentation site (`homepageUrl`).
+### Stage 2.5 — Pre-1.0 Hardening, Modularization & Docs Foundation (Folded into `v1.0.0`)
+
+- Sync community PRs #24–#26 for Vietnamese word counts, Windows PowerShell case studies and the 2% regression gate boundary.
+- Continue Stage 1 modularization by splitting responsibilities in `lib.rs`, `cli_fast.rs`, `App.tsx` and `StudioPages.tsx` while preserving public interfaces.
+- Add the offline Eval Lab rule `json_keys_present` for exact, top-level JSON key checks.
+- Exercise the external PEFT LoRA workflow from import through the CLI verdict, check canonical contracts and cover SRT, VTT and ASS subtitle edge cases.
+- Publish the [support matrix](SUPPORT_MATRIX.md) and [static documentation site foundation](site/) ahead of the `v1.0.0` SemVer freeze and commercial signing for three-OS distribution.
+
+### Stage 3 — `v1.0.0` (Production GA): Freeze, Verify & Ship
+- **Frozen SemVer Contracts:** Lock JSON-RPC (`dataforge.desktop.v1` / `dataforge.live.v1`), `dforge` CLI, `dforge mcp`, multimodal bundle manifests, and eval/impact report schemas under strict Semantic Versioning guarantees in [`docs/STABILITY.md`](STABILITY.md).
+- **3-OS Release Integrity & Provenance:** Publish native macOS `arm64`, Windows `x64`, and Linux `x64` installers alongside `SHA256SUMS.txt`, `RELEASE.json`, **Minisign signatures**, and **SLSA build provenance**, with a public documentation site (`homepageUrl`) and explicit first-launch guidance for ad-hoc macOS / unsigned Windows binaries (commercial Apple Developer ID notarization & Windows Authenticode deferred post-`1.0`).
 - **Transparent Support Matrix:** Publish an official OS/hardware verification matrix (`Train / Inspect / Evaluate`) across Text LLM, VLM, and Whisper/ASR.
 
 ### Contributor-Friendly Studio Extensions (`Help Wanted`)
@@ -68,16 +78,60 @@ Following architecture, security, and product strategy review, the path from `v0
 - **Full 9-Entity Model Git / Experiment Graph:** Pre-1.0 uses minimal SQLite comparison contracts rather than a full 9-entity graph schema.
 - **New Model Families:** Embedding (`MTEB`), Image/Video Diffusion (`diffusers` Apache-2.0), TTS (`Orpheus`/`CSM`), and Video understanding/generation.
 - **Functional Observatory & Causal Intervention:** NNsight integration, activation patching, and causal tracing.
-- **Early Ecosystem Expansion & Deferred Methods:** Forge Hub, standalone Python SDK, notebook integration, integrated local inference runners (`llama-server` MIT / `mlx-lm` MIT, deferred to post-`v1.0.0`), and deferred fine-tuning variants (`DoRA`, `rsLoRA`, `train_on_responses_only`, `embedding.contrastive.v1`, `GRPO`, `KTO`, `SimPO`, `CPT`, multi-node/Omni orchestration). Copyleft runners & UIs (`Unsloth Studio` AGPL-3.0, `SimpleTuner` AGPL-3.0, `diffusion-pipe` GPL-3.0) remain permanently excluded.
+- **Early Ecosystem Expansion & Deferred Methods:** Forge Hub, standalone Python SDK, notebook integration, [integrated local inference](#local-models-local-serving-and-clients) (`llama-server` MIT / `mlx-lm` MIT), and deferred fine-tuning variants (`DoRA`, `rsLoRA`, `train_on_responses_only`, `embedding.contrastive.v1`, `GRPO`, `KTO`, `SimPO`, `CPT`, multi-node/Omni orchestration). Copyleft runners & UIs (`Unsloth Studio` AGPL-3.0, `SimpleTuner` AGPL-3.0, `diffusion-pipe` GPL-3.0) remain permanently excluded.
 
 ---
 
 ## `v1.0.0` GA Acceptance Gate
 
-- [ ] Real-hardware E2E verification completed for Text LLM, VLM, and Whisper/ASR.
-- [ ] At least one external PEFT LoRA adapter completes the full *Forge Impact* workflow (import → X-Ray → paired eval → offline report → CLI verdict).
-- [ ] CLI, Live IPC, MCP, and Manifest contracts frozen with full 3-OS regression coverage.
-- [ ] Signed 3-OS desktop installers and `pip install dataforge-workbench` verified end-to-end by external installation and execution.
+- [x] Real-hardware E2E verification completed for Text LLM, VLM, and Whisper/ASR.
+- [x] At least one external PEFT LoRA adapter completes the full *Forge Impact* workflow (import → X-Ray → paired eval → offline report → CLI verdict).
+- [ ] CLI, Live IPC, MCP, and Manifest contracts frozen with full 3-OS CI regression coverage.
+- [ ] 3-OS desktop installers (verified via Minisign + `SHA256SUMS.txt` + SLSA provenance) and `pip install dataforge-workbench` verified end-to-end by external installation and execution.
+
+---
+
+## Local models, local serving and clients
+
+**Planned after `v1.0.0` · Text LLM first.** The milestones below describe delivery order. The existing GA checklist stays unchanged. Each milestone should work independently for users who stop there.
+
+### 1. Find a model and run it locally
+
+- Extend the existing Hugging Face Model Browser with **Run** on a completed download. Accept a Hub link or an existing local GGUF file. Show the exact revision, file size, license when known, disk space and estimated RAM/VRAM before downloading. Reuse verified files, and persist source provenance metadata when available (source Hub repo, upstream base-model lineage, and pinned revision) alongside local artifacts.
+- Start with an optional, versioned `llama-server` (MIT) process managed by DataForge. Keep native dependencies outside the stdlib sidecar and uphold zero AGPL/GPL dependencies. Check architecture, tokenizer and chat template support. Explain unsupported formats and offer a compatible variant where available.
+- Offer one-click chat with streaming, cancel, retry and unload. Show the active model, context limit and memory use. Check training requirements separately from inference requirements.
+
+**Acceptance** — On a clean machine with a supported runtime, download a compatible GGUF once, disconnect from the network, restart, chat, cancel a reply and unload the model. Confirm memory is released. A failed load must leave the model library usable.
+
+### 2. Serve locally to OpenAI-compatible clients (Hermes first)
+
+- Let users choose **Chat here** or **Serve locally** for the same model. Serving must work without an open chat window. Show the running model, port and stop control, and explain what happens when Desktop exits.
+- Offer a copyable OpenAI-compatible connection profile with base URL (for example `http://127.0.0.1:8080/v1`), stable model ID and a revocable local key. Bind to loopback by default. Keep credentials out of logs. Expose `GET /v1/models` and streaming and non-streaming `POST /v1/chat/completions`. Keep workspace, training and MCP controls separate.
+- DataForge runs inference while external clients own the conversation, tool execution and user-facing reply. Support any standard OpenAI-compatible local client against the same loopback endpoint, and document setup for a tested Hermes Agent version as the first reference client. Report text chat and tool calling separately for each model, template and runtime combination.
+
+**Acceptance** — With DataForge chat closed, point Hermes (or another verified OpenAI-compatible client) at the local endpoint, disable remote fallback, and receive a reply while offline. Verify the served artifact ID. Test a harmless tool round trip before claiming tool support. A revoked key must fail and stopping the server must leave no listener.
+
+### 3. Turn real failures into reviewed examples
+
+- Offer **Flag response** in DataForge and allow manual import of a selected, redacted external client exchange (such as from Hermes). Keep API request bodies out of persistent logs by default. Preview exactly what will be saved, allow edits and deletion, and require explicit approval before dataset inclusion.
+- Record the task, prompt, answer, desired behavior, model digest and available runtime settings. Replay the failure in Eval Lab. Check the prompt, chat template, missing context and client tool configuration before recommending training.
+- For repeated behavior errors, let the user write a corrected answer or select a preferred response. Send approved examples to the existing dataset review flow. Reserve independent test cases before training and check for duplicates across splits.
+
+**Acceptance** — Reproduce a formatting failure, fix one case through configuration alone and prepare reviewed training pairs for a recurring error. Confirm an unselected conversation and held-out examples never enter the training set.
+
+### 4. Fine-tune, verify and switch back safely
+
+- Resolve the inference artifact to a compatible, pinned trainable checkpoint and tokenizer—using persisted Milestone 1 source provenance first, then embedded GGUF metadata or explicit user selection of a pinned trainable checkpoint. Show download size, license and training memory requirements. Because community re-quantized or locally imported GGUFs often lack a 40-char upstream commit SHA, clearly explain what is missing and retain chat and export options whenever a verifiable source cannot be resolved; a runnable GGUF alone does not establish training compatibility.
+- Open Model Studio with the reviewed dataset and a supported LoRA recipe. Release inference memory before training on the same GPU, warning users about connected clients. Preserve the original model.
+- Export and reload the candidate. Use Eval Lab and Forge Impact to compare the exact original and candidate artifacts on unseen target cases and regression checks under matched settings. Show improvements, regressions and inconclusive results. Require explicit selection before switching the serving alias.
+
+**Acceptance** — For a model that adds prose around requested JSON, compare valid JSON and required fields on unseen prompts, plus unrelated Vietnamese chat quality. Confirm Hermes uses the selected candidate, then restore the original digest without changing the client configuration.
+
+### Performance and research
+
+- Benchmark time to first token, generated tokens per second, peak RAM/VRAM and failures. Record hardware, runtime build, GPU offload, context, cache settings, prompt and output length. Compare repeated warm runs separately from cold starts. Use the same GGUF and settings for comparisons with LM Studio.
+- Add **Find best settings** after collecting real measurements. Offer speed, memory and context trade-offs with a safe fallback. Validate first on an 8 GB NVIDIA GPU and a 16 GB Apple Silicon machine. Publish measured support per device and engine.
+- Evaluate native `mlx-lm` (MIT) and optional permissive-license (`MIT` / `Apache-2.0`) specialist runtimes separately. For mixture-of-experts models, compare fixed placement with adaptive expert caching across GPU, RAM and SSD. Measure transfer volume, cache hits, response quality and latency before recommending a policy. Keep experimental formats outside the GGUF support claim.
 
 ---
 

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Get started with DataForge for local dataset preparation, LoRA inspection and paired model evaluation.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>DataForge documentation · Getting started</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="./">DataForge <span>Docs</span></a>
+    <nav aria-label="Documentation">
+      <a href="#workflow">Workflow</a>
+      <a href="https://github.com/rikkurea-boop/DataForge/blob/main/docs/SUPPORT_MATRIX.md">Support matrix</a>
+      <a href="https://github.com/rikkurea-boop/DataForge">GitHub</a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="intro">
+      <div>
+        <p class="label">Getting started</p>
+        <h1 id="intro">What changed after fine-tuning?</h1>
+        <p>Prepare a dataset, inspect a LoRA adapter and compare answers on the same examples. Forge Impact shows which answers improved and which regressed.</p>
+        <a class="button" href="https://github.com/rikkurea-boop/DataForge/tree/main/examples/case_studies">Run an offline case study →</a>
+      </div>
+      <figure>
+        <figcaption>Python CLI <span>Python 3.11+</span></figcaption>
+        <pre><code><span># Install from PyPI</span>
+python -m pip install dataforge-workbench
+
+<span># Create a local workspace</span>
+dforge init --workspace ./demo --json
+
+<span># Explore the release checks</span>
+dforge impact --help</code></pre>
+        <a href="https://pypi.org/project/dataforge-workbench/">View package on PyPI ↗</a>
+      </figure>
+    </section>
+    <section id="workflow" aria-labelledby="workflow-title">
+      <h2 id="workflow-title">From source file to release decision</h2>
+      <ol>
+        <li>
+          <h3>Prepare the data</h3>
+          <p>Import text or subtitles, review flagged examples and reserve a held-out split for the final evaluation.</p>
+          <a href="https://github.com/rikkurea-boop/DataForge#readme">Read the quickstart</a>
+        </li>
+        <li>
+          <h3>Inspect the adapter</h3>
+          <p>Train in Model Studio or import a PEFT LoRA adapter. X-Ray reads weights in chunks to check how the adapter fits its base model.</p>
+          <a href="https://github.com/rikkurea-boop/DataForge/blob/main/docs/SUPPORT_MATRIX.md">Check hardware support</a>
+        </li>
+        <li>
+          <h3>Evaluate the change</h3>
+          <p>Score outputs offline in Eval Lab. Compare paired results in Forge Impact and export an HTML or JSON report for review.</p>
+          <a href="https://github.com/rikkurea-boop/DataForge/blob/main/docs/CASE_STUDIES.md">Interpret gate verdicts</a>
+        </li>
+      </ol>
+    </section>
+    <section class="architecture" aria-labelledby="architecture-title">
+      <h2 id="architecture-title">One local workspace</h2>
+      <p>Desktop and the <code>dforge</code> CLI share SQLite history and files identified by content hash. The desktop sidecar uses the Python standard library. Training runs in a separate machine learning environment.</p>
+      <p>For agent access, the desktop CLI provides <code>dforge mcp</code>, a Model Context Protocol server that communicates over standard input and output. <a href="https://github.com/rikkurea-boop/DataForge/blob/main/docs/mcp.md">Connect a client</a></p>
+    </section>
+  </main>
+  <footer>
+    <a href="https://github.com/rikkurea-boop/DataForge/blob/main/LICENSE">Apache 2.0</a>
+    <span>Zero-AGPL promise · No AGPL or GPL dependencies in the core.</span>
+    <a href="https://github.com/rikkurea-boop/DataForge/blob/main/docs/STABILITY.md">Stability</a>
+    <a href="https://github.com/rikkurea-boop/DataForge/blob/main/docs/ROADMAP.md">Roadmap</a>
+  </footer>
+</body>
+</html>

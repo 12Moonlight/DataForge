@@ -4,6 +4,27 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-13
+
+### Added
+
+- **Frozen `v1.x` SemVer Contracts & Stability Policy (`contracts/`, `scripts/generate_contracts.py`, `docs/STABILITY.md`):** Froze five canonical manifests covering Live IPC RPCs, MCP tools, error codes, CLI command surfaces (`contracts/cli/commands.json`), and `.v1` schemas/enums (`contracts/schemas/manifests.json`), verified by pure-stdlib drift checks across 3-OS CI.
+- **Eval Lab `json_keys_present` Rule & Parity (`src/dataforge_workbench/studio/eval_lab.py`, `apps/desktop/src/EvalLabV4Panel.tsx`):** Added offline top-level JSON key presence grading alongside full frontend validation parity (128-key cap, 256-char key limit, duplicate and control-character rejection).
+- **Real-Hardware CUDA & 3-OS Verification (`tests/test_v100_live_text_and_impact_e2e.py`, `docs/SUPPORT_MATRIX.md`):** Verified real CUDA LoRA workflows across Text LLM (`Qwen/Qwen2.5-0.5B-Instruct`) + full `dforge impact` CLI gate (`PASS`), VLM (`HuggingFaceTB/SmolVLM-256M-Instruct`), and Whisper/ASR (`openai/whisper-tiny`) on NVIDIA RTX 2060 SUPER, plus native Linux Landlock, Windows AppContainer, macOS Seatbelt, and clean PyPI wheel smoke tests.
+- **Static Documentation Site & Community Guidance (`docs/site/`, `.github/workflows/docs-pages.yml`, `docs/CASE_STUDIES.md`, `examples/case_studies/`):** Added a zero-JS static documentation site deployed via GitHub Actions and expanded offline Forge Impact case studies.
+
+### Changed
+
+- **Desktop Shell & CLI Modularization (`apps/desktop/src/`, `apps/desktop/src-tauri/src/`):** Decomposed monolithic `App.tsx`, `StudioPages.tsx`, `lib.rs`, and `cli_fast.rs` into focused submodules while keeping protocol and IPC contracts intact.
+- **Built-in Plugin Compatibility (`src/dataforge_workbench/plugins/builtin/*/dataforge-plugin.toml`):** Updated all five built-in plugins to support DataForge `1.x` (`>=0.1.0,<2.0.0`).
+- **Release Pipeline Hardening (`.github/workflows/{ci-3os,desktop-build,pypi-release}.yml`):** Enforced version-matched sidecar smoke tests (`health.ping` / `ready`), PyPI tag-to-package version equality, and Minisign + `SHA256SUMS.txt` + SLSA provenance publication.
+
+### Fixed
+
+- **Block Remote Hub Kernel Downloads (`studio/finetune_templates.py`, `studio/recipes_whisper.py`):** Forced `os.environ["USE_HUB_KERNELS"] = "0"` in generated runners so `transformers>=5.x` never auto-fetches remote Hub kernels when `trust_remote_code=False`.
+- **Recursive Forge Impact Report Path Sanitization (`impact/report_export.py`, `impact/eval_contract.py`):** Preserved validated `artifact_kind` values (`hf_checkpoint`, `hf_merged_export`) during token redaction and recursively stripped local Unix/Windows paths across `source_path`, `model_id`, `base_model_name_or_path`, `xray`, and nested `evaluation_provenance` in JSON and HTML reports.
+- **Linux Sandbox Parent Status & Rust CLI Timeouts (`security/sandbox.py`, `studio/local.py`, `impact_commands.rs`):** Fixed Linux Landlock parent `network_isolated` state reporting and added bounded execution timeouts (`DF626`) with child kill/reap in Tauri `run_workbench_cli`.
+
 ## [0.7.1] - 2026-12-11
 
 ### Changed

@@ -4,11 +4,14 @@ use std::env;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 use tauri::State;
 
 const MAX_STDOUT: usize = 1_048_576;
 const MAX_ARGUMENT_BYTES: usize = 4096;
+const WORKBENCH_CLI_TIMEOUT: Duration = Duration::from_secs(120);
 const RUNTIME_ENV: &[&str] = &[
     "PATH",
     "HOME",
@@ -217,29 +220,73 @@ pub(super) fn run_workbench_cli(
     command
         .args(args)
         .env("PYTHONNOUSERSITE", "1")
-        .env("PYTHONUTF8", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .env("PYTHONUTF8", "1");
     for key in RUNTIME_ENV {
         if let Some(value) = env::var_os(key) {
             command.env(key, value);
         }
     }
+    run_workbench_cli_with_timeout(command, output_mode, WORKBENCH_CLI_TIMEOUT)
+}
+
+fn run_workbench_cli_with_timeout(
+    mut command: Command,
+    output_mode: &str,
+    timeout: Duration,
+) -> Result<Value, DesktopDiagnostic> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     let mut child = command
         .spawn()
         .map_err(|_| DesktopDiagnostic::new("DF621"))?;
-    let stdout = child
+    let stdout_pipe = child
         .stdout
         .take()
-        .ok_or_else(|| DesktopDiagnostic::new("DF627"))
-        .and_then(read_bounded_stdout);
-    if stdout.is_err() {
-        let _ = child.kill();
-    }
-    let status = child.wait();
-    let stdout = stdout?;
-    let status = status.map_err(|_| DesktopDiagnostic::new("DF624"))?;
+        .ok_or_else(|| DesktopDiagnostic::new("DF627"))?;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(read_bounded_stdout(stdout_pipe));
+    });
+
+    let deadline = Instant::now() + timeout;
+    let mut stdout_res: Option<Result<Vec<u8>, DesktopDiagnostic>> = None;
+    let status = loop {
+        if stdout_res.is_none() {
+            if let Ok(res) = rx.try_recv() {
+                if let Err(err) = res {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(err);
+                }
+                stdout_res = Some(res);
+            }
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(DesktopDiagnostic::new("DF626"));
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(DesktopDiagnostic::new("DF624"));
+            }
+        }
+    };
+
+    let stdout = match stdout_res {
+        Some(res) => res?,
+        None => rx
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| DesktopDiagnostic::new("DF626"))??,
+    };
     parse_output(output_mode, status.code(), &stdout)
 }
 
@@ -588,5 +635,25 @@ mod tests {
             read_bounded_stdout(bytes.as_slice()).unwrap_err().code,
             "DF627"
         );
+    }
+
+    #[test]
+    fn timed_out_workbench_cli_kills_child_and_returns_df626() {
+        #[cfg(unix)]
+        let command = {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "sleep 5"]);
+            cmd
+        };
+        #[cfg(windows)]
+        let command = {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", "ping -n 6 127.0.0.1 >nul"]);
+            cmd
+        };
+        let started = Instant::now();
+        let err = run_workbench_cli_with_timeout(command, "", Duration::from_millis(120)).unwrap_err();
+        assert_eq!(err.code, "DF626");
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

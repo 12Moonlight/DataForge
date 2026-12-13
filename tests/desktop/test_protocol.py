@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from dataforge_workbench.desktop.__main__ import _serve_requests
-from dataforge_workbench.desktop.adapter import _finetune_options
+from dataforge_workbench.desktop.adapter import DATAFORGE_VERSION, _finetune_options
 from dataforge_workbench.desktop.protocol import (
     MAX_PAYLOAD_BYTES,
     PROTOCOL_VERSION,
@@ -272,9 +272,11 @@ def test_request_id_is_a_uuid_and_round_trips_exactly() -> None:
 def test_golden_fixture_matches_protocol_request_response() -> None:
     fixture = json.loads(_FIXTURE.read_text(encoding="utf-8"))
     assert fixture["protocol"] == PROTOCOL_VERSION
+    assert fixture["ready"]["dataforge_version"] == DATAFORGE_VERSION
     request = parse_request(json.dumps(fixture["request"]).encode())
     assert request.method == "health.ping"
     assert fixture["response"]["id"] == request.request_id
+    assert fixture["response"]["result"]["dataforge_version"] == DATAFORGE_VERSION
     assert fixture["error_response"]["diagnostics"][0]["code"] == "DF617"
 
 

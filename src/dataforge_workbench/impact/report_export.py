@@ -31,6 +31,72 @@ def _report_value(value: Any) -> Any:
     return value
 
 
+_ARTIFACT_PATH_FIELDS = (("source_path", "source_name"),)
+_PROVENANCE_PATH_FIELDS = (
+    ("report_path", "report_name"),
+    ("results_path", "results_name"),
+    ("reported_artifact_path", "reported_artifact_name"),
+    ("reported_adapter_path", "reported_adapter_name"),
+)
+_EXPLICIT_PATH_FIELD_NAMES = dict(_ARTIFACT_PATH_FIELDS + _PROVENANCE_PATH_FIELDS)
+
+
+_WIN_DRIVE_PATH = re.compile(r"^[A-Za-z]:[/\\]")
+
+
+def _is_local_path(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    return bool(
+        text.startswith(("/", "\\", "./", "../", "~"))
+        or "\\" in text
+        or _WIN_DRIVE_PATH.match(text)
+    )
+
+
+def _path_basename(value: Any) -> str | None:
+    if not isinstance(value, str) or not (cleaned := value.strip()):
+        return None
+    return cleaned.rstrip("/\\").replace("\\", "/").rsplit("/", 1)[-1] or None
+
+
+def _sanitize_value(value: Any) -> Any:
+    """Recursively replace local filesystem paths with basenames across report metadata."""
+    if isinstance(value, str):
+        return _path_basename(value) if _is_local_path(value) else value
+    if isinstance(value, (list, tuple)):
+        return type(value)(_sanitize_value(item) for item in value)
+    if not isinstance(value, dict):
+        return value
+    cleaned: dict[Any, Any] = {}
+    deferred_names: dict[str, Any] = {}
+    for raw_key, raw_val in value.items():
+        if raw_key == "sample_paths":
+            if isinstance(raw_val, list):
+                deferred_names.setdefault(
+                    "sample_names",
+                    [name for item in raw_val if (name := _path_basename(item)) is not None],
+                )
+            continue
+        if isinstance(raw_key, str):
+            name_key = _EXPLICIT_PATH_FIELD_NAMES.get(raw_key)
+            if name_key is None and raw_key.endswith("_path") and not raw_key.endswith("_or_path"):
+                name_key = f"{raw_key[:-5]}_name"
+            if name_key is not None:
+                deferred_names.setdefault(name_key, _path_basename(raw_val))
+                continue
+        cleaned[raw_key] = _sanitize_value(raw_val)
+    for name_key, derived_val in deferred_names.items():
+        if name_key not in cleaned or cleaned.get(name_key) is None:
+            cleaned[name_key] = derived_val
+    return cleaned
+
+
+def _sanitize_artifact_payload(artifact: Any) -> Any:
+    return _sanitize_value(_report_value(artifact))
+
+
 def _display(value: Any) -> str:
     if value is None:
         return "Unavailable"
@@ -124,10 +190,11 @@ def export_impact_report(
 ) -> dict[str, Any]:
     if not isinstance(stem, str) or _STEM.fullmatch(stem) is None or ".." in stem:
         raise ValueError("Report stem must use only letters, digits, '.', '_', and '-' without '..'")
-    report = redact_provenance(_report_value({
+    report = redact_provenance(_sanitize_value(_report_value({
         "schema": IMPACT_REPORT_SCHEMA, "comparison": comparison, "gate": gate_result, "xray": xray,
-        "baseline_artifact": baseline_artifact, "candidate_artifact": candidate_artifact,
-    }))
+        "baseline_artifact": _sanitize_artifact_payload(baseline_artifact),
+        "candidate_artifact": _sanitize_artifact_payload(candidate_artifact),
+    })))
     json_text = json.dumps(report, indent=2, allow_nan=False) + "\n"
     html_text = _render_html(report).encode("utf-8", errors="backslashreplace").decode("utf-8")
     output = Path(output_dir)

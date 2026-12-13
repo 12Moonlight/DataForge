@@ -54,6 +54,7 @@ def test_cuda_recipe_compiles_safe_pinned_loaders_and_reloadable_outputs(modalit
     )
     plan = _compile(recipe, bundle, model, _REVISION)
     assert plan.recipe_id == recipe_id
+    assert 'os.environ["USE_HUB_KERNELS"] = "0"' in plan.script_text
     tree = ast.parse(plan.script_text)
     config = next(
         node.value for node in tree.body if isinstance(node, ast.Assign)
@@ -167,7 +168,12 @@ def test_live_cuda_recipe_trains_and_reloads_peft_and_processor(tmp_path, modali
             timeout=900, check=False,
         )
         assert result.returncode == 0, (result.stdout + "\n" + result.stderr)[-16000:]
-        assert '"stage":"training_completed"' in result.stdout
+        events = [
+            json.loads(line.removeprefix("DATAFORGE_EVENT:"))
+            for line in result.stdout.splitlines()
+            if line.startswith("DATAFORGE_EVENT:")
+        ]
+        assert any(event.get("stage") == "training_completed" for event in events), result.stdout
     finally:
         cleanup_readonly_view(view)
 

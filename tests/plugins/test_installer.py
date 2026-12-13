@@ -38,7 +38,7 @@ def _archive(path: Path, *, plugin_api: int = 1, include_manifest: bool = True) 
         'capabilities = ["transform"]\n'
         'permissions = ["plugin_storage"]\n'
         'platforms = ["macos-arm64"]\n'
-        'dataforge_compatibility = ">=0.1.0,<1.0.0"\n'
+        'dataforge_compatibility = ">=0.1.0,<2.0.0"\n'
         'source = "community"\n'
         f'revision = "{REVISION}"\n'
         'dependencies = []\n'
@@ -148,7 +148,7 @@ def test_local_git_repository_round_trips_exact_commit_through_install_and_trust
         'capabilities = ["transform"]\n'
         'permissions = ["plugin_storage"]\n'
         'platforms = ["macos-arm64"]\n'
-        'dataforge_compatibility = ">=0.1.0,<1.0.0"\n'
+        'dataforge_compatibility = ">=0.1.0,<2.0.0"\n'
         'source = "community"\n'
         'revision = "release-1.0.0"\n'
         "dependencies = []\n"

@@ -60,39 +60,6 @@ def test_gate_accepts_stored_comparison_and_checks_exact_release_digest():
         _metrics(), release_artifact={"artifact_digest": "other"}, candidate_eval=candidate, policy=relaxed,
     )["verdict"] == "FAIL"
 
-def test_gate_regression_rate_two_percent_boundary():
-    artifact = ImpactArtifact("original", "digest-original", "model.safetensors", "hf_checkpoint")
-    candidate = ImpactEvalRun(
-        "after", "original", verification_tier="VERIFIED_LOCAL",
-        metadata={"artifact_digest": "digest-original"},
-    )
-    at_limit = ImpactComparison(
-        "c-2pct", "before", "after", status="COMPARABLE", contamination_status="CLEAN",
-        metrics=_metrics(
-            n_paired=100,
-            regression_rate=0.02,
-            matrix={"pass_to_pass": 88, "fail_to_pass": 8, "pass_to_fail": 2, "fail_to_fail": 2},
-            candidate_pass_rate=0.96,
-            pass_rate_delta=0.06,
-        ),
-    )
-    over_limit = ImpactComparison(
-        "c-3pct", "before", "after", status="COMPARABLE", contamination_status="CLEAN",
-        metrics=_metrics(
-            n_paired=100,
-            regression_rate=0.03,
-            matrix={"pass_to_pass": 87, "fail_to_pass": 8, "pass_to_fail": 3, "fail_to_fail": 2},
-            candidate_pass_rate=0.95,
-            pass_rate_delta=0.05,
-        ),
-    )
-    res_ok = evaluate_impact_gate(at_limit.to_dict(), release_artifact=artifact, candidate_eval=candidate)
-    assert (res_ok["verdict"], res_ok["exit_code"]) == ("PASS", 0)
-
-    res_fail = evaluate_impact_gate(over_limit.to_dict(), release_artifact=artifact, candidate_eval=candidate)
-    assert (res_fail["verdict"], res_fail["exit_code"]) == ("FAIL", 1)
-    assert any("regression" in reason.lower() for reason in res_fail["reasons"])
-
 
 @pytest.mark.parametrize("xray", [
     {"nan_tensor_count": 1}, {"candidate": {"nan_tensor_count": 1}}, {"baseline": {"inf_tensor_count": 1}},
@@ -120,6 +87,19 @@ def test_gate_rejects_failed_comparison_checks(metrics, policy, reason):
     result = evaluate_impact_gate(_metrics(**metrics), policy=ImpactGatePolicy(**policy))
     assert (result["verdict"], result["exit_code"]) == ("FAIL", 1)
     assert result["reasons"][0].startswith(reason)
+
+
+def test_gate_regression_rate_two_percent_boundary():
+    for losses, expected in [(2, ("PASS", 0)), (3, ("FAIL", 1))]:
+        metrics = _metrics(
+            n_paired=100, regression_rate=losses / 100,
+            matrix={"pass_to_pass": 80 - losses, "fail_to_pass": 6, "pass_to_fail": losses, "fail_to_fail": 14},
+            candidate_pass_rate=(86 - losses) / 100, pass_rate_delta=(6 - losses) / 100,
+        )
+        result = evaluate_impact_gate(metrics, policy=ImpactGatePolicy(max_regression_rate=0.02))
+        assert (result["verdict"], result["exit_code"]) == expected
+        if losses == 3:
+            assert any("regression" in reason for reason in result["reasons"])
 
 
 def test_gate_distinguishes_uncertainty_from_threshold_failures():

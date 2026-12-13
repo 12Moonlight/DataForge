@@ -15,7 +15,7 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 
 [Read the report on GitHub](docs/CASE_STUDIES.md#sample) · [Download offline HTML](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/docs/assets/forge-impact.html) · [Run the example](examples/case_studies/README.md)
 
-[Releases](https://github.com/rikkurea-boop/DataForge/releases) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Architecture](docs/ARCHITECTURE.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md) · [AI Agent Guide](AGENTS.md)
+[Releases](https://github.com/rikkurea-boop/DataForge/releases) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Stability & Contracts](docs/STABILITY.md) · [Support Matrix](docs/SUPPORT_MATRIX.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md) · [AI Agent Guide](AGENTS.md)
 
 <p align="center">
   <picture>
@@ -38,7 +38,7 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 
 ## Features
 
-These labels describe workflows in 0.7.x. Public interfaces can still change before 1.0.
+These readiness labels apply to DataForge `1.0.0`. Public CLI, Live IPC, MCP, and `.v1` manifest contracts follow [`docs/STABILITY.md`](docs/STABILITY.md).
 
 | Maturity | Scope | What to expect |
 | --- | --- | --- |
@@ -75,15 +75,15 @@ Mature community frameworks already excel at scale: if you need **multi-node GPU
 
 ### Desktop App (macOS, Windows & Linux)
 
-Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v0.7.1`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v0.7.1) (or built locally from source):
+Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v1.0.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.0.0) (or built locally from source):
 
 | Platform | Architecture | Installer / Direct Download | First-Launch Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_0.7.1_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.1/DataForge_0.7.1_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_0.7.1_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.1/DataForge_0.7.1_x64-setup.exe) · [`DataForge_0.7.1_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.1/DataForge_0.7.1_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_0.7.1_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.1/DataForge_0.7.1_amd64.deb) · [`DataForge_0.7.1_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.1/DataForge_0.7.1_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_0.7.1_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.0.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.0.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_x64-setup.exe) · [`DataForge_1.0.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.0.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_amd64.deb) · [`DataForge_1.0.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.0.0_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
 
-Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.1/SHA256SUMS.txt). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
+Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/SHA256SUMS.txt.minisig) (plus SLSA build provenance). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
 
 ### CLI & Python Package (`dataforge-workbench`)
 
@@ -193,7 +193,8 @@ npm run build:release
 - [Quick-Start Examples (`examples/`)](examples/README.md) — Runnable sample text, SFT JSONL, and contrastive steering pairs
 - [AI Agent Operation Guide (`AGENTS.md`)](AGENTS.md) — Step-by-step Desktop tab manual, CLI `--json` flags, `StudioService` API, and error recovery
 - [Native MCP Server Guide (`docs/mcp.md`)](docs/mcp.md) — Connect Claude Desktop, Cursor, Antigravity, VS Code, or Codex via `dforge mcp`
-- [Architecture & Technical Reference](docs/ARCHITECTURE.md)
+- [Stability, Frozen Contracts & SemVer Policy (`docs/STABILITY.md`)](docs/STABILITY.md)
+- [Hardware & OS Support Matrix (`docs/SUPPORT_MATRIX.md`)](docs/SUPPORT_MATRIX.md)
 - [Cross-Platform Desktop Build & Release Guide](docs/DESKTOP_RELEASE.md)
 - [Public Roadmap](docs/ROADMAP.md) · [GitHub Discussions](https://github.com/rikkurea-boop/DataForge/discussions)
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security Policy](SECURITY.md)

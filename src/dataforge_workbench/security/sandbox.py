@@ -560,7 +560,7 @@ def prepare_sandboxed_command(
         status = {
             "engine": "linux_landlock",
             "enforced": False,
-            "network_isolated": policy.allow_network,
+            "network_isolated": False,
             "allow_network": policy.allow_network,
             "writable_roots": writable_strs,
         }

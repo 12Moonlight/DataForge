@@ -11,6 +11,8 @@ from typing import Any
 
 from dataforge_workbench.security.secrets import redact_secret_text
 
+from .models import ARTIFACT_KINDS
+
 EVAL_RUN_SCHEMA = "dataforge.impact.eval_run.v1"
 MAX_SAMPLES = 100_000
 _SPLITS = {"held_out", "dev", "unknown"}
@@ -57,7 +59,7 @@ def redact_provenance(obj: Any) -> Any:
     if isinstance(obj, dict):
         return {
             redact_provenance(key): "[REDACTED]" if isinstance(key, str) and key.lower() in _SECRET_KEYS
-            else redact_provenance(value)
+            else (value if key == "artifact_kind" and isinstance(value, str) and value in ARTIFACT_KINDS else redact_provenance(value))
             for key, value in obj.items()
         }
     if isinstance(obj, (list, tuple)):

@@ -1,0 +1,68 @@
+:root {
+  --ink: #132f2d;
+  --accent: #096454;
+  --line: #cbdad4;
+  color: var(--ink);
+  background: #fafbf7;
+  font: 105%/1.6 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { width: min(70rem, 90%); margin: auto; }
+header, nav, footer, figcaption {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .6rem 1.5rem;
+}
+header, footer, figcaption { justify-content: space-between; }
+header, footer { padding: 1.5rem 0; font-size: .92rem; }
+header, section { border-bottom: 1px solid var(--line); }
+a { color: var(--accent); font-weight: 650; text-underline-offset: .22em; }
+a:hover { text-decoration-thickness: .15em; }
+a:focus-visible { outline: 3px solid #d15b12; outline-offset: 4px; }
+.brand { font-size: 1.25rem; text-decoration: none; letter-spacing: -.04em; }
+.brand span { font-weight: 400; }
+section { padding: clamp(2rem, 6vw, 5rem) 0; }
+.hero, ol { display: grid; gap: clamp(2rem, 5vw, 4rem); }
+.hero { grid-template-columns: 1.1fr minmax(0, 1fr); align-items: center; }
+.label, li::before {
+  font: bold .85rem ui-monospace, monospace;
+  text-transform: uppercase;
+  letter-spacing: .12em;
+  color: var(--accent);
+}
+h1, h2, h3 { line-height: 1.1; margin: 0; text-wrap: balance; }
+h1 { font-size: clamp(2.35rem, 5vw, 4.25rem); letter-spacing: -.055em; }
+h2 { font-size: clamp(1.75rem, 3vw, 2.4rem); letter-spacing: -.04em; }
+h3 { margin-top: .8rem; font-size: 1.25rem; }
+.button {
+  display: inline-block;
+  margin-top: .65rem;
+  padding: .75rem 1.1rem;
+  background: var(--accent);
+  color: white;
+  border-radius: .4rem;
+  text-decoration: none;
+}
+.button:hover { background: var(--ink); }
+figure {
+  margin: 0;
+  background: var(--ink);
+  color: #fff;
+  padding: clamp(1rem, 3vw, 2rem);
+  border-radius: .8rem;
+  font-size: .9rem;
+  box-shadow: .45rem .45rem #cae9d6;
+}
+figcaption { border-bottom: 1px solid #46615e; padding-bottom: 1rem; }
+figure span, figure a { color: #a1edca; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1.5rem 0; }
+code { font-family: ui-monospace, monospace; }
+ol { grid-template-columns: repeat(3, 1fr); padding: 0; margin: 2.5rem 0 0; list-style: none; }
+li { counter-increment: step; }
+li::before { content: counter(step, decimal-leading-zero); }
+.architecture p { max-width: 70ch; }
+@media (max-width: 52rem) {
+  .hero, ol { grid-template-columns: minmax(0, 1fr); }
+  nav { gap: .5rem 1rem; }
+}

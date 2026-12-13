@@ -800,6 +800,8 @@ def run_local_script(
         try:
             if launch.preexec_fn is not None:
                 launch.status["enforced"] = True  # The fail-closed preexec hook completed before exec.
+                if launch.status.get("engine") == "linux_landlock":
+                    launch.status["network_isolated"] = not launch.status.get("allow_network", False)
             if on_process_start is not None:
                 on_process_start(proc)
             timer.start()

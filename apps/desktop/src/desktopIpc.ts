@@ -338,7 +338,7 @@ export type StudioPreferenceExportResult = {
 export type EvalRubricRule = {
   rule_id: string;
   kind: "exact_match" | "contains" | "not_contains" | "regex" | "json_valid"
-    | "json_schema" | "min_length" | "max_length" | "token_overlap" | "word_count" | "max_wer" | "max_cer";
+    | "json_schema" | "json_keys_present" | "min_length" | "max_length" | "token_overlap" | "word_count" | "max_wer" | "max_cer";
   weight?: number;
   target?: string | null;
   schema?: Record<string, unknown> | null;

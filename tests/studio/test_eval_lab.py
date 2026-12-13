@@ -64,6 +64,48 @@ def test_all_rubric_rule_kinds(kind, options, good, bad):
     assert EvalSuiteResult.from_dict(result.to_dict()) == result
 
 
+def test_word_count_vietnamese_whitespace_and_preserves_text():
+    rule = EvalRubricRule.from_dict({"rule_id": "length_vi", "kind": "word_count", "target": "2..4"})
+    outputs = ["học sinh chăm chỉ", "  học   sinh  giỏi  ", "học sinh lớp chín đang ôn thi"]
+    result = _grade([rule], *({"output": output} for output in outputs))
+    assert [sample.score for sample in result.samples] == [100, 100, 0]
+    assert [sample.output for sample in result.samples] == outputs
+    assert [sample.rule_scores[0]["reason"] for sample in result.samples] == [
+        "Word count 4, expected 2..4", "Word count 3, expected 2..4", "Word count 7, expected 2..4",
+    ]
+
+
+@pytest.mark.parametrize("target", [' ["Tên", "id"] ', " Tên, id "])
+def test_json_keys_present_checks_exact_top_level_keys(target):
+    rule = EvalRubricRule("keys", "json_keys_present", target=target)
+    outputs = ['{"id":null,"Tên":false,"extra":1}', '{"tên":1,"id":0}', '{"nested":{"id":1}}',
+               '[]', 'null', 'invalid', '{"Tên":1,"id":1,"id":2}', '{"Tên":NaN,"id":1}']
+    result = _grade([rule], *({"output": output} for output in outputs))
+    assert [sample.score for sample in result.samples] == [100, 0, 0, 0, 0, 0, 0, 0]
+    assert [sample.rule_scores[0]["reason"] for sample in result.samples] == [
+        "All expected JSON keys present", "Missing JSON keys: Tên", "Missing JSON keys: Tên, id",
+        "Output JSON is not an object", "Output JSON is not an object",
+        "Output is not strict JSON", "Output is not strict JSON", "Output is not strict JSON",
+    ]
+
+
+def test_json_keys_present_array_preserves_literal_keys_at_limits():
+    keys = ["a,b", " padded ", "x" * 256, *map(str, range(125))]
+    rule = EvalRubricRule("keys", "json_keys_present", target=json.dumps(keys))
+    assert _grade([rule], {"output": json.dumps(dict.fromkeys(keys))}).passed_count == 1
+
+
+@pytest.mark.parametrize("target", [
+    None, "", "  ", "a,", ",b", "a, ,b", "a, a", "a\x00", "\ta", "a\x7f", "x" * 257,
+    " " * 65536 + "a", "[", "[]", '[""]', '[" "]', '["a","a"]', '[1]', '[{}]', '["a",]',
+    r'["a\u0000"]', r'["\ud800"]', "[" * 2000 + "]" * 2000, json.dumps(["x" * 257]),
+    json.dumps(list(map(str, range(129)))), ",".join(map(str, range(129))),
+])
+def test_json_keys_present_rejects_invalid_targets(target):
+    with pytest.raises(StudioError, match="json_keys_present target"):
+        _grade([EvalRubricRule("keys", "json_keys_present", target=target)], {"output": "{}"})
+
+
 def test_word_count_uses_inclusive_bounds_and_whitespace_separated_words():
     rule = EvalRubricRule.from_dict({"rule_id": "length", "kind": "word_count", "target": "2..4"})
     outputs = ["", "one", " one\t one ", "two\nmore\u00a0words", "one two three four!", "a b c d e"]
@@ -73,21 +115,6 @@ def test_word_count_uses_inclusive_bounds_and_whitespace_separated_words():
 
     empty = EvalRubricRule("empty", "word_count", target="0..0")
     assert _grade([empty], {"output": " \n\t"}).passed_count == 1
-
-
-def test_word_count_vietnamese_whitespace_and_preserves_text():
-    rule = EvalRubricRule.from_dict({"rule_id": "length_vi", "kind": "word_count", "target": "2..4"})
-    outputs = [
-        "học sinh chăm chỉ",
-        "  học   sinh  giỏi  ",
-        "học sinh lớp chín đang ôn thi",
-    ]
-    result = _grade([rule], *({"output": output} for output in outputs))
-    assert [sample.score for sample in result.samples] == [100, 100, 0]
-    assert [sample.output for sample in result.samples] == outputs
-    assert result.samples[0].rule_scores[0]["reason"] == "Word count 4, expected 2..4"
-    assert result.samples[1].rule_scores[0]["reason"] == "Word count 3, expected 2..4"
-    assert result.samples[2].rule_scores[0]["reason"] == "Word count 7, expected 2..4"
 
 
 @pytest.mark.parametrize("target", [

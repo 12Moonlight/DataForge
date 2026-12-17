@@ -4,6 +4,12 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-17
+
+### Fixed
+
+- **Desktop Release reusable-workflow permissions (`.github/workflows/desktop-release.yml`):** Granted `pull-requests: read` to `jobs.security-gate` to match `.github/workflows/security-audit.yml` (`jobs.gitleaks`), resolving GitHub Actions parse-time `startup_failure` on tagged Desktop Release runs and publishing 3-OS installers alongside `dataforge-workbench==1.1.1`.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
@@ -208,4 +214,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Security
 - **Local-Only Credentials & Stdlib Sidecar:** OAuth credentials remain isolated in `<workspace>/.secrets/` (`0600`) with automatic log redaction; packaged sidecar contains only Python 3.12 stdlib modules verified at build time.
 
+[1.1.1]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.1.1
 [1.1.0]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.1.0

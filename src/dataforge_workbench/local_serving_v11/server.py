@@ -1,25 +1,351 @@
-"""Opt-in API 1.1 transport. Use on the same asyncio loop as the injected Owner.
-
-Call await LocalServer(owner).start(), issue_key() once per trusted client and
-await stop() on disable. stop() never stops the shared worker or Desktop. Its
-result covers this listener and its own HTTP turns only. A False result needs
-owner attention, not an automatic retry or a synthetic cancellation ACK.
-"""
+"""Tool declarations, HTTP framing and local server lifecycle."""
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, fields
+import hmac
 import json
 import math
 import re
 import secrets
-from threading import Event as ThreadEvent
 import socket
+import time
+from dataclasses import dataclass, fields
+from hashlib import sha256
+from http import HTTPStatus
+from threading import Event as ThreadEvent
 from types import CoroutineType
 
-from . import _http
-from .owner import Busy, Event, Owner, SubmissionUnconfirmed, Unavailable, UnknownModel
+from .owner import (
+    Attempt,
+    Busy,
+    Event,
+    Owner,
+    SubmissionUnconfirmed,
+    Unavailable,
+    UnknownModel,
+)
 
+# Tool wire
+# Strict inert tool wire values. Nothing here grants runtime capability.
+#
+# The current stock HTTP server recognizes declarations only to refuse them.
+# A future already-authenticated adapter must independently authorize the
+# exact runtime, Owner and attempt before it may use the result correlation.
+
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_CALL_ID = re.compile(r"call_[A-Za-z0-9_-]{1,48}")
+_MIN, _MAX = -(2**31), 2**31 - 1
+
+
+def _need(condition):
+    if not condition:
+        raise ValueError
+
+
+def _unique_tool_fields(pairs):
+    result = dict(pairs)
+    _need(len(result) == len(pairs))
+    return result
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ToolDeclaration:
+    name: str
+    arguments: tuple[tuple[str, int, int], ...]
+
+    @classmethod
+    def from_wire(cls, tools):
+        """Exactly one strict function; only bounded integer parameters."""
+        _need(type(tools) is list and len(tools) == 1)
+        tool = tools[0]
+        _need(type(tool) is dict and tool.keys() == {"type", "function"}
+              and tool["type"] == "function")
+        function = tool["function"]
+        _need(type(function) is dict and {"name", "parameters"} <= function.keys()
+              <= {"name", "parameters", "description", "strict"})
+        name = function["name"]
+        description = function.get("description", "")
+        _need(type(name) is str and _NAME.fullmatch(name) and function.get("strict", True) is True
+              and type(description) is str and len(description) <= 256 and "\0" not in description)
+        schema = function["parameters"]
+        _need(type(schema) is dict and schema.keys() == {
+            "type", "properties", "required", "additionalProperties",
+        } and schema["type"] == "object" and schema["additionalProperties"] is False)
+        props, required = schema["properties"], schema["required"]
+        _need(type(props) is dict and len(props) <= 8 and type(required) is list
+              and len(required) == len(props) and all(type(k) is str for k in required)
+              and set(required) == props.keys())
+        args = []
+        for key, param in props.items():
+            _need(type(key) is str and _NAME.fullmatch(key) and type(param) is dict and "type" in param
+                  and param.keys() <= {"type", "minimum", "maximum"} and param["type"] == "integer")
+            low, high = param.get("minimum", _MIN), param.get("maximum", _MAX)
+            _need(type(low) is int and type(high) is int and _MIN <= low <= high <= _MAX)
+            args.append((key, low, high))
+        return cls(name, tuple(sorted(args)))
+
+    def decode_call(self, calls):
+        """Read a structured tool_calls value, never an assistant text field."""
+        _need(type(calls) is list and len(calls) == 1)
+        call = calls[0]
+        _need(type(call) is dict and call.keys() == {"id", "type", "function"}
+              and call["type"] == "function")
+        ident, function = call["id"], call["function"]
+        _need(type(ident) is str and _CALL_ID.fullmatch(ident)
+              and type(function) is dict and function.keys() == {"name", "arguments"}
+              and function["name"] == self.name)
+        encoded = function["arguments"]
+        _need(type(encoded) is str and encoded.isascii() and len(encoded) <= 1024)
+        args = json.loads(encoded, object_pairs_hook=_unique_tool_fields)
+        _need(type(args) is dict and args.keys() == {name for name, _, _ in self.arguments})
+        values = []
+        for name, low, high in self.arguments:
+            value = args[name]
+            _need(type(value) is int and low <= value <= high)
+            values.append((name, value))
+        return ToolCall(ident, self.name, tuple(values))
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ToolCall:
+    call_id: str
+    name: str
+    arguments: tuple[tuple[str, int], ...]
+
+    def wire(self):
+        """Inert OpenAI-compatible data for a caller-owned executor."""
+        return {"id": self.call_id, "type": "function", "function": {
+            "name": self.name, "arguments": json.dumps(dict(self.arguments), separators=(",", ":")),
+        }}
+
+
+class PendingToolResult:
+    """Private one-shot correlation, not evidence of a real provider or call.
+
+    An externally authenticated adapter must reserve only one gate per
+    exact Attempt on the Owner loop. This object cannot make that reservation.
+    A malformed result from the original caller spends the receipt; another
+    credential, attempt or loop cannot spend it. It never runs a tool.
+    """
+    __slots__ = ("_attempt", "_credential", "_loop", "_spent", "_call")
+
+    def __init__(self, declaration, calls, *, attempt, credential):
+        _need(type(declaration) is ToolDeclaration and type(attempt) is Attempt
+              and type(credential) is bytes and len(credential) == 32)
+        self._loop = asyncio.get_running_loop()
+        self._attempt, self._credential = attempt, credential
+        self._call = declaration.decode_call(calls)
+        self._spent = False
+
+    @property
+    def call(self):
+        return self._call
+
+    def take(self, *, attempt, credential, result):
+        try:
+            same_loop = asyncio.get_running_loop() is self._loop
+        except RuntimeError:
+            return None
+        if (not same_loop or self._spent or attempt is not self._attempt
+                or type(credential) is not bytes or len(credential) != 32
+                or not hmac.compare_digest(credential, self._credential)):
+            return None
+        self._spent = True
+        _need(type(result) is dict and result.keys() == {"role", "tool_call_id", "content"})
+        role, ident, content = result["role"], result["tool_call_id"], result["content"]
+        _need(type(role) is str and role == "tool" and type(ident) is str and ident == self._call.call_id)
+        _need(type(content) is str and 0 < len(content) <= 4096 and content.strip()
+              and "\0" not in content and len(content.encode("utf-8")) <= 4096)
+        return content
+
+
+# Http
+# Bounded, single-request HTTP/1.1 dialect. No routing or credential storage.
+
+HEAD_LIMIT = 16_384
+BODY_LIMIT = 262_144
+_MODELS = "GET /v1/models HTTP/1.1"
+_CHAT = "POST /v1/chat/completions HTTP/1.1"
+_ALLOWED = {"host", "authorization", "content-type", "content-length",
+            "accept", "accept-encoding", "user-agent", "connection"}
+# Inert client metadata from the pinned synchronous SDK only. No prefix rule.
+_SDK = {"x-stainless-lang", "x-stainless-package-version", "x-stainless-arch",
+        "x-stainless-os", "x-stainless-runtime", "x-stainless-runtime-version",
+        "x-stainless-async", "x-stainless-retry-count", "x-stainless-read-timeout"}
+_MEDIA = re.compile(r'application/json(?: *; *charset *= *(?:utf-8|"utf-8"))?', re.I | re.ASCII)
+
+
+class Reject(Exception):
+    """Only constant codes, never input or underlying exception text."""
+
+    def __init__(self, status, code):
+        super().__init__(code)
+        self.status, self.code = status, code
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Request:
+    credential: bytes
+    model: str | None = None
+    messages: tuple[tuple[str, str], ...] = ()
+    stream: bool = False
+
+
+def fingerprint(token):
+    if type(token) is not str or not re.fullmatch("[0-9a-f]{64}", token):
+        raise Reject(401, "invalid_api_key")
+    return sha256(token.encode("ascii")).digest()
+
+
+def _head(raw, authority):
+    if len(raw) > HEAD_LIMIT:
+        raise Reject(431, "headers_too_large")
+    line, *items = raw[:-4].decode("ascii").split("\r\n")
+    if len(items) > 32:
+        raise Reject(431, "headers_too_large")
+    fields = {}
+    for item in items:
+        name, value = item.split(":", 1)
+        if (not re.fullmatch(r"[A-Za-z0-9-]+", name)
+                or not re.fullmatch(r"[ -~]*", value) or name.lower() in fields):
+            raise Reject(400, "invalid_headers")
+        fields[name.lower()] = value.strip(" ")
+    metadata = fields.keys() & _SDK
+    if metadata:
+        if (fields.get("x-stainless-lang") != "python"
+                or fields.get("x-stainless-package-version") != "1.109.1"):
+            raise Reject(400, "unknown_client_profile")
+        for name in metadata:
+            value = fields.pop(name)
+            if not value or len(value) > 128 or "," in value:
+                raise Reject(400, "invalid_metadata")
+    if fields.keys() - _ALLOWED or fields.get("host") != authority:
+        raise Reject(403, "unsupported_authority_or_headers")
+    if fields.get("connection", "close").lower() not in ("close", "keep-alive"):
+        raise Reject(400, "invalid_connection")
+    auth = fields.get("authorization", "")
+    if not auth.startswith("Bearer "):
+        raise Reject(401, "invalid_api_key")
+    credential = fingerprint(auth[7:])
+    if line not in (_CHAT, _MODELS):
+        raise Reject(404, "unknown_route")
+    length = fields.get("content-length", "0")
+    if not re.fullmatch(r"0|[1-9][0-9]{0,5}", length):
+        raise Reject(400, "invalid_content_length")
+    if int(length) > BODY_LIMIT:
+        raise Reject(413, "invalid_body_size")
+    if line == _MODELS:
+        if int(length):
+            raise Reject(400, "unexpected_body")
+    elif "content-length" not in fields:
+        raise Reject(411, "length_required")
+    elif not _MEDIA.fullmatch(fields.get("content-type", "")):
+        raise Reject(415, "expected_json_utf8")
+    return credential, line == _MODELS, int(length)
+
+
+def _unique(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError
+    return value
+
+
+def _chat(body, credential):
+    data = json.loads(body.decode("utf-8"), object_pairs_hook=_unique)
+    if (type(data) is not dict or not {"model", "messages"} <= data.keys() <= {"model", "messages", "stream", "tools"}
+            or type(data["model"]) is not str or type(data.get("stream", False)) is not bool
+            or type(data["messages"]) is not list or not 1 <= len(data["messages"]) <= 64):
+        raise ValueError
+    rows = []
+    for row in data["messages"]:
+        if type(row) is not dict or row.keys() != {"role", "content"}:
+            raise ValueError
+        role, text = row["role"], row["content"]
+        if (role not in ("user", "assistant", "system", "developer")
+                or (rows and role in ("system", "developer"))
+                or type(text) is not str or not text.strip() or "\x00" in text
+                or len(text.encode("utf-8")) > 65536):
+            raise ValueError
+        rows.append((role, text))
+    if rows[-1][0] != "user":
+        raise ValueError
+    if "tools" in data:
+        ToolDeclaration.from_wire(data["tools"])
+        # No independently verified tool-capable runtime is installed. A
+        # well-formed declaration cannot activate the private transport.
+        raise Reject(400, "tool_calls_unavailable")
+    return Request(credential, data["model"], tuple(rows), data.get("stream", False))
+
+
+async def receive(reader, authority, authorized):
+    try:
+        key, discovery, size = _head(await reader.readuntil(b"\r\n\r\n"), authority)
+        if not authorized(key):
+            raise Reject(401, "invalid_api_key")
+        if discovery:
+            return Request(key)
+        return _chat(await reader.readexactly(size), key)
+    except asyncio.LimitOverrunError:
+        raise Reject(431, "headers_too_large") from None
+    except (ValueError, RecursionError, asyncio.IncompleteReadError):
+        raise Reject(400, "invalid_request") from None
+
+
+class Response:
+    """Commit streaming headers only with first text. Errors never emit DONE."""
+
+    def __init__(self, writer, timeout):
+        self.writer, self.timeout = writer, timeout
+        self.streaming = False
+        self.created = int(time.time())
+        self.request_id = "chatcmpl-" + secrets.token_hex(16)
+
+    async def send(self, status, payload, *, stream=False, done=False):
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+        if stream:
+            body = b"data: " + body + b"\n\n"
+            if done:
+                body += b"data: [DONE]\n\n"
+        if not self.streaming:
+            header = (f"HTTP/1.1 {status} {HTTPStatus(status).phrase}\r\n"
+                      "Connection: close\r\nCache-Control: no-store\r\n"
+                      "X-Content-Type-Options: nosniff\r\n")
+            if stream:
+                header += "Content-Type: text/event-stream\r\n"
+            else:
+                header += f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+            self.writer.write((header + "\r\n").encode("ascii"))
+            self.streaming = stream
+        self.writer.write(body)
+        async with asyncio.timeout(self.timeout):
+            await self.writer.drain()
+
+    async def error(self, status, code):
+        kind = {401: "authentication_error", 429: "rate_limit_error"}.get(
+            status, "server_error" if status >= 500 else "invalid_request_error")
+        await self.send(status, {"error": {"message": code, "type": kind, "param": None,
+                                           "code": code}}, stream=self.streaming)
+
+    async def completion(self, req, text, reason=None):
+        message = {} if text is None else {"content": text}
+        if not self.streaming:
+            message["role"] = "assistant"
+        choice = {"index": 0, "finish_reason": reason, "logprobs": None,
+                  ("delta" if req.stream else "message"): message}
+        payload = {"id": self.request_id, "created": self.created, "model": req.model,
+                   "object": "chat.completion.chunk" if req.stream else "chat.completion",
+                   "choices": [choice]}
+        await self.send(200, payload, stream=req.stream, done=reason is not None)
+
+
+# Server
+# Opt-in API 1.1 transport. Use on the same asyncio loop as the injected Owner.
+#
+# Call await LocalServer(owner).start(), issue_key() once per trusted client and
+# await stop() on disable. stop() never stops the shared worker or Desktop. Its
+# result covers this listener and its own HTTP turns only. A False result needs
+# owner attention, not an automatic retry or a synthetic cancellation ACK.
 
 _LOOPBACK = "127.0.0.1"
 _POLL = 0.01
@@ -107,7 +433,7 @@ class LocalServer:
             self._loop = asyncio.get_running_loop()
             self._server = await asyncio.start_server(
                 self._accept, _LOOPBACK, 0, family=socket.AF_INET, start_serving=False,
-                backlog=8, limit=_http.HEAD_LIMIT, reuse_address=False)
+                backlog=8, limit=HEAD_LIMIT, reuse_address=False)
             try:
                 sock, = self._server.sockets
                 ip, port = sock.getsockname()
@@ -136,7 +462,7 @@ class LocalServer:
         if not self._can_issue():
             raise RuntimeError("credential issuance unavailable")
         token = secrets.token_hex(32)
-        key = _http.fingerprint(token)
+        key = fingerprint(token)
         if key in self._keys or key in self._native_fingerprints:
             raise RuntimeError("credential collision")
         return token, key
@@ -272,8 +598,8 @@ class LocalServer:
         if self._loop is not asyncio.get_running_loop():
             raise RuntimeError("use the listener loop")
         try:
-            key = _http.fingerprint(token)
-        except _http.Reject:
+            key = fingerprint(token)
+        except Reject:
             return False
         return self._revoke_key(key)
 
@@ -399,14 +725,14 @@ class LocalServer:
             self._fail_closed()
 
     async def _handle(self, reader, writer):
-        response = _http.Response(writer, self._limits.write)
+        response = Response(writer, self._limits.write)
         try:
             try:
                 async with asyncio.timeout(self._limits.read):
-                    request = await _http.receive(reader, self._authority, self._authorized)
+                    request = await receive(reader, self._authority, self._authorized)
             except TimeoutError:
                 return await response.error(408, "request_timeout")
-            except _http.Reject as exc:
+            except Reject as exc:
                 return await response.error(exc.status, exc.code)
 
             # One request per socket. Watch disconnects even before first text.
@@ -415,7 +741,7 @@ class LocalServer:
                 await asyncio.sleep(0)
                 if not gone.done() and self._authorized(request.credential):
                     await self._route(request, response, gone)
-            except _http.Reject as exc:
+            except Reject as exc:
                 await response.error(exc.status, exc.code)
             finally:
                 gone.cancel()
@@ -448,13 +774,13 @@ class LocalServer:
         except Exception:
             if grant is not None:
                 self._revoke_key(req.credential)
-                raise _http.Reject(401, "invalid_api_key") from None
-            raise _http.Reject(503, "model_not_ready") from None
+                raise Reject(401, "invalid_api_key") from None
+            raise Reject(503, "model_not_ready") from None
         if not self._authorized(req.credential):
-            raise _http.Reject(401, "invalid_api_key")
+            raise Reject(401, "invalid_api_key")
         if grant is not None and (grant.source is not self._owner or grant.model != (model, created)):
             self._revoke_key(req.credential)
-            raise _http.Reject(401, "invalid_api_key")
+            raise Reject(401, "invalid_api_key")
         if req.model is None:
             return await response.send(200, {"object": "list", "data": [
                 {"id": model, "object": "model", "created": created, "owned_by": "local"}]})
@@ -469,18 +795,18 @@ class LocalServer:
             if handle is None:
                 raise RuntimeError
         except Busy:
-            raise _http.Reject(429, "busy") from None
+            raise Reject(429, "busy") from None
         except UnknownModel:
-            raise _http.Reject(404, "model_not_found") from None
+            raise Reject(404, "model_not_found") from None
         except SubmissionUnconfirmed as exc:
             # Dispatch may have reached the backend; never guess or retry it.
             self._draining = exc.handle
-            raise _http.Reject(503, "dispatch_unconfirmed") from None
+            raise Reject(503, "dispatch_unconfirmed") from None
         except Unavailable:
-            raise _http.Reject(503, "model_not_ready") from None
+            raise Reject(503, "model_not_ready") from None
         except Exception:
             self._fail_closed()
-            raise _http.Reject(503, "host_unavailable") from None
+            raise Reject(503, "host_unavailable") from None
 
         turn = self._active = _Turn(req.credential, handle)
         try:
@@ -495,40 +821,40 @@ class LocalServer:
         pieces, size, nonblank = [], 0, False
         while self._active is turn and self._authorized(turn.credential) and not gone.done():
             if self._loop.time() >= min(deadline, end):
-                raise _http.Reject(504, "timeout")
+                raise Reject(504, "timeout")
             try:
                 event = self._owner.poll(turn.handle)
             except Exception:
-                raise _http.Reject(502, "incomplete_response") from None
+                raise Reject(502, "incomplete_response") from None
             if self._active is not turn or not self._authorized(turn.credential):
                 return
             if self._loop.time() >= min(deadline, end):
-                raise _http.Reject(504, "timeout")
+                raise Reject(504, "timeout")
             if event is None:
                 await asyncio.wait([gone], timeout=_POLL)
                 continue
             if (type(event) is not Event or event.handle is not turn.handle
                     or type(event.text) is not str or type(event.kind) is not str):
-                raise _http.Reject(502, "incomplete_response")
+                raise Reject(502, "incomplete_response")
             if event.kind == "timeout":
-                raise _http.Reject(504, "timeout")
+                raise Reject(504, "timeout")
             if event.kind in ("stop", "length") and not event.text and nonblank:
                 # A reason without this exact turn's confirmed idle is not terminal.
                 if self._owner.drained(turn.handle) is not True:
-                    raise _http.Reject(502, "incomplete_response")
+                    raise Reject(502, "incomplete_response")
                 self._active = None
                 text = None if req.stream else "".join(pieces)
                 return await response.completion(req, text, event.kind)
             text = event.text
-            if (event.kind != "delta" or not text or len(text) > _http.BODY_LIMIT
+            if (event.kind != "delta" or not text or len(text) > BODY_LIMIT
                     or "\x00" in text or len(pieces) >= 4096):
-                raise _http.Reject(502, "incomplete_response")
+                raise Reject(502, "incomplete_response")
             try:
                 size += len(text.encode("utf-8"))
             except UnicodeError:
-                raise _http.Reject(502, "incomplete_response") from None
-            if size > _http.BODY_LIMIT:
-                raise _http.Reject(502, "incomplete_response")
+                raise Reject(502, "incomplete_response") from None
+            if size > BODY_LIMIT:
+                raise Reject(502, "incomplete_response")
             pieces.append(text)
             nonblank |= bool(text.strip())
             deadline = self._loop.time() + self._limits.idle

@@ -94,6 +94,28 @@ describe("No host by default; synthetic UI only", () => {
     }
     expect(f.reserve).not.toHaveBeenCalled();
   });
+  it("shows unknown runtime measurements without inferring fallback", () => {
+    render(shell(fixture().session, "en"));
+    for (const label of ["Backend / KV Cache", "TTFT / Decode", "VRAM (peak / free)"]) {
+      expect(screen.getByText(label).nextElementSibling).toHaveTextContent("Unknown / Unknown");
+    }
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows measured rates and explains a silent KV fallback", () => {
+    render(shell({ ...fixture().session, runtimeTelemetry: {
+      backendRequested: "metal", backendActual: "metal", kvCacheDtypeRequested: "q8_0", kvCacheDtypeActual: "f16",
+      gpuLayersRequested: null, gpuLayersActual: null, contextRequested: 2048, contextActual: null,
+      chatTemplateSource: "unknown", ttftMs: 112, prefillTokPerS: null, decodeTokPerS: 9.75,
+      peakRssMb: null, peakVramMb: 155, freeVramMb: 420, memoryStatus: "measured",
+      backendFallbackDetected: false, kvCacheFallbackDetected: true, fallbackReason: "Unsupported cache type",
+    } }, "en"));
+    expect(screen.getByText("metal / f16")).toBeVisible();
+    expect(screen.getByText("112 ms / 9.75 tok/s")).toBeVisible();
+    expect(screen.getByText("155 MB / 420 MB")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("KV Cache q8_0 → f16 · Unsupported cache type");
+  });
+
   it("does not infer sizes from a profile, fit or file and supports locale change", () => {
     const f = fixture();
     const ui = render(shell(f.session));

@@ -24,6 +24,10 @@ from dataforge_workbench.plugins.registry import (
     _tree_sha256,
 )
 
+# Windows starts a fresh interpreter for each health check and invocation.
+_CHILD_TIMEOUT = 4.0 if sys.platform == "win32" else 1.0
+_LIFECYCLE_LIMIT = 12.0 if sys.platform == "win32" else 3.0
+
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
@@ -203,15 +207,15 @@ def test_sample_plugin_runs_out_of_process_and_shuts_down(tmp_path: Path) -> Non
 
 def test_crashed_plugin_is_contained_and_timeout_is_bounded(tmp_path: Path) -> None:
     registry = _registry(tmp_path)
-    host = PluginHost(registry, timeout=2.0)
+    host = PluginHost(registry, timeout=4.0 if sys.platform == "win32" else 2.0)
 
     with pytest.raises(PluginError) as crashed:
         host.invoke("crash-test-plugin", "process", {})
     assert crashed.value.code == "DF910"
 
     with pytest.raises(PluginError) as timed_out:
-        PluginHost(registry, timeout=0.2).invoke(
-            "slow-test-plugin", "process", {"delay_seconds": 1.0}
+        PluginHost(registry, timeout=1.5 if sys.platform == "win32" else 0.2).invoke(
+            "slow-test-plugin", "process", {"delay_seconds": 2.0}
         )
     assert timed_out.value.code == "DF910"
 
@@ -275,12 +279,14 @@ def test_plugin_cancellation_is_contained_and_host_remains_usable(tmp_path: Path
 
     thread = threading.Thread(target=invoke_slow_plugin)
     thread.start()
-    deadline = time.monotonic() + 3.0
+    deadline = time.monotonic() + _LIFECYCLE_LIMIT
     while "slow-test-plugin" not in host._active and time.monotonic() < deadline:
         time.sleep(0.005)
-    assert "slow-test-plugin" in host._active
-    assert host.cancel("slow-test-plugin") is True
-    thread.join(timeout=3.0)
+    try:
+        assert "slow-test-plugin" in host._active
+        assert host.cancel("slow-test-plugin") is True
+    finally:
+        thread.join(timeout=_LIFECYCLE_LIMIT)
 
     assert not thread.is_alive()
     assert len(failures) == 1
@@ -482,7 +488,7 @@ class _PeerClosedStdin:
 
     def close(self) -> None:
         self.stream.close()
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + (5.0 if sys.platform == "win32" else 2.0)
         while not self.peer_closed.exists() and time.monotonic() < deadline:
             time.sleep(0.001)
         assert self.peer_closed.exists()
@@ -491,20 +497,43 @@ class _PeerClosedStdin:
             raise BrokenPipeError()
 
 
+@pytest.fixture
+def spawn_child(tmp_path):
+    children = []
+
+    def spawn(mode):
+        child = _spawn_teardown_fixture(tmp_path, mode)
+        children.append(child)
+        return child
+
+    try:
+        yield spawn
+    finally:
+        # Run after the assertions so cleanup cannot hide a failed host reap.
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=_CHILD_TIMEOUT)
+            for pipe in (child.stdin, child.stdout, child.stderr):
+                if pipe is not None:
+                    pipe.close()
+
+
 def _host_with_teardown_child(
     tmp_path: Path,
     monkeypatch,
+    spawn_child,
     mode: str,
     *,
     process_holder: list[subprocess.Popen[bytes]] | None = None,
-    timeout: float = 1.0,
+    timeout: float = _CHILD_TIMEOUT,
 ) -> PluginHost:
     registry = _registry(tmp_path)
     host = PluginHost(registry, timeout=timeout)
     host.health = lambda _plugin_id, timeout=None: {"state": "healthy"}
 
     def spawn(_entrypoint: str):
-        process = _spawn_teardown_fixture(tmp_path, mode)
+        process = spawn_child(mode)
         if process_holder is not None:
             process_holder.append(process)
         if mode == "exit_after_response":
@@ -522,16 +551,17 @@ def _host_with_teardown_child(
 def _host_with_mode_sequence(
     tmp_path: Path,
     monkeypatch,
+    spawn_child,
     modes: list[str],
     children: list[subprocess.Popen[bytes]],
 ) -> PluginHost:
     registry = _registry(tmp_path)
-    host = PluginHost(registry, timeout=0.15)
+    host = PluginHost(registry, timeout=_CHILD_TIMEOUT)
     pending = list(modes)
 
     def spawn(_entrypoint: str):
         mode = pending.pop(0)
-        process = _spawn_teardown_fixture(tmp_path, mode)
+        process = spawn_child(mode)
         children.append(process)
         return process
 
@@ -539,8 +569,8 @@ def _host_with_mode_sequence(
     return host
 
 
-def test_valid_response_survives_child_exit_before_eof(tmp_path: Path, monkeypatch) -> None:
-    host = _host_with_teardown_child(tmp_path, monkeypatch, "exit_after_response")
+def test_valid_response_survives_child_exit_before_eof(tmp_path: Path, monkeypatch, spawn_child) -> None:
+    host = _host_with_teardown_child(tmp_path, monkeypatch, spawn_child, "exit_after_response")
 
     assert host.invoke("sample-test-plugin", "process", {"text": "hello"}) == {
         "text": "HELLO!"
@@ -556,9 +586,9 @@ def test_valid_response_survives_child_exit_before_eof(tmp_path: Path, monkeypat
 
 
 def test_immediate_clean_exit_after_response_is_deterministic_across_repeated_calls(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, spawn_child
 ) -> None:
-    host = _host_with_teardown_child(tmp_path, monkeypatch, "exit_after_response")
+    host = _host_with_teardown_child(tmp_path, monkeypatch, spawn_child, "exit_after_response")
 
     for _ in range(10):
         assert host.invoke("sample-test-plugin", "process", {"text": "hello"}) == {
@@ -580,9 +610,9 @@ def test_health_uses_one_shot_eof_lifecycle(tmp_path: Path) -> None:
 
 
 def test_valid_response_survives_peer_closing_stdin_before_host_eof(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, spawn_child
 ) -> None:
-    host = _host_with_teardown_child(tmp_path, monkeypatch, "peer_closed_stdin", timeout=2.5)
+    host = _host_with_teardown_child(tmp_path, monkeypatch, spawn_child, "peer_closed_stdin", timeout=max(2.5, _CHILD_TIMEOUT))
 
     assert host.invoke("sample-test-plugin", "process", {"text": "hello"}) == {
         "text": "HELLO!"
@@ -595,9 +625,9 @@ def test_valid_response_survives_peer_closing_stdin_before_host_eof(
 
 
 def test_valid_response_survives_broken_pipe_during_eof_teardown(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, spawn_child
 ) -> None:
-    host = _host_with_teardown_child(tmp_path, monkeypatch, "broken_pipe_on_eof", timeout=2.5)
+    host = _host_with_teardown_child(tmp_path, monkeypatch, spawn_child, "broken_pipe_on_eof", timeout=max(2.5, _CHILD_TIMEOUT))
 
     assert host.invoke("sample-test-plugin", "process", {"text": "hello"}) == {
         "text": "HELLO!"
@@ -609,8 +639,8 @@ def test_valid_response_survives_broken_pipe_during_eof_teardown(
     assert host.invocation_diagnostic["child_exit_code"] == 0
 
 
-def test_normal_eof_shutdown_returns_cleanly(tmp_path: Path, monkeypatch) -> None:
-    host = _host_with_teardown_child(tmp_path, monkeypatch, "normal_eof")
+def test_normal_eof_shutdown_returns_cleanly(tmp_path: Path, monkeypatch, spawn_child) -> None:
+    host = _host_with_teardown_child(tmp_path, monkeypatch, spawn_child, "normal_eof")
 
     assert host.invoke("sample-test-plugin", "process", {"text": "hello"}) == {
         "text": "HELLO!"
@@ -623,9 +653,9 @@ def test_normal_eof_shutdown_returns_cleanly(tmp_path: Path, monkeypatch) -> Non
 
 
 def test_exit_before_valid_operation_response_remains_failure(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, spawn_child
 ) -> None:
-    host = _host_with_teardown_child(tmp_path, monkeypatch, "exit_before_response")
+    host = _host_with_teardown_child(tmp_path, monkeypatch, spawn_child, "exit_before_response")
 
     with pytest.raises(PluginError) as failure:
         host.invoke("sample-test-plugin", "process", {"text": "hello"})
@@ -637,9 +667,9 @@ def test_exit_before_valid_operation_response_remains_failure(
 
 
 def test_valid_response_followed_by_nonzero_exit_remains_failure(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, spawn_child
 ) -> None:
-    host = _host_with_teardown_child(tmp_path, monkeypatch, "nonzero_after_response")
+    host = _host_with_teardown_child(tmp_path, monkeypatch, spawn_child, "nonzero_after_response")
 
     with pytest.raises(PluginError) as failure:
         host.invoke("sample-test-plugin", "process", {"text": "hello"})
@@ -651,11 +681,11 @@ def test_valid_response_followed_by_nonzero_exit_remains_failure(
 
 
 def test_child_ignoring_eof_and_term_is_killed_and_reaped(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, spawn_child
 ) -> None:
     children: list[subprocess.Popen[bytes]] = []
     host = _host_with_teardown_child(
-        tmp_path, monkeypatch, "stubborn_eof", process_holder=children
+        tmp_path, monkeypatch, spawn_child, "stubborn_eof", process_holder=children
     )
 
     assert host.invoke("sample-test-plugin", "process", {"text": "hello"}) == {
@@ -673,11 +703,11 @@ def test_child_ignoring_eof_and_term_is_killed_and_reaped(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process-group teardown test")
 def test_descendant_holding_pipe_is_killed_with_one_shot_process_group(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, spawn_child
 ) -> None:
     children: list[subprocess.Popen[bytes]] = []
     host = _host_with_teardown_child(
-        tmp_path, monkeypatch, "descendant_holds_pipe", process_holder=children
+        tmp_path, monkeypatch, spawn_child, "descendant_holds_pipe", process_holder=children
     )
     started = time.monotonic()
 
@@ -698,7 +728,7 @@ def test_descendant_holding_pipe_is_killed_with_one_shot_process_group(
     assert children[0].poll() == 0
     assert host.invocation_diagnostic["teardown_class"] == "FORCED_REAP"
     assert host.invocation_diagnostic["timeout_stage"] == "STDOUT_DRAIN"
-    assert time.monotonic() - started < 3.0
+    assert time.monotonic() - started < _LIFECYCLE_LIMIT
 
 
 @pytest.mark.parametrize(
@@ -717,15 +747,15 @@ def test_descendant_holding_pipe_is_killed_with_one_shot_process_group(
 def test_one_shot_lifecycle_failures_are_bounded_and_host_recovers(
     tmp_path: Path,
     monkeypatch,
+    spawn_child,
     mode: str,
     expected_code: str | None,
     expected_timeout_stage: str | None,
 ) -> None:
     children: list[subprocess.Popen[bytes]] = []
     host = _host_with_mode_sequence(
-        tmp_path, monkeypatch, ["exit_after_response", mode, "exit_after_response"], children
+        tmp_path, monkeypatch, spawn_child, ["exit_after_response", mode, "exit_after_response"], children
     )
-    host.timeout = 1.0
     started = time.monotonic()
     if expected_code is None:
         assert host.invoke("sample-test-plugin", "process", {"text": "hello"}) == {
@@ -739,22 +769,21 @@ def test_one_shot_lifecycle_failures_are_bounded_and_host_recovers(
         if expected_timeout_stage is not None:
             assert host.invocation_diagnostic["timeout_stage"] == expected_timeout_stage
             assert host.invocation_diagnostic["failure_class"] == "TIMEOUT"
-    assert time.monotonic() - started < 3.0
+    assert time.monotonic() - started < _LIFECYCLE_LIMIT
     assert host.health("sample-test-plugin") == {"state": "healthy"}
-    assert time.monotonic() - started < 3.0
+    assert time.monotonic() - started < _LIFECYCLE_LIMIT
     assert len(children) == 3
     assert all(child.poll() is not None for child in children)
     assert host._active == {}
 
 
 def test_health_hang_is_bounded_keeps_disabled_plugin_and_host_usable(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, spawn_child
 ) -> None:
     children: list[subprocess.Popen[bytes]] = []
     host = _host_with_mode_sequence(
-        tmp_path, monkeypatch, ["health_hang", "exit_after_response"], children
+        tmp_path, monkeypatch, spawn_child, ["health_hang", "exit_after_response"], children
     )
-    host.timeout = 1.0
     host.registry.set_enabled("sample-test-plugin", False)
     started = time.monotonic()
 
@@ -765,7 +794,7 @@ def test_health_hang_is_bounded_keeps_disabled_plugin_and_host_usable(
     assert host.invocation_diagnostic["timeout_stage"] == "RESPONSE_READ"
     assert host.invocation_diagnostic["failure_class"] == "TIMEOUT"
     assert host.registry.info("sample-test-plugin").enabled is False
-    assert time.monotonic() - started < 3.0
+    assert time.monotonic() - started < _LIFECYCLE_LIMIT
     assert host.health("sample-test-plugin") == {"state": "healthy"}
     assert host.registry.info("sample-test-plugin").enabled is False
     assert children[0].poll() is not None

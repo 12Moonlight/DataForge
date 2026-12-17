@@ -1,0 +1,4 @@
+{"sample_id": "vi-1", "prompt": "Thời tiết ở Hà Nội hôm nay thế nào?", "expected_tool_name": "tra_thoi_tiet", "expected_args": {"thanh_pho": "Hà Nội"}, "output": "{\"name\": \"tra_gio\", \"arguments\": {\"thanh_pho\": \"Hà Nội\"}}"}
+{"sample_id": "vi-2", "prompt": "Thời tiết ở Đà Nẵng hôm nay thế nào?", "expected_tool_name": "tra_thoi_tiet", "expected_args": {"thanh_pho": "Đà Nẵng"}, "output": "{\"name\": \"tra_thoi_tiet\", \"arguments\": {\"thanh_pho\": \"Huế\"}}"}
+{"sample_id": "vi-3", "prompt": "Thời tiết ở Huế hôm nay thế nào?", "expected_tool_name": "tra_thoi_tiet", "expected_args": {"thanh_pho": "Huế"}, "output": "{}"}
+{"sample_id": "vi-4", "prompt": "Thời tiết ở Cần Thơ hôm nay thế nào?", "expected_tool_name": "tra_thoi_tiet", "expected_args": {"thanh_pho": "Cần Thơ"}, "output": "{\"name\": \"tra_thoi_tiet\", \"arguments\": {\"thanh_pho\": \"Cần Thơ\"}}"}

@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from pathlib import Path
 
 from dataforge_workbench.diagnostics.engine import DiagnosticEngine
 
+from .cmd_behavior import _behavior_command
 from .cmd_hf import _hf_command
 from .cmd_impact import _impact_command
 from .cmd_live import _live_command
+from .cmd_sandbox import _sandbox_command
 from .cmd_studio import _studio_command
 from .cmd_workflow import (
     _diagnostic_paths,
@@ -50,12 +53,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     json_output = bool(getattr(args, "json", False))
+    if args.command in {"verify-bundle", "bench"}:
+        from .cmd_trust_bench import trust_bench_command
+
+        return trust_bench_command(args)
+    if args.command == "sandbox":
+        return _sandbox_command(args, json_output)
     if args.command == "live":
         return _live_command(args)
     if args.command == "studio":
         return _studio_command(args, json_output)
     if args.command == "hf":
         return _hf_command(args, json_output)
+    if args.command == "behavior":
+        return _behavior_command(args, json_output)
     if args.command == "impact":
         return _impact_command(args, json_output)
     if args.command == "tool":
@@ -66,6 +77,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _workflow_command(args, json_output)
     if args.command == "dataset" and args.dataset_command in {"run", "resume", "retry"}:
         return _m11_profile_command(args, json_output)
+    if args.command == "diagnose" and args.hardware_gate:
+        from dataforge_workbench.studio.hardware_gate import run_hardware_gate
+
+        try:
+            result = run_hardware_gate(pid=args.pid, endpoint=args.endpoint, timeout_s=args.timeout_s)
+        except ValueError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}) if json_output else str(exc))
+            return 1
+        print(json.dumps(result, indent=None if json_output else 2, allow_nan=False))
+        return 0 if result["passed"] else 1
     state_db, artifact_root = _diagnostic_paths(args)
     engine = DiagnosticEngine(
         state_db,

@@ -44,3 +44,8 @@ PYTHONPATH=src python examples/case_studies/04_v110_tool_call_and_aa_gate/run_ca
 Two improved responses share a source. Their combined gain matches the baseline
 repeat, so the gate returns `INCONCLUSIVE` with `WITHIN_AA_NOISE_BAND`. This Python
 API example prints JSON to standard output and exits 0 without writing files.
+
+## [05 · Vietnamese tool-call starter](05_vi_tool_call_starter/README.md)
+
+Grade four Vietnamese prompts offline with six Eval Lab rules and compare the
+paired results in Forge Impact. The example needs no GPU, model download or network.

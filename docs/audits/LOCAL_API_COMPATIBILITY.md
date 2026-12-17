@@ -99,7 +99,7 @@ async def check_one(session, approved_model_sha256, *, stream):
 | 503 `dispatch_unconfirmed` | Worker có thể đã nhận việc. Không tự gửi lại. |
 | 502 / 504 hoặc event lỗi sau HTTP 200 | Chưa có kết thúc hợp lệ. Lỗi giữa SSE không phát `[DONE]`. Không dùng văn bản dở làm kết quả. |
 
-Xem [bộ đọc HTTP](../../src/dataforge_workbench/local_serving_v11/_http.py) và
+Xem [bộ đọc HTTP](../../src/dataforge_workbench/local_serving_v11/server.py) và
 [vòng đời server](../../src/dataforge_workbench/local_serving_v11/server.py) cho các lỗi còn lại.
 
 ## Chạy lại fixture, không cần GGUF

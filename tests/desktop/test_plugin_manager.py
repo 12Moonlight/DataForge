@@ -105,7 +105,7 @@ def _serve_plugin_messages(
             return adapter.dispatch(request)
 
         def close(self) -> None:
-            pass
+            adapter.close()
 
     monkeypatch.setattr("dataforge_workbench.desktop.__main__.DesktopAdapter", PreparedAdapter)
     incoming = io.BytesIO(
@@ -196,7 +196,7 @@ def test_plugin_invoke_uses_installed_revision_not_manifest_revision(tmp_path, m
             return adapter.dispatch(request)
 
         def close(self) -> None:
-            pass
+            adapter.close()
 
     monkeypatch.setattr("dataforge_workbench.desktop.__main__.DesktopAdapter", GuardingAdapter)
 
@@ -667,7 +667,7 @@ def test_hung_plugin_returns_sanitized_df910_and_sidecar_handles_next_request(
     # Allow slow CI sandbox startup to reach the hung operation after the handshake.
     adapter._plugin_host = PluginHost(
         registry,
-        timeout=2.0,
+        timeout=4.0 if sys.platform == "win32" else 2.0,
     )
     started = time.monotonic()
 
@@ -705,7 +705,7 @@ def test_hung_plugin_returns_sanitized_df910_and_sidecar_handles_next_request(
     assert "do-not-leak" not in serialized
     assert "time.sleep" not in serialized
     # Budget for enable health-check, invocation timeout, and forced-reap grace.
-    assert time.monotonic() - started < 6.0
+    assert time.monotonic() - started < (12.0 if sys.platform == "win32" else 6.0)
 
 
 def test_hung_enable_health_returns_df910_without_enabling_and_sidecar_survives(
@@ -733,7 +733,7 @@ def test_hung_enable_health_returns_df910_without_enabling_and_sidecar_survives(
     # Allow slow CI child startup to reach the hung health-check after the handshake.
     adapter._plugin_host = PluginHost(
         registry,
-        timeout=2.0,
+        timeout=4.0 if sys.platform == "win32" else 2.0,
     )
     child = tmp_path / "health-hang-child.py"
     child.write_text(
@@ -753,27 +753,39 @@ def test_hung_enable_health_returns_df910_without_enabling_and_sidecar_survives(
         encoding="utf-8",
     )
 
+    children = []
+
     def spawn_health_child(_manifest, _info, _runtime, _environment):
         process = subprocess.Popen(
             [sys.executable, str(child)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, start_new_session=True,
         )
-        process._dataforge_new_session = True
+        children.append(process)
+        process._dataforge_new_session = sys.platform != "win32"
         return process
 
     monkeypatch.setattr(adapter._plugin_host, "_spawn_python", spawn_health_child)
     started = time.monotonic()
 
-    frames = _serve_plugin_messages(
-        adapter,
-        [
-            ("plugin.set_enabled", {"plugin_id": plugin_id, "enabled": "true"}),
-            ("plugin.list", {}),
-            ("health.ping", {}),
-            ("shutdown", {}),
-        ],
-        monkeypatch,
-    )
+    try:
+        frames = _serve_plugin_messages(
+            adapter,
+            [
+                ("plugin.set_enabled", {"plugin_id": plugin_id, "enabled": "true"}),
+                ("plugin.list", {}),
+                ("health.ping", {}),
+                ("shutdown", {}),
+            ],
+            monkeypatch,
+        )
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=4)
+            for pipe in (child.stdin, child.stdout, child.stderr):
+                if pipe is not None:
+                    pipe.close()
 
     assert frames[1].get("diagnostics"), frames
     assert frames[1]["diagnostics"][0]["code"] == "DF910"
@@ -786,7 +798,7 @@ def test_hung_enable_health_returns_df910_without_enabling_and_sidecar_survives(
     assert frames[3]["result"]["state"] == "healthy"
     assert frames[4]["result"]["state"] == "stopping"
     # Budget for the health-check timeout, forced-reap grace, and CI scheduling.
-    assert time.monotonic() - started < 6.0
+    assert time.monotonic() - started < (12.0 if sys.platform == "win32" else 6.0)
 
 
 @pytest.mark.usefixtures("community_plugin_worker_on_windows")
@@ -1039,7 +1051,7 @@ def test_capability_failure_detail_reaches_sidecar_and_cleanup_is_complete(
         def read(self, size: int = -1) -> bytes:
             data = self._bufs[self._index].read(size)
             if not data and self._index == 0:
-                assert install_done.wait(timeout=5)
+                assert install_done.wait(timeout=10 if sys.platform == "win32" else 5)
                 self._index = 1
                 data = self._bufs[self._index].read(size)
             return data

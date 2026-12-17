@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions: {}
 
 jobs:
@@ -90,59 +94,8 @@ jobs:
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           python-version: "3.12.14"
+          enable-cache: "auto"
 
-      - name: Smoke-test the installed wheel in a clean environment
+      - name: Run Python, frontend and Rust tests
         shell: bash
-        run: |
-          set -euo pipefail
-          tmp="$(mktemp -d)"
-          uv build --wheel --out-dir "$tmp/dist"
-          cd "$tmp"
-          uv venv .venv
-          uv pip install --python .venv dist/dataforge_workbench-*.whl
-          bin=.venv/bin
-          if [ -d .venv/Scripts ]; then bin=.venv/Scripts; fi
-          "$bin/python" -I -c "import dataforge_workbench"
-          "$bin/dforge" impact --help
-          "$bin/dataforge" init --workspace smoke-workspace
-
-      - name: Run Python tests (desktop, plugins, studio, subtitles) & native OS security probes
-        timeout-minutes: 10
-        shell: bash
-        run: |
-          set -euo pipefail
-          uv venv .venv
-          uv pip install --python .venv --no-deps -e .
-          uv pip install --python .venv pytest
-          if [ -x ".venv/bin/python" ]; then
-            PY=".venv/bin/python"
-          else
-            PY=".venv/Scripts/python.exe"
-          fi
-          "$PY" scripts/generate_contracts.py --check
-          "$PY" -m pytest -q -m "not integration" tests/desktop tests/plugins tests/studio tests/subtitles tests/test_audio_stt_bundles.py tests/test_pro_text_runners.py tests/test_pro_training_config.py tests/test_speech_metrics.py tests/test_v06_security_contracts.py tests/test_v06_service_integration.py tests/test_vlm_pro_recipe.py tests/test_whisper_lora_recipe.py tests/test_v061_remediation.py tests/test_v061_hardware_e2e.py tests/test_v061_architecture_2pc.py tests/test_v062_runtime_hw.py tests/test_v062_cuda_e2e.py tests/test_v062_win_appcontainer.py tests/test_v062_multimodal_lineage.py tests/test_v062_vqa_audio_preview.py tests/test_v062_packaging_modularization.py tests/test_v070_impact_import_sweep.py tests/test_v070_impact_xray.py tests/test_v070_impact_eval_stats.py tests/test_v070_impact_gate_report_cli.py tests/test_v070_case_studies.py tests/test_v070_hf_model_browser.py tests/test_v080_pre_freeze_hardening.py tests/test_v100_contract_freeze.py tests/test_v100_live_text_and_impact_e2e.py
-          if [ "$(uname -s)" = "Linux" ]; then
-            "$PY" -m pytest -rs -v tests/studio/test_security_week1.py -k "test_live_linux_landlock_enforces_workspace_write_isolation"
-          elif [ "$(uname -s)" = "Darwin" ]; then
-            "$PY" -m pytest -rs -v tests/studio/test_security_week1.py -k "test_live_macos_seatbelt_enforces_workspace_write_secrets_and_network_isolation"
-          else
-            "$PY" -m pytest -rs -v tests/studio/test_security_week1.py -k "test_live_windows_credential_manager_roundtrip"
-            "$PY" -m pytest -rs -v tests/test_v062_win_appcontainer.py -k "test_live_appcontainer"
-          fi
-
-      - name: Run frontend typecheck, Vitest, and Vite build
-        working-directory: apps/desktop
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm ci
-          npm run check
-          npm test
-          npm run build
-
-      - name: Run Rust desktop tests
-        working-directory: apps/desktop/src-tauri
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo test --lib -- --test-threads=1
+        run: bash .github/scripts/run_ci_toolchains.sh

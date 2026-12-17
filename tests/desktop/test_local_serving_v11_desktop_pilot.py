@@ -8,8 +8,7 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11 import desktop_pilot_session as A
-from dataforge_workbench.local_serving_v11 import owner as O
+from dataforge_workbench.local_serving_v11 import desktop_lifecycle as A, owner as O
 
 
 MESSAGES = (("user", "synthetic"),)

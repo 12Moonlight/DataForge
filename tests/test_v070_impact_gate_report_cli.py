@@ -208,6 +208,20 @@ def test_cli_pass_fail_and_inconclusive_still_print_json(tmp_path, capsys):
     digests.write_text("train\n", encoding="utf-8")
     eval_ids = [cli("eval-ingest", key, _report(tmp_path / "eval.jsonl"), "--split", "held_out",
                     "--train-digests", digests)[1]["eval_run"]["eval_id"] for key in artifact_ids]
+    code, calibration = cli("calibrate-aa", eval_ids[0], "--min-samples", 10)
+    assert code == 0 and calibration["schema"] == "dataforge.impact.aa_calibration.v1"
+    assert calibration["sample_count"] == 24
+    assert calibration["suggested_aa_noise_band"] == calibration["ci_half_width"] == 0
+    flags = ("--aa-noise-band", "0.03", "--min-coverage-ratio", "0.8")
+    code, restricted = cli("compare", *eval_ids, *flags)
+    assert code == 0 and restricted["aa_noise_band"] == 0.03
+    assert "INSUFFICIENT_COVERAGE" in restricted["status_reasons"]
+    for command in ("gate", "report"):
+        code, result = cli(command, restricted["comparison_id"], *flags, "--require-stat-sig-improvement")
+        assert code == (2 if command == "gate" else 0)
+        policy = (result if command == "gate" else result["report"]["gate"])["policy"]
+        assert policy["require_stat_sig_improvement"] and policy["min_coverage_ratio"] == 0.8
+        assert policy["aa_noise_band"] == 0.03
     code, comparison = cli("compare", *eval_ids)
     assert code == 0 and comparison["n_paired"] == 24
     comparison_id = comparison["comparison_id"]

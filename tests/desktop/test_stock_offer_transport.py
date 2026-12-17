@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11 import desktop_stock_offer_transport as P
+from dataforge_workbench.local_serving_v11 import desktop_lifecycle as P
 FRAME = b"DF-A1"
 
 

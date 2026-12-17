@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import test_local_serving_v11_stock_launcher as fixture
-from dataforge_workbench.local_serving_v11 import desktop_stock_bootstrap as B
+from dataforge_workbench.local_serving_v11 import desktop_lifecycle as B
 
 
 @unittest.skipUnless(sys.platform == "linux" and os.uname().machine == "x86_64", "Linux x64")

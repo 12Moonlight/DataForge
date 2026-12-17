@@ -59,10 +59,10 @@ dforge impact --help</code></pre>
       </ol>
     </section>
     <section class="architecture" aria-labelledby="preview-title">
-      <h2 id="preview-title">New in DataForge 1.1 (v1.1.2)</h2>
-      <p>Verified Local GGUF Serving validates model headers and SHA-256 digests, tracks worker memory across load and unload, streams desktop chat, and opens an authenticated OpenAI-compatible localhost endpoint (<code>http://127.0.0.1</code>) for external coding agents and SDK clients.</p>
-      <p>Eval Lab expands to 17 offline rubric rules — including strict 4-layer tool-call validation and honest accounting for missing or empty outputs — while Forge Impact calibrates A/A noise bands to block false wins.</p>
-      <p>Model Studio adds SFT, DPO, and ORPO VRAM pre-flight estimates alongside Apple Silicon MLX safety guards that verify validation group sizing and confirmed optimizer steps before export.</p>
+      <h2 id="preview-title">New in DataForge v1.2.0</h2>
+      <p>Behavior Lab (<code>dforge behavior</code>) captures failed outputs, redacts imported external transcripts, replays prompt/config adjustments against Eval Lab rubrics before training, and blocks holdout split leakage when exporting SFT or preference datasets.</p>
+      <p>Offline Trust Root (<code>dforge verify-bundle</code>) verifies packaged bundles with pure stdlib checks, while Deterministic Benchmarking (<code>dforge bench</code>) separates cold and warm runs with <code>DF-077</code> runtime attestation and <code>DF-078</code> anti-gaming flags.</p>
+      <p>Opt-in Agent Tool Sandboxing (<code>dforge sandbox</code>) enforces default-deny capabilities with real OS isolation (Seatbelt, Landlock, AppContainer) and redacted audit receipts alongside Verified Local GGUF Serving and 17-rule Eval Lab scoring.</p>
     </section>
     <section class="architecture" aria-labelledby="architecture-title">
       <h2 id="architecture-title">One local workspace</h2>

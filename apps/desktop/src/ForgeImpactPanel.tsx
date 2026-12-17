@@ -201,6 +201,13 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
   const [inspections, setInspections] = useState<Partial<Record<"baseline" | "candidate", ImpactXrayInspection>>>({});
   const [sampleCount, setSampleCount] = useState<number | null>(null);
   const [latestComparison, setLatestComparison] = useState<ImpactComparison | null>(null);
+  const [band, setBand] = useState("");
+  const [coverage, setCoverage] = useState("");
+  const [significance, setSignificance] = useState(false);
+  const evidence = {
+    aaNoiseBand: band === "" ? undefined : Number(band),
+    minCoverageRatio: coverage === "" ? undefined : Number(coverage),
+  };
   const [comparisonId, setComparisonId] = useState("");
   const [releaseArtifactId, setReleaseArtifactId] = useState("");
   const [gate, setGate] = useState<ImpactGateResult | null>(null);
@@ -312,6 +319,7 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
   async function compare(data: FormData) {
     chooseComparison("");
     const result = await desktopIpc.impactCompare({
+      ...evidence,
       baselineEvalId: field(data, "baselineEval"),
       candidateEvalId: field(data, "candidateEval"),
       releaseArtifactId: releaseArtifactId || undefined,
@@ -323,7 +331,10 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
 
   async function runGate() {
     setGate(null);
-    const result = await desktopIpc.impactGate({ comparisonId, releaseArtifactId: releaseArtifactId || undefined });
+    const result = await desktopIpc.impactGate({
+      comparisonId, releaseArtifactId: releaseArtifactId || undefined, ...evidence,
+      requireStatSigImprovement: significance || undefined,
+    });
     if (result?.schema !== "dataforge.impact.gate.v1"
       || !Object.hasOwn(gateExitCodes, result.verdict)
       || result.exit_code !== gateExitCodes[result.verdict]
@@ -468,6 +479,14 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
 
         <form className="studio-stack" onSubmit={(event) => submit(event, compare)}>
           <div className="studio-form-grid">
+            <Field label={language === "vi" ? "Biên nhiễu A/A (tùy chọn)" : "A/A noise band (optional)"}>
+              <input type="number" min="0" step="any" value={band} disabled={busy}
+                onChange={(event) => { setBand(event.target.value); setGate(null); }} />
+            </Field>
+            <Field label={language === "vi" ? "Tỷ lệ bao phủ tối thiểu (0–1)" : "Minimum coverage ratio (0–1)"}>
+              <input type="number" min="0" max="1" step="any" value={coverage} disabled={busy}
+                onChange={(event) => { setCoverage(event.target.value); setGate(null); }} />
+            </Field>
             <Field label={copy.evalBaseline}><select name="baselineEval" required><option value="">{copy.choose}</option>{evalOptions}</select></Field>
             <Field label={copy.evalCandidate}><select name="candidateEval" required><option value="">{copy.choose}</option>{evalOptions}</select></Field>
             <Field label={copy.releaseArtifact}><select value={releaseArtifactId} onChange={(event) => {
@@ -496,8 +515,12 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
         </>}
 
         <h3>{copy.gateTitle}</h3>
+        <label><input type="checkbox" checked={significance} disabled={busy}
+          onChange={(event) => { setSignificance(event.target.checked); setGate(null); }} />
+          {language === "vi" ? "Yêu cầu cải thiện có ý nghĩa thống kê" : "Require statistically significant improvement"}
+        </label>
         <div className="d5-actions">
-          <button className="secondary-action" type="button" onClick={() => void run(runGate)} disabled={busy || !selected}>{copy.runGate}</button>
+          <button className="secondary-action" type="button" onClick={() => void run(runGate)} disabled={busy || !selected || Number(band) < 0 || Number(coverage) < 0 || Number(coverage) > 1}>{copy.runGate}</button>
         </div>
         {gate && <div className={gate.verdict === "PASS" ? "wvi-success" : gate.verdict === "FAIL" ? "action-error" : "wvi-notice"} role="status">
           <strong>{copy.gateTitle}</strong> <span className="d5-badge">{copy[gate.verdict]}</span>

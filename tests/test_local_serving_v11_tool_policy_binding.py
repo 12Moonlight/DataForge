@@ -4,13 +4,11 @@ from dataclasses import replace
 from hashlib import sha256
 import unittest
 
-from dataforge_workbench.local_serving_v11 import _tool_policy_binding as T
-from dataforge_workbench.local_serving_v11._tool_policy_manifest import _PolicyScope, _expected_bytes
-from dataforge_workbench.local_serving_v11._tool_provider import ToolProfile
-from dataforge_workbench.local_serving_v11._tool_wire import ToolDeclaration
+from dataforge_workbench.local_serving_v11 import tool_runtime as T
+from dataforge_workbench.local_serving_v11.tool_runtime import _PolicyScope, _expected_bytes, ToolProfile
+from dataforge_workbench.local_serving_v11.server import ToolDeclaration
 from dataforge_workbench.local_serving_v11.entrypoint import review_plan
-from dataforge_workbench.local_serving_v11.linux_host import LinuxHost, Receipt
-from dataforge_workbench.local_serving_v11.owner import Attempt, Binding, Owner
+from dataforge_workbench.local_serving_v11.owner import LinuxHost, Receipt, Attempt, Binding, Owner
 
 
 _SIGNATURE = b"controlled-test-result-not-a-signature"

@@ -321,6 +321,7 @@ fn resolve_runtime_binary(app: &tauri::AppHandle) -> Result<PathBuf, DesktopDiag
 struct ProcessMemory {
     pss_bytes: Option<u64>,
     rss_bytes: Option<u64>,
+    peak_rss_bytes: Option<u64>,
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -349,6 +350,7 @@ fn parse_proc_memory_texts(smaps_rollup: Option<&str>, status: Option<&str>) -> 
     ProcessMemory {
         pss_bytes,
         rss_bytes,
+        peak_rss_bytes: status.and_then(|s| parse_kib_field(s, "VmHWM:")),
     }
 }
 
@@ -682,7 +684,12 @@ fn read_bounded_body(
     Ok(out)
 }
 
-fn worker_probe_ready(endpoint: SocketAddr, worker_key: &SecretString, alias: &str) -> Result<bool, DesktopDiagnostic> {
+fn worker_probe_ready(
+    endpoint: SocketAddr,
+    worker_key: &SecretString,
+    alias: &str,
+    telemetry: &mut RuntimeTelemetrySnapshot,
+) -> Result<bool, DesktopDiagnostic> {
     let Ok(mut stream) = TcpStream::connect_timeout(&endpoint, WORKER_PROBE_TIMEOUT) else {
         return Ok(false);
     };
@@ -707,31 +714,171 @@ fn worker_probe_ready(endpoint: SocketAddr, worker_key: &SecretString, alias: &s
     let body = read_bounded_body(&head, leftover, stream, MAX_HTTP_RESPONSE_BYTES)?;
     let parsed: Value = serde_json::from_slice(&body)
         .map_err(|_| diag("DF627", "invalid worker /v1/models JSON"))?;
-    let matches_alias = parsed
-        .get("data")
-        .and_then(Value::as_array)
-        .is_some_and(|arr| {
-            arr.iter()
-                .any(|item| item.get("id").and_then(Value::as_str) == Some(alias))
-        })
-        || parsed
-            .get("models")
-            .and_then(Value::as_array)
-            .is_some_and(|arr| {
-                arr.iter().any(|item| {
-                    item.get("name").and_then(Value::as_str) == Some(alias)
-                        || item.get("model").and_then(Value::as_str) == Some(alias)
-                })
-            });
-    if !matches_alias {
-        return Err(diag("DF627", "worker /v1/models alias mismatch"));
-    }
+    let model = matching_model(&parsed, alias)
+        .ok_or_else(|| diag("DF627", "worker /v1/models alias mismatch"))?;
+    telemetry.observe_headers(&head.headers);
+    telemetry.observe(model);
     Ok(true)
+}
+
+fn matching_model<'a>(parsed: &'a Value, alias: &str) -> Option<&'a Value> {
+    let matches = |key: &str, fields: &[&str]| {
+        parsed.get(key)?.as_array()?.iter().find(|item| {
+            fields.iter().any(|field| item.get(*field).and_then(Value::as_str) == Some(alias))
+        })
+    };
+    matches("data", &["id"]).or_else(|| matches("models", &["name", "model"]))
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeTelemetrySnapshot {
+    pub backend_requested: String,
+    pub backend_actual: String,
+    pub kv_cache_dtype_requested: String,
+    pub kv_cache_dtype_actual: String,
+    pub gpu_layers_requested: Option<u32>,
+    pub gpu_layers_actual: Option<u32>,
+    pub context_requested: Option<u32>,
+    pub context_actual: Option<u32>,
+    pub chat_template_source: String,
+    pub ttft_ms: Option<f64>,
+    pub prefill_tok_per_s: Option<f64>,
+    pub decode_tok_per_s: Option<f64>,
+    pub peak_rss_mb: Option<f64>,
+    pub peak_vram_mb: Option<f64>,
+    pub free_vram_mb: Option<f64>,
+    pub memory_status: String,
+    pub backend_fallback_detected: bool,
+    pub kv_cache_fallback_detected: bool,
+    pub fallback_reason: Option<String>,
+}
+
+impl RuntimeTelemetrySnapshot {
+    fn launch(cmd: &Command) -> Self {
+        let arg = |key: &str| {
+            let mut args = cmd.get_args();
+            args.find(|a| *a == key)?;
+            args.next()?.to_str().map(str::to_ascii_lowercase)
+        };
+        let kv = match (arg("--cache-type-k"), arg("--cache-type-v")) {
+            (Some(k), Some(v)) if k == v => k,
+            (None, None) => "auto".into(),
+            _ => "unknown".into(), // A mixed cache has no single dtype.
+        };
+        Self {
+            backend_requested: arg("--backend").unwrap_or_else(|| "auto".into()),
+            backend_actual: "unknown".into(),
+            kv_cache_dtype_requested: kv,
+            kv_cache_dtype_actual: "unknown".into(),
+            gpu_layers_requested: arg("--gpu-layers").and_then(|n| n.parse().ok()),
+            gpu_layers_actual: None,
+            context_requested: arg("--ctx-size").and_then(|n| n.parse().ok()),
+            context_actual: None,
+            chat_template_source: "unknown".into(),
+            ttft_ms: None,
+            prefill_tok_per_s: None,
+            decode_tok_per_s: None,
+            peak_rss_mb: None,
+            peak_vram_mb: None,
+            free_vram_mb: None,
+            memory_status: "unavailable".into(),
+            backend_fallback_detected: false,
+            kv_cache_fallback_detected: false,
+            fallback_reason: None,
+        }
+    }
+
+    fn sample(&mut self, mem: ProcessMemory) {
+        if let Some(bytes) = mem.peak_rss_bytes.or(mem.rss_bytes) {
+            let mb = bytes as f64 / 1048576.0;
+            self.peak_rss_mb = Some(self.peak_rss_mb.map_or(mb, |old| old.max(mb)));
+        }
+    }
+
+    fn observe_headers(&mut self, headers: &HashMap<String, String>) {
+        self.observe(&json!({
+            "backend": headers.get("x-llama-backend"),
+            "kv_cache_dtype": headers.get("x-llama-kv-cache-dtype"),
+            "gpu_layers": headers.get("x-llama-gpu-layers"),
+            "ctx_size": headers.get("x-llama-ctx-size"),
+            "chat_template_source": headers.get("x-llama-chat-template-source"),
+        }));
+    }
+
+    fn observe(&mut self, chunk: &Value) {
+        if let Some(t) = chunk.get("timings") {
+            let metric = |key: &str| t.get(key)?.as_f64().filter(|v| v.is_finite() && *v >= 0.0);
+            let prefill = metric("prompt_per_second").or_else(|| {
+                let ms = metric("prompt_ms").filter(|ms| *ms > 0.0)?;
+                Some(metric("prompt_n")? * 1000.0 / ms).filter(|v| v.is_finite())
+            });
+            self.prefill_tok_per_s = prefill.or(self.prefill_tok_per_s);
+            self.decode_tok_per_s = metric("predicted_per_second").or(self.decode_tok_per_s);
+        }
+        let info = chunk
+            .get("model_info")
+            .or_else(|| chunk.get("runtime"))
+            .or_else(|| chunk.get("meta"))
+            .unwrap_or(chunk);
+        let label = |key: &str| info.get(key)?.as_str().map(str::to_ascii_lowercase);
+        let count = |key: &str| {
+            let n = info.get(key)?;
+            n.as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .or_else(|| n.as_str()?.parse().ok())
+        };
+        self.gpu_layers_actual = count("gpu_layers")
+            .or_else(|| count("n_gpu_layers"))
+            .or(self.gpu_layers_actual);
+        self.context_actual = count("n_ctx")
+            .or_else(|| count("ctx_size"))
+            .or(self.context_actual);
+        if let Some(source) = label("chat_template_source").filter(|s| {
+            matches!(
+                s.as_str(),
+                "gguf" | "custom" | "default" | "builtin" | "file"
+            )
+        }) {
+            self.chat_template_source = source;
+        }
+        let backends = ["cpu", "metal", "cuda", "vulkan"];
+        let types = ["f16", "f32", "bf16", "q8_0", "q4_0", "q4_1", "q5_0", "q5_1"];
+        if let Some(actual) = label("backend").filter(|s| backends.contains(&s.as_str())) {
+            self.backend_actual = actual;
+        }
+        if let Some(actual) = label("kv_cache_dtype")
+            .or_else(|| {
+                let k = label("cache_type_k")?;
+                (k == label("cache_type_v")?).then_some(k)
+            })
+            .filter(|s| types.contains(&s.as_str()))
+        {
+            self.kv_cache_dtype_actual = actual;
+        }
+        self.backend_fallback_detected = backends.contains(&self.backend_requested.as_str())
+            && self.backend_actual != "unknown"
+            && self.backend_requested != self.backend_actual;
+        self.kv_cache_fallback_detected = types.contains(&self.kv_cache_dtype_requested.as_str())
+            && self.kv_cache_dtype_actual != "unknown"
+            && self.kv_cache_dtype_requested != self.kv_cache_dtype_actual;
+        self.fallback_reason = match (
+            self.backend_fallback_detected,
+            self.kv_cache_fallback_detected,
+        ) {
+            (true, true) => Some("Backend and KV cache differ from launch settings".into()),
+            (true, false) => Some("Backend differs from launch settings".into()),
+            (false, true) => Some("KV cache differs from launch settings".into()),
+            _ => None,
+        };
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServeStatusSnapshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_telemetry: Option<RuntimeTelemetrySnapshot>,
     pub runtime_available: bool,
     pub loaded: bool,
     pub owner_epoch: u64,
@@ -774,6 +921,8 @@ pub struct CancelReceipt {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatTurnOutcome {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_telemetry: Option<RuntimeTelemetrySnapshot>,
     pub owner_epoch: u64,
     pub attempt: u64,
     pub completed: bool,
@@ -961,6 +1110,7 @@ fn write_stdin_command(program: &str, args: &[&str], content: &str) -> Result<()
 }
 
 struct ActiveWorker {
+    telemetry: RuntimeTelemetrySnapshot,
     child: Option<ManagedChild>,
     pid: u32,
     endpoint: SocketAddr,
@@ -1184,7 +1334,12 @@ impl LocalServeController {
                 .lock()
                 .map(|t| t.is_some())
                 .unwrap_or(false);
+            let runtime_telemetry = inner.worker.as_mut().map(|w| {
+                w.telemetry.sample(mem);
+                w.telemetry.clone()
+            });
             ServeStatusSnapshot {
+                runtime_telemetry,
                 runtime_available,
                 loaded,
                 owner_epoch: inner.owner_epoch,
@@ -1233,6 +1388,7 @@ impl LocalServeController {
             &artifact.model_id,
             &worker_key,
         )?;
+        let mut telemetry = RuntimeTelemetrySnapshot::launch(&cmd);
         drop(probe_listener);
 
         let raw_child = cmd
@@ -1248,7 +1404,7 @@ impl LocalServeController {
                 managed.terminate();
                 return Err(diag("DF624", "llama-server exited before becoming ready"));
             }
-            match worker_probe_ready(endpoint, &worker_key, &artifact.model_id) {
+            match worker_probe_ready(endpoint, &worker_key, &artifact.model_id, &mut telemetry) {
                 Ok(true) => break,
                 Ok(false) => {
                     if Instant::now() >= deadline {
@@ -1274,6 +1430,7 @@ impl LocalServeController {
                 worker_key,
                 snapshot_id: artifact.snapshot_id,
                 model_id: artifact.model_id,
+                telemetry,
                 context_tokens: clamped_ctx,
             });
         }
@@ -1292,6 +1449,7 @@ impl LocalServeController {
             worker_key: worker_key.to_owned().into(),
             snapshot_id: snapshot_id.to_owned(),
             model_id: format!("df-{sha256}"),
+            telemetry: RuntimeTelemetrySnapshot::launch(Command::new("test").arg("--ctx-size").arg(DEFAULT_CTX_TOKENS.to_string())),
             context_tokens: DEFAULT_CTX_TOKENS,
         });
         inner.owner_epoch
@@ -1367,7 +1525,7 @@ impl LocalServeController {
             return Err(diag("DF618", "chat prompt invalid or empty"));
         }
 
-        let target = {
+        let (target, mut telemetry) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if owner_epoch == 0 || owner_epoch != inner.owner_epoch {
                 return Err(diag("DF618", "stale owner epoch"));
@@ -1385,13 +1543,17 @@ impl LocalServeController {
                 dead.terminate();
                 return Err(diag("DF624", "worker process exited"));
             }
-            WorkerTarget {
+            let telemetry = w.telemetry.clone();
+            (WorkerTarget {
                 endpoint: w.endpoint,
                 worker_key: w.worker_key.clone(),
                 model_id: w.model_id.clone(),
                 owner_epoch: inner.owner_epoch,
-            }
+            }, telemetry)
         };
+        telemetry.ttft_ms = None;
+        telemetry.prefill_tok_per_s = None;
+        telemetry.decode_tok_per_s = None;
 
         let cancelled = Arc::new(AtomicBool::new(false));
         let upstream_holder = Arc::new(Mutex::new(None));
@@ -1451,6 +1613,7 @@ impl LocalServeController {
                 turn_id,
             });
             return Ok(ChatTurnOutcome {
+                runtime_telemetry: None,
                 owner_epoch: target.owner_epoch,
                 attempt: attempt_id,
                 completed: false,
@@ -1482,6 +1645,7 @@ impl LocalServeController {
             target.worker_key.expose_secret(),
             body_bytes.len()
         );
+        let started = Instant::now();
         if stream.write_all(req_head.as_bytes()).is_err() || stream.write_all(&body_bytes).is_err() {
             sink.send_event(ChatStreamEvent::Revoked {
                 epoch: target.owner_epoch,
@@ -1510,6 +1674,7 @@ impl LocalServeController {
                         turn_id,
                     });
                     return Ok(ChatTurnOutcome {
+                        runtime_telemetry: None,
                         owner_epoch: target.owner_epoch,
                         attempt: attempt_id,
                         completed: false,
@@ -1539,6 +1704,7 @@ impl LocalServeController {
             return Err(diag("DF627", "local worker returned non-200 chat status"));
         }
 
+        telemetry.observe_headers(&head.headers);
         let body_reader = BodyReader::from_head(&head, leftover, stream);
         let mut line_reader = BufReader::new(body_reader);
         let mut line = String::new();
@@ -1577,6 +1743,7 @@ impl LocalServeController {
             let Ok(chunk_json) = serde_json::from_str::<Value>(data) else {
                 continue;
             };
+            telemetry.observe(&chunk_json);
             let Some(choice) = chunk_json
                 .get("choices")
                 .and_then(Value::as_array)
@@ -1595,6 +1762,9 @@ impl LocalServeController {
                         && total_bytes + delta_len <= MAX_STREAM_TOTAL_BYTES
                         && receipt < 4096
                     {
+                        if receipt == 0 {
+                            telemetry.ttft_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
+                        }
                         receipt += 1;
                         total_bytes += delta_len;
                         last_delta = delta.to_owned();
@@ -1656,6 +1826,7 @@ impl LocalServeController {
                 });
             }
             return Ok(ChatTurnOutcome {
+                runtime_telemetry: None,
                 owner_epoch: target.owner_epoch,
                 attempt: attempt_id,
                 completed: false,
@@ -1704,7 +1875,17 @@ impl LocalServeController {
                     worker_done: true,
                     drained: true,
                 });
+                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                if inner.owner_epoch == target.owner_epoch {
+                    if let Some(w) = inner.worker.as_mut() {
+                        if w.child.is_some() {
+                            telemetry.sample(read_process_memory(w.pid));
+                        }
+                        w.telemetry = telemetry.clone();
+                    }
+                }
                 return Ok(ChatTurnOutcome {
+                    runtime_telemetry: Some(telemetry),
                     owner_epoch: target.owner_epoch,
                     attempt: attempt_id,
                     completed: true,
@@ -1735,6 +1916,7 @@ impl LocalServeController {
             });
         }
         Ok(ChatTurnOutcome {
+            runtime_telemetry: None,
             owner_epoch: target.owner_epoch,
             attempt: attempt_id,
             completed: false,
@@ -2625,6 +2807,7 @@ mod tests {
                         format!("data: {{\"id\":\"c1\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"Xin \"}},\"finish_reason\":null}}]}}\n\n"),
                         format!("data: {{\"id\":\"c1\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"chào\"}},\"finish_reason\":null}}]}}\n\n"),
                         format!("data: {{\"id\":\"c1\",\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\n"),
+                        "data: {\"choices\":[],\"timings\":{\"predicted_per_second\":7.5}}\n\n".to_owned(),
                         "data: [DONE]\n\n".to_owned(),
                     ];
                     for part in chunks {
@@ -2677,6 +2860,66 @@ mod tests {
         stop.store(true, Ordering::SeqCst);
         let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(200));
         let _ = handle.join();
+    }
+
+    #[test]
+    fn model_probe_reads_only_matching_runtime_and_ignores_training_context() {
+        let mut t = RuntimeTelemetrySnapshot::launch(&Command::new("test"));
+        let models = json!({"data": [
+            {"id":"other", "backend":"cuda"},
+            {"id":"selected", "meta":{"n_ctx_train":8192,"n_gpu_layers":3}}
+        ]});
+        assert!(matching_model(&models, "missing").is_none());
+        t.observe(matching_model(&models, "selected").unwrap());
+        assert_eq!(t.backend_actual, "unknown");
+        assert_eq!(t.context_actual, None);
+        assert_eq!(t.gpu_layers_actual, Some(3));
+        t.observe_headers(&HashMap::from([
+            ("x-llama-backend".into(), "Metal".into()),
+            ("x-llama-ctx-size".into(), "1024".into()),
+        ]));
+        assert_eq!(t.backend_actual, "metal");
+        assert_eq!(t.context_actual, Some(1024));
+        assert!(!t.backend_fallback_detected);
+        let wire = serde_json::to_value(t).unwrap();
+        assert_eq!(wire["kvCacheDtypeActual"], "unknown");
+        assert!(wire["peakVramMb"].is_null());
+    }
+
+    #[test]
+    fn timings_extract_rates_without_confusing_prefill_with_ttft() {
+        let mut t = RuntimeTelemetrySnapshot::launch(&Command::new("test"));
+        t.observe(&json!({"timings":{"prompt_ms":20,"prompt_n":3,"predicted_per_second":8.5}}));
+        assert_eq!(t.prefill_tok_per_s, Some(150.0));
+        assert_eq!(t.decode_tok_per_s, Some(8.5));
+        assert_eq!(t.ttft_ms, None);
+        t.observe(&json!({"timings":{"prompt_per_second":99}}));
+        assert_eq!(t.prefill_tok_per_s, Some(99.0));
+    }
+
+    #[test]
+    fn missing_observations_do_not_invent_gpu_or_context() {
+        let mut t = RuntimeTelemetrySnapshot::launch(Command::new("test").args(["--ctx-size", "512"]));
+        t.observe(&json!({"choices":[]}));
+        t.sample(parse_proc_memory_texts(None, Some("VmHWM: 2048 kB")));
+        assert_eq!(t.peak_rss_mb, Some(2.0));
+        assert_eq!((t.context_requested, t.context_actual), (Some(512), None));
+        assert_eq!((t.peak_vram_mb, t.free_vram_mb, t.gpu_layers_actual), (None, None, None));
+        assert_eq!(t.backend_actual, "unknown");
+        assert_eq!(t.kv_cache_dtype_actual, "unknown");
+        assert!(!t.backend_fallback_detected && !t.kv_cache_fallback_detected);
+    }
+
+    #[test]
+    fn silent_fallback_requires_concrete_observations() {
+        let mut t = RuntimeTelemetrySnapshot::launch(Command::new("test").args([
+            "--backend", "cuda", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
+        ]));
+        t.observe(&json!({"backend":"unknown","kv_cache_dtype":"unsupported"}));
+        assert!(!t.backend_fallback_detected && !t.kv_cache_fallback_detected);
+        t.observe(&json!({"model_info":{"backend":"cpu","kv_cache_dtype":"f16"}}));
+        assert!(t.backend_fallback_detected && t.kv_cache_fallback_detected);
+        assert!(t.fallback_reason.is_some());
     }
 
     #[test]
@@ -2765,6 +3008,10 @@ mod tests {
             .chat_send_with_sink(epoch, &snap_id, "Chào", 7, &sink)
             .unwrap();
         assert!(outcome.completed);
+        let telemetry = outcome.runtime_telemetry.unwrap();
+        assert!(telemetry.ttft_ms.is_some());
+        assert_eq!(telemetry.decode_tok_per_s, Some(7.5));
+        assert_eq!(controller.status_with_runtime(true).unwrap().runtime_telemetry, Some(telemetry));
         let events = sink.take();
         assert!(matches!(events[0], ChatStreamEvent::Bound { .. }));
         assert!(matches!(

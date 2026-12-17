@@ -6,10 +6,8 @@ import unittest
 from unittest.mock import patch
 
 from dataforge_workbench.local_serving_v11 import server
-from dataforge_workbench.local_serving_v11.desktop_cancel_handoff import Observation
-from dataforge_workbench.local_serving_v11.desktop_cancel_issue import CancelIntent, issue_cancel
-from dataforge_workbench.local_serving_v11.linux_host import LinuxHost
-from dataforge_workbench.local_serving_v11.owner import Owner
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import Observation, CancelIntent, issue_cancel
+from dataforge_workbench.local_serving_v11.owner import LinuxHost, Owner
 
 import test_local_serving_v11_cancel_handoff as passive
 import test_local_serving_v11_linux_host as wire

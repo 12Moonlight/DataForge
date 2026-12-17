@@ -40,7 +40,7 @@ python3 -B apps/desktop/scripts/check_hermes_offline_profile.py \
 
 `PROFILE_PASS` means the declaration matches those independent pins. It does not inspect a live profile, resolve a credential, verify the executable, observe egress, or establish that the actual model is loaded. Use the scoped effective-config and network receipts below for a later approved run. Never waive an unknown fallback or incomplete host/worker/client visibility.
 
-Compatibility is also **NOT_RUN**. The [tagged Hermes transport](https://github.com/NousResearch/hermes-agent/blob/3158e0779add50282a6fa69e16e4eb2a26a9a623/agent/transports/chat_completions.py#L297-L331) can add tools or other request fields depending on runtime. DataForge's [current text parser](../../src/dataforge_workbench/local_serving_v11/_http.py) rejects unsupported fields and will not serve tool calls. Check the actual request and response only during separately authorized QA; keep HOLD if Hermes sends anything unsupported rather than stripping fields, adding a relay, or substituting a successful SDK fixture.
+Compatibility is also **NOT_RUN**. The [tagged Hermes transport](https://github.com/NousResearch/hermes-agent/blob/3158e0779add50282a6fa69e16e4eb2a26a9a623/agent/transports/chat_completions.py#L297-L331) can add tools or other request fields depending on runtime. DataForge's [current text parser](../../src/dataforge_workbench/local_serving_v11/server.py) rejects unsupported fields and will not serve tool calls. Check the actual request and response only during separately authorized QA; keep HOLD if Hermes sends anything unsupported rather than stripping fields, adding a relay, or substituting a successful SDK fixture.
 
 ## Once an exact local QA session is approved
 

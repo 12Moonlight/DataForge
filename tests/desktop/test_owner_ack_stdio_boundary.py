@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from dataforge_workbench.desktop import __main__ as entry
 from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
-from dataforge_workbench.local_serving_v11.desktop_stock_bootstrap import StockBootstrap
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import StockBootstrap
 
 
 _TAG = bytes(range(16))

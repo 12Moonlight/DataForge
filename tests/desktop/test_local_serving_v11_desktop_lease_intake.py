@@ -8,10 +8,12 @@ from unittest.mock import patch
 
 import test_local_serving_v11_desktop_pilot_producer as fixture
 
-from dataforge_workbench.local_serving_v11.desktop_lease_intake import (
-    DesktopLeaseIntake, HostOfferedLease,
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import (
+    DesktopLeaseIntake,
+    HostOfferedLease,
+    DesktopCreation,
+    DesktopProducer,
 )
-from dataforge_workbench.local_serving_v11.desktop_pilot_producer import DesktopCreation, DesktopProducer
 from dataforge_workbench.local_serving_v11.entrypoint import review_plan
 from dataforge_workbench.local_serving_v11.owner import Binding, Owner
 

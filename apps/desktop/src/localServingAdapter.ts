@@ -159,7 +159,14 @@ export function createLocalServingSession(
     registerListener(status.httpPort, status.listenerEpoch);
   }
 
+  let telemetry = status.runtimeTelemetry;
+  const telemetryWatchers = new Set<() => void>();
   const chatLease: ChatLease = {
+    get runtimeTelemetry() { return telemetry; },
+    watchTelemetry: (refresh) => {
+      telemetryWatchers.add(refresh);
+      return () => { telemetryWatchers.delete(refresh); };
+    },
     ...selection,
     epoch: ownerEpochToken,
     contextTokens: status.contextTokens,
@@ -194,6 +201,12 @@ export function createLocalServingSession(
               },
             )
             .then((outcome) => {
+              if (sourceCurrent && workerAlive && attemptId === nextAttemptId &&
+                  outcome?.ownerEpoch === ownerEpochNum && outcome.attempt === attemptId &&
+                  outcome.completed && !outcome.cancelled && outcome.runtimeTelemetry !== undefined) {
+                telemetry = outcome.runtimeTelemetry;
+                telemetryWatchers.forEach((refresh) => refresh());
+              }
               if (!sawOwner && !outcome?.cancelled && !outcome?.completed) {
                 receive({ type: "loss", epoch: ownerEpochToken, attempt: attemptToken });
               }

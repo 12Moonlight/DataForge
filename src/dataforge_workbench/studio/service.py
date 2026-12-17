@@ -150,6 +150,7 @@ from .recipes import (
     TrainingRecipe,
     build_default_recipe_registry,
 )
+from .runtime_telemetry import EffectiveRuntime, MemoryTelemetry, RequestedRuntime
 from .ssh import (
     SshComputeBackend,
     exec_ssh_cell,
@@ -1417,11 +1418,17 @@ class StudioService:
         execution_mode: str | None = None,
         runtime_spec: str | None = None,
         expected_sample_ids: Sequence[str] | None = None,
+        runtime_attestation: dict[str, Any] | None = None,
+        requested_runtime: RequestedRuntime | Mapping[str, Any] | None = None,
+        effective_runtime: EffectiveRuntime | Mapping[str, Any] | None = None,
+        memory_telemetry: MemoryTelemetry | Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         return service_eval.eval_run_rubric(
             self, rubric=rubric, suite_name=suite_name, run_id=run_id, adapter_path=adapter_path,
             samples=samples, execution_mode=execution_mode, runtime_spec=runtime_spec,
             expected_sample_ids=expected_sample_ids,
+            runtime_attestation=runtime_attestation, requested_runtime=requested_runtime,
+            effective_runtime=effective_runtime, memory_telemetry=memory_telemetry,
         )
 
     def eval_results_list(self, *, limit: int = 20, run_id: str | None = None) -> dict[str, Any]:

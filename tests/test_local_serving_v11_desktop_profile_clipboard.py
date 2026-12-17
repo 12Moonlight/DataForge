@@ -6,11 +6,13 @@ import os
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11.desktop_profile_clipboard import (
-    DesktopClipboardCompletion, _ClipboardAuthority, _ClipboardSink, _NativeConsent,
-)
-from dataforge_workbench.local_serving_v11.desktop_profile_copy import (
-    CopyReceiptGate, _GestureMarker,
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import (
+    DesktopClipboardCompletion,
+    _ClipboardAuthority,
+    _ClipboardSink,
+    _NativeConsent,
+    CopyReceiptGate,
+    _GestureMarker,
 )
 from dataforge_workbench.local_serving_v11.entrypoint import ReviewSession
 from dataforge_workbench.local_serving_v11.server import LocalServer

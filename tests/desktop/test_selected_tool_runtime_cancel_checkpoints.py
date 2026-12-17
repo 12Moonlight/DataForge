@@ -7,11 +7,9 @@ import unittest
 from unittest.mock import patch
 
 import test_local_serving_v11_desktop_tool_session as fixtures
-from dataforge_workbench.local_serving_v11 import desktop_tool_session as gateway
-from dataforge_workbench.local_serving_v11._http import Request, Response
-from dataforge_workbench.local_serving_v11._tool_provider import ToolIdle
-from dataforge_workbench.local_serving_v11._tool_runtime import ToolAdmission
-from dataforge_workbench.local_serving_v11._tool_wire import ToolDeclaration
+from dataforge_workbench.local_serving_v11 import desktop_lifecycle as gateway
+from dataforge_workbench.local_serving_v11.server import Request, Response, ToolDeclaration
+from dataforge_workbench.local_serving_v11.tool_runtime import ToolIdle, ToolAdmission
 from dataforge_workbench.local_serving_v11.owner import Attempt, Unavailable
 
 
@@ -72,10 +70,10 @@ class NakedToolCancellationTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(self.authority, "on_tool_observation", observe), patch.object(
                 self.owner, "_claim_tool", wraps=self.owner._claim_tool,
             ) as claim, patch(
-                "dataforge_workbench.local_serving_v11._tool_runtime.asyncio.to_thread",
+                "dataforge_workbench.local_serving_v11.tool_runtime.asyncio.to_thread",
                 side_effect=never_probe,
             ), patch(
-                "dataforge_workbench.local_serving_v11._tool_runtime.asyncio.open_connection",
+                "dataforge_workbench.local_serving_v11.tool_runtime.asyncio.open_connection",
                 side_effect=AssertionError("no connection in this fixture"),
             ) as connect:
                 task = asyncio.create_task(runtime.first(
@@ -156,7 +154,7 @@ class NakedToolCancellationTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(self.authority, "on_tool_observation", reenter), patch.object(
                 type(runtime), "_exchange_native", new=only_fixture_reply,
             ), patch(
-                "dataforge_workbench.local_serving_v11._tool_runtime.asyncio.open_connection",
+                "dataforge_workbench.local_serving_v11.tool_runtime.asyncio.open_connection",
                 side_effect=AssertionError("no connection in this fixture"),
             ) as connect:
                 call = await runtime.first(request=self.request, response=self.response,

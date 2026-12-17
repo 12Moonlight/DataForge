@@ -437,6 +437,25 @@ describe("EvalLabV4Panel", () => {
     expect(screen.getByRole("button", { name: "Run Rubric Evaluation" })).toBeEnabled();
   });
 
+  it("starts a Vietnamese tool call evaluation and displays latest and saved runtime evidence", async () => {
+    const report = {
+      requested_runtime: { backend_requested: "cuda" },
+      effective_runtime: { backend_actual: "cpu", fallback_reason: "No GPU" },
+      backend_fallback_detected: true,
+    };
+    invokeMock.mockImplementation(async (command: string) => command === "studio_eval_run_rubric"
+      ? { ...suite, runtime_attestation: report } : { results: [{ ...suite, provenance: { runtime_attestation: report } }] });
+    render(panel({ runs: [] }));
+    fireEvent.change(screen.getByLabelText("Load a rubric preset"), { target: { value: "viToolCallStarterPreset" } });
+    expect(screen.getByLabelText("Rule type")).toHaveValue("tool_call_json_valid");
+    expect((screen.getByLabelText("Samples (JSON or JSON Lines)") as HTMLTextAreaElement).value).toContain("Hà Nội");
+    confirmEvaluation();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Runtime fallback detected · No GPU");
+    fireEvent.click(await screen.findByRole("button", { name: "Approval check · 75 / 100" }));
+    expect(screen.getAllByText("Backend cuda → cpu")).toHaveLength(2);
+    expect(screen.getAllByRole("alert")).toHaveLength(2);
+  });
+
   it("loads history and completes an inline evaluation with no Studio runs", async () => {
     let finishEval!: (result: EvalSuiteResult) => void;
     invokeMock.mockImplementation(async (command: string) => command === "studio_eval_run_rubric"

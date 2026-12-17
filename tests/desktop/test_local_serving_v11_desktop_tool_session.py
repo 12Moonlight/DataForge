@@ -8,13 +8,11 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11 import desktop_serve_attachment as attach
-from dataforge_workbench.local_serving_v11 import desktop_tool_session as tools
-from dataforge_workbench.local_serving_v11._http import fingerprint
-from dataforge_workbench.local_serving_v11._tool_provider import ToolLoad, ToolProfile
+from dataforge_workbench.local_serving_v11 import desktop_lifecycle as lifecycle
+from dataforge_workbench.local_serving_v11.server import fingerprint
+from dataforge_workbench.local_serving_v11.tool_runtime import ToolLoad, ToolProfile
 from dataforge_workbench.local_serving_v11.entrypoint import open_review, review_plan
-from dataforge_workbench.local_serving_v11.linux_host import Receipt
-from dataforge_workbench.local_serving_v11.owner import Binding, Observation, Unavailable
+from dataforge_workbench.local_serving_v11.owner import Receipt, Binding, Observation, Unavailable
 
 
 # Different test-only birth domain from the sibling attachment fixture.
@@ -82,13 +80,13 @@ class ProfileToolScopeTests(unittest.IsolatedAsyncioTestCase):
         receipt = Receipt(os.getpid(), next(_BIRTH), worker.getsockname()[1],
                           os.fstat(worker.fileno()).st_ino, "/fixture.gguf",
                           profile.upstream_model, profile.receipt_sha256, profile.loaded_at, 1)
-        with patch("dataforge_workbench.local_serving_v11.linux_host._probe",
+        with patch("dataforge_workbench.local_serving_v11.owner._probe",
                    return_value=(object(),)):
             session = await open_review(binding=binding, receipt=receipt, authority=authority,
                                         config_sha256=digest, enable_http=True)
         self.addAsyncCleanup(session.stop_http)
         authority.profile = replace(profile, plan=session.owner._plan)
-        attachment = attach._attach_review_gateway(session, owner=session.owner,
+        attachment = lifecycle._attach_review_gateway(session, owner=session.owner,
                                                    binding=binding, enabled=True)
         self.assertIsNotNone(attachment)
         return session, attachment, authority
@@ -103,7 +101,7 @@ class ProfileToolScopeTests(unittest.IsolatedAsyncioTestCase):
         fields = dict(attachment=self.attachment, epoch=self.attachment.epoch,
                       ticket=self.ticket, profile=self.authority.profile, deadline=self.deadline)
         fields.update(changes)
-        return tools._open_selected_profile_runtime(**fields)
+        return lifecycle._open_selected_profile_runtime(**fields)
 
     async def test_only_the_exact_approved_profile_credential_stays_current(self):
         other, other_digest = self.enroll(self.session)

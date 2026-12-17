@@ -9,16 +9,16 @@
 
 **DataForge** giúp bạn chuẩn bị dữ liệu, tinh chỉnh mô hình trên máy cá nhân và kiểm tra kết quả trước khi xuất sang GGUF hoặc Hugging Face.
 
-### Có gì mới ở bản 1.1 (`v1.1.2` Mới nhất)
+### Có gì mới ở bản `v1.2.0` (Mới nhất)
 
-> Nâng cấp trọng tâm từ `v1.0.0` — khép kín chuỗi **Huấn luyện → Chạy & Phục vụ GGUF cục bộ → Chấm Tool-Call & Cổng chống tự lừa mình** ngay trên máy cá nhân:
+> Phát triển tiếp trên nền `v1.1.x` Local GGUF Serving & Forge Impact — bổ sung **Behavior Lab (`dforge behavior`), Benchmark xác định (`dforge bench`), Offline Trust Root (`dforge verify-bundle`) và Agent Tool Sandbox (`dforge sandbox`)**:
 
-- **Chạy GGUF cục bộ & Cổng API OpenAI-Compatible nội bộ:** Xác thực tệp GGUF theo header & SHA-256, chạy worker `llama-server` kèm đo bộ nhớ khi nạp/dỡ, chat streaming trực tiếp trên Desktop, hoặc mở địa chỉ API OpenAI nội bộ (`http://127.0.0.1:<port>/v1`) để cắm vào các agent/ứng dụng ngoài (như Continue, Cline, Hermes hoặc Python SDK) kèm cơ chế sao chép khóa cách ly và thu hồi 1 chạm.
-- **Eval Lab 17 quy tắc với bộ chấm Tool-Call 4 tầng (ngoại tuyến, không dùng `eval()`):** Kiểm tra JSON gọi hàm, khả năng tự từ chối khi không nên gọi (`abstain`), đúng tên hàm và đúng kiểu tham số (`bool` khác `int`) — đồng thời giữ đủ mẫu rỗng/thiếu/dở dang trong mẫu số thay vì giấu lỗi.
-- **Forge Impact Gate chống nhiễu A/A:** Đo dải nhiễu A/A trên cùng một mô hình, gom cụm mẫu theo `source_group_id`, kiểm tra độ phủ trước khi so tốc độ prefill/decode và gắn nhãn `INCONCLUSIVE` (`WITHIN_AA_NOISE_BAND`) nếu mức tăng còn nằm trong dao động ngẫu nhiên.
-- **Ước lượng VRAM cho SFT / DPO / ORPO & Khóa an toàn MLX:** Dự toán VRAM ngay trước khi chạy DPO/ORPO trên host hỗ trợ, chặn sớm lỗi nhóm validation nhỏ hơn batch size (`DF618`) và cấm xuất adapter rỗng khi chưa có bước cập nhật optimizer nào.
+- **Behavior Lab (`DF-033..037`):** Ghi nhận lỗi thực tế hoặc nhập log hội thoại ngoài đã ẩn thông tin nhạy cảm, chạy thử lại cấu hình prompt/temperature/top-p bằng Eval Lab trước khi huấn luyện, và xuất bộ dữ liệu SFT/preference chống rò rỉ tập kiểm tra (`dforge behavior`; kèm module giao diện EN/VI `BehaviorLabPanel.tsx`).
+- **Offline Trust Root & Benchmark xác định (`DF-082`, `DF-043`):** Xác thực gói ngoại tuyến thuần thư viện chuẩn (`dforge verify-bundle`), đo riêng lượt lạnh/ấm kèm p95 và ghi nhận cấu hình thực chạy `DF-077` vào `Forge Impact` (`dforge bench`), không ngụy tạo thông số GPU/VRAM khi chưa đo thật.
+- **Chống gian lận & Telemetry trung thực (`DF-077`, `DF-078`):** Bổ sung cờ `within_aa_noise_band`, `aa_calibrated`, `prefill_vs_decode_split`, `best_of_n_flagged`, thẻ sao chép nhanh đa client OpenAI-compatible, banner hướng dẫn nhanh tiếng Việt và `dforge diagnose --hardware-gate`.
+- **Agent Tool Sandbox tùy chọn (`DF-032`):** Chính sách mặc định từ chối theo từng công cụ, tách token `chat_only` và `tool_enabled`, cách ly tiến trình con bằng sandbox thật của hệ điều hành (Seatbelt, Landlock, AppContainer) kèm nhật ký đã ẩn thông tin nhạy cảm (`dforge sandbox check|run`).
 
-Xem [CHANGELOG.md](CHANGELOG.md) để theo dõi chi tiết và trang [GitHub Releases (`v1.1.2`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.1.2) để tải bộ cài cho macOS, Windows và Linux.
+Xem [CHANGELOG.md](CHANGELOG.md) để theo dõi chi tiết và trang [GitHub Releases (`v1.2.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.2.0) để tải bộ cài cho macOS, Windows và Linux.
 
 ### Forge Impact · Mô hình trả lời đúng nhiều hơn, sao vẫn bị chặn?
 
@@ -32,12 +32,12 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-studio-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-eval-light.png">
-    <img alt="DataForge v1.1.2 Desktop — Model Studio, Local Serving và Eval Lab" src="docs/assets/screenshot-studio-dark.png" width="100%">
+    <img alt="DataForge v1.2.0 Desktop — Model Studio, Local Serving và Eval Lab" src="docs/assets/screenshot-studio-dark.png" width="100%">
   </picture>
 </p>
 
 <details open>
-<summary>Giao diện Desktop `v1.1.2` (Model Studio · Local Serving · Eval Lab &amp; Forge Impact)</summary>
+<summary>Giao diện Desktop `v1.2.0` (Model Studio · Local Serving · Eval Lab &amp; Forge Impact)</summary>
 
 | Model Studio · DPO &amp; Runtime cục bộ (Dark) | Model Hub · Xác minh GGUF &amp; Bộ nhớ (Dark) | Eval Lab · Cổng Forge Impact (Light) |
 | :---: | :---: | :---: |
@@ -49,7 +49,7 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 
 ## Tính năng chính
 
-Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.1.x` (bản hiện tại: `1.1.2`). Các giao diện CLI, Live IPC, MCP và schema `.v1` được khóa theo chính sách SemVer tại [`docs/STABILITY.md`](docs/STABILITY.md).
+Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.2.x` (bản hiện tại: `1.2.0`). Các giao diện CLI, Live IPC, MCP và schema `.v1` được khóa theo chính sách SemVer tại [`docs/STABILITY.md`](docs/STABILITY.md).
 
 | Mức | Phạm vi | Cách sử dụng |
 | --- | --- | --- |
@@ -86,15 +86,15 @@ Các framework lớn từ cộng đồng đã làm rất tốt bài toán huấn
 
 ### Ứng dụng Desktop (macOS, Windows & Linux)
 
-Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v1.1.2`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.1.2) (hoặc tự build từ mã nguồn):
+Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v1.2.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.2.0) (hoặc tự build từ mã nguồn):
 
 | Nền tảng | Kiến trúc | Bộ cài / Tải trực tiếp | Lưu ý lần chạy đầu |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.1.2_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_1.1.2_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_x64-setup.exe) · [`DataForge_1.1.2_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_1.1.2_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_amd64.deb) · [`DataForge_1.1.2_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.1.2_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.2.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.2.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_x64-setup.exe) · [`DataForge_1.2.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.2.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_amd64.deb) · [`DataForge_1.2.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.2.0_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
 
-Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
+Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
 
 ### CLI & Gói Python (`dataforge-workbench`)
 

@@ -9,16 +9,16 @@
 
 **DataForge** helps you prepare training data, fine-tune a model on your own machine and check the result before exporting to GGUF or Hugging Face.
 
-### What's new in 1.1 (`v1.1.2` Latest)
+### What's new in `v1.2.0` (Latest)
 
-> Built as a major step up from `v1.0.0` — turning DataForge into an end-to-end local **Fine-Tune → Serve → Tool-Call Eval → Verified Release** workbench:
+> Built on `v1.1.x` Local GGUF Serving & Forge Impact — adding **Behavior Lab (`dforge behavior`), Deterministic Benchmarking (`dforge bench`), Offline Trust Root (`dforge verify-bundle`), and Opt-in Agent Tool Sandboxing (`dforge sandbox`)**:
 
-- **Local GGUF Serving & OpenAI-Compatible Loopback API:** Verify GGUF files by header & SHA-256, launch `llama-server` with live RSS/VRAM & unload telemetry, stream desktop chat, or expose a localhost OpenAI-compatible endpoint (`http://127.0.0.1:<port>/v1`) for external agents and coding tools (Hermes, Continue, OpenAI SDK) with OS-clipboard credential isolation and 1-click key revocation.
-- **17-Rule Tool-Call Eval Lab (Offline, Zero `eval()`):** Score function calling across four strict layers — valid JSON, correct abstain decisions, tool name matching, and exact argument typing (`bool` vs `int`) — while keeping missing, empty, and incomplete outputs in the denominator.
-- **Anti-Gaming Forge Impact Gate:** Measure same-model A/A noise bands, cluster correlated samples by `source_group_id`, enforce coverage before comparing prefill/decode throughput, and mark small fluctuations `INCONCLUSIVE` (`WITHIN_AA_NOISE_BAND`) instead of false passes.
-- **SFT / DPO / ORPO VRAM Estimator & MLX Safety Guards:** Estimate memory before launching DPO or ORPO runs on compatible hosts, catch undersized MLX validation groups before training starts (`DF618`), and block broken adapter exports when zero optimizer steps executed.
+- **Behavior Lab (`DF-033..037`):** Capture failed outputs or import redacted external JSON/JSONL transcripts, replay prompt/temperature/top-p changes deterministically against Eval Lab rubrics before training, and export SFT or preference datasets guarded against holdout split leakage (`dforge behavior`; EN/VI `BehaviorLabPanel.tsx` module included).
+- **Offline Trust Root & Deterministic Benchmark (`DF-082`, `DF-043`):** Verify offline release bundles with zero third-party crypto dependencies (`dforge verify-bundle`) and run separated cold/warm benchmarks with p95 latency and `DF-077` runtime attestation into `Forge Impact` (`dforge bench`) — never fabricating GPU/VRAM measurements when unavailable.
+- **Anti-Gaming Impact & Honest Telemetry (`DF-077`, `DF-078`):** Surface `within_aa_noise_band`, `aa_calibrated`, `prefill_vs_decode_split`, and `best_of_n_flagged` signals alongside `DF-077` serving attestation, OpenAI-compatible multi-client quick-copy cards, Vietnamese quick-start banner, and `dforge diagnose --hardware-gate`.
+- **Opt-in Agent Tool Sandbox (`DF-032`):** Enforce default-deny per-tool capabilities, separate `chat_only` vs `tool_enabled` tokens, execute child tools inside real OS sandboxes (macOS Seatbelt, Linux Landlock, Windows AppContainer), and emit redacted audit receipts (`dforge sandbox check|run`).
 
-See the [changelog](CHANGELOG.md) for release notes and [GitHub Releases (`v1.1.2`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.1.2) for native macOS, Windows, and Linux installers.
+See the [changelog](CHANGELOG.md) for release notes and [GitHub Releases (`v1.2.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.2.0) for native macOS, Windows, and Linux installers.
 
 ### Forge Impact · Why block a model that got more answers right?
 
@@ -32,12 +32,12 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-studio-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-eval-light.png">
-    <img alt="DataForge v1.1.2 Desktop — Model Studio, Local Serving and Eval Lab" src="docs/assets/screenshot-studio-dark.png" width="100%">
+    <img alt="DataForge v1.2.0 Desktop — Model Studio, Local Serving and Eval Lab" src="docs/assets/screenshot-studio-dark.png" width="100%">
   </picture>
 </p>
 
 <details open>
-<summary>Desktop Showcase (`v1.1.2` · Model Studio, Local GGUF Serving &amp; Forge Impact)</summary>
+<summary>Desktop Showcase (`v1.2.0` · Model Studio, Local GGUF Serving &amp; Forge Impact)</summary>
 
 | Model Studio · DPO &amp; Local Runtime (Dark) | Model Hub · Verified GGUF &amp; Fit (Dark) | Eval Lab · Forge Impact Gate (Light) |
 | :---: | :---: | :---: |
@@ -49,7 +49,7 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 
 ## Features
 
-These readiness labels apply to DataForge `1.1.x` (current release: `1.1.2`). Public CLI, Live IPC, MCP, and `.v1` manifest contracts follow [`docs/STABILITY.md`](docs/STABILITY.md).
+These readiness labels apply to DataForge `1.2.x` (current release: `1.2.0`). Public CLI, Live IPC, MCP, and `.v1` manifest contracts follow [`docs/STABILITY.md`](docs/STABILITY.md).
 
 | Maturity | Scope | What to expect |
 | --- | --- | --- |
@@ -86,15 +86,15 @@ Mature community frameworks already excel at scale: if you need **multi-node GPU
 
 ### Desktop App (macOS, Windows & Linux)
 
-Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v1.1.2`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.1.2) (or built locally from source):
+Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v1.2.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.2.0) (or built locally from source):
 
 | Platform | Architecture | Installer / Direct Download | First-Launch Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.1.2_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_1.1.2_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_x64-setup.exe) · [`DataForge_1.1.2_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_1.1.2_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_amd64.deb) · [`DataForge_1.1.2_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.1.2_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.2.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.2.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_x64-setup.exe) · [`DataForge_1.2.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.2.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_amd64.deb) · [`DataForge_1.2.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.2.0_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
 
-Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/SHA256SUMS.txt.minisig) (plus SLSA build provenance). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
+Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/SHA256SUMS.txt.minisig) (plus SLSA build provenance). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
 
 ### CLI & Python Package (`dataforge-workbench`)
 

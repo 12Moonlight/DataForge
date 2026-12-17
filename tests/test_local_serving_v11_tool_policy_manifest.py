@@ -5,12 +5,14 @@ import json
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11._tool_policy_manifest import _PolicyScope, _policy_signature_input
-from dataforge_workbench.local_serving_v11._tool_provider import ToolProfile
-from dataforge_workbench.local_serving_v11._tool_wire import ToolDeclaration
+from dataforge_workbench.local_serving_v11.tool_runtime import (
+    _PolicyScope,
+    _policy_signature_input,
+    ToolProfile,
+)
+from dataforge_workbench.local_serving_v11.server import ToolDeclaration
 from dataforge_workbench.local_serving_v11.entrypoint import review_plan
-from dataforge_workbench.local_serving_v11.linux_host import LinuxHost, Receipt
-from dataforge_workbench.local_serving_v11.owner import Attempt, Binding, Owner
+from dataforge_workbench.local_serving_v11.owner import LinuxHost, Receipt, Attempt, Binding, Owner
 
 
 _DOMAIN = b"dataforge.desktop.selected-tool-policy.v1\0"

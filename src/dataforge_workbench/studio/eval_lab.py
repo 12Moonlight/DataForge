@@ -26,6 +26,7 @@ from .models import (
     stable_digest,
     utc_now_iso,
 )
+from .runtime_telemetry import EffectiveRuntime, MemoryTelemetry, RequestedRuntime, build_runtime_attestation
 from .schema_budget import SchemaWorkBudget
 from .speech_metrics import (
     _MAX_TEXT_CHARS,
@@ -452,6 +453,7 @@ class EvalSuiteResult(_EvalContract):
     duplicate_count: int | None = None
     duplicate_sample_ids: tuple[str, ...] | None = None
     tool_call_breakdown: dict[str, float] | None = None
+    runtime_attestation: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if self.tool_call_breakdown is not None:
@@ -510,13 +512,16 @@ class EvalSuiteResult(_EvalContract):
             _validate_speech_metrics(self.speech_metrics, sample_count=self.sample_count)
         if self.rubric_digest is not None:
             require_text(self.rubric_digest, "rubric_digest", max_chars=256)
-        if self.provenance is not None:
-            if not isinstance(self.provenance, dict):
-                raise _invalid("provenance")
+        for key in ("provenance", "runtime_attestation"):
+            value = getattr(self, key)
+            if value is None:
+                continue
+            if not isinstance(value, dict):
+                raise _invalid(key)
             try:
-                json.dumps(self.provenance, allow_nan=False)
+                json.dumps(value, allow_nan=False)
             except (TypeError, ValueError, RecursionError):
-                raise _invalid("provenance") from None
+                raise _invalid(key) from None
 
     def to_dict(self) -> dict[str, Any]:
         data = {**super().to_dict(), "samples": [sample.to_dict() for sample in self.samples]}
@@ -525,6 +530,7 @@ class EvalSuiteResult(_EvalContract):
             "tool_call_breakdown",
             "rubric_digest",
             "provenance",
+            "runtime_attestation",
             "expected_count",
             "completed_count",
             "empty_output_count",
@@ -1265,6 +1271,10 @@ def grade_rubric_suite(
     request: EvalSuiteRequest,
     *,
     include_provenance: bool = False,
+    runtime_attestation: dict[str, Any] | None = None,
+    requested_runtime: RequestedRuntime | Mapping[str, Any] | None = None,
+    effective_runtime: EffectiveRuntime | Mapping[str, Any] | None = None,
+    memory_telemetry: MemoryTelemetry | Mapping[str, Any] | None = None,
     schema_budget: SchemaWorkBudget | None = None,
 ) -> EvalSuiteResult:
     """Weight rubric scores and report corpus speech metrics when requested.
@@ -1345,7 +1355,24 @@ def grade_rubric_suite(
         elif rule.kind == "json_schema":
             _check_schema(rule.schema)
     try:
-        eval_id = stable_digest("eval", request.to_dict())
+        if any(item is not None for item in (requested_runtime, effective_runtime, memory_telemetry)):
+            if runtime_attestation is not None or requested_runtime is None or effective_runtime is None:
+                raise _invalid("runtime metadata")
+            requested = (RequestedRuntime(**requested_runtime) if isinstance(requested_runtime, Mapping)
+                         else requested_runtime)
+            effective = (EffectiveRuntime(**effective_runtime) if isinstance(effective_runtime, Mapping)
+                         else effective_runtime)
+            memory = (MemoryTelemetry(**memory_telemetry) if isinstance(memory_telemetry, Mapping)
+                      else memory_telemetry)
+            if not isinstance(requested, RequestedRuntime) or not isinstance(effective, EffectiveRuntime):
+                raise _invalid("runtime metadata")
+            if memory is not None and not isinstance(memory, MemoryTelemetry):
+                raise _invalid("memory_telemetry")
+            runtime_attestation = build_runtime_attestation(requested, effective, memory or MemoryTelemetry())
+        identity = request.to_dict()
+        if runtime_attestation is not None:
+            identity["runtime_attestation"] = runtime_attestation
+        eval_id = stable_digest("eval", identity)
     except (TypeError, ValueError, RecursionError):
         raise _invalid("request JSON") from None
     speech_scores, expectation_results, speech_metrics = _speech_suite(active_rows, samples, rules, rule_metrics)
@@ -1441,12 +1468,14 @@ def grade_rubric_suite(
     incomplete_count = sum(sample.output_status == "incomplete" for sample in scored)
     rubric_digest_val: str | None = None
     provenance_val: dict[str, Any] | None = None
-    if include_provenance:
+    if include_provenance or runtime_attestation is not None:
         provenance_rows = tuple(
             {**row, "output_status": sample.output_status} if sample.output_status in _INCOMPLETE_OUTPUT_STATUSES else row
             for row, sample in zip(active_rows, scored)
         )
-        provenance_val = compute_eval_provenance(request.rubric.to_dict(), provenance_rows, speech_metrics)
+        provenance_val = compute_eval_provenance(
+            request.rubric.to_dict(), provenance_rows, speech_metrics, runtime_attestation=runtime_attestation,
+        )
         rubric_digest_val = compute_rubric_digest(request.rubric.to_dict())
     return EvalSuiteResult(
         eval_id=eval_id,
@@ -1463,6 +1492,7 @@ def grade_rubric_suite(
         tool_call_breakdown=breakdown or None,
         rubric_digest=rubric_digest_val,
         provenance=provenance_val,
+        runtime_attestation=runtime_attestation,
         expected_count=expected_count,
         completed_count=completed_count,
         empty_output_count=empty_output_count,

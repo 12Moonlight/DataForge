@@ -53,6 +53,7 @@ from .models import (
     require_text,
     stable_digest,
 )
+from .runtime_telemetry import EffectiveRuntime, MemoryTelemetry, RequestedRuntime
 
 _MAX_JSON_BYTES = 16 * 1024 * 1024
 _MAX_SCAN_FILES = 2_000
@@ -522,6 +523,10 @@ def eval_run_rubric(
     execution_mode: str | None = None,
     runtime_spec: str | None = None,
     expected_sample_ids: Sequence[str] | None = None,
+    runtime_attestation: dict[str, Any] | None = None,
+    requested_runtime: RequestedRuntime | Mapping[str, Any] | None = None,
+    effective_runtime: EffectiveRuntime | Mapping[str, Any] | None = None,
+    memory_telemetry: MemoryTelemetry | Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     if not isinstance(rubric, Mapping):
         raise StudioError("DF618", "rubric must be an object")
@@ -591,7 +596,11 @@ def eval_run_rubric(
         runtime_spec=runtime_spec,
         expected_sample_ids=tuple(expected_sample_ids) if expected_sample_ids is not None else None,
     )
-    result = grade_rubric_suite(request, include_provenance=True)
+    result = grade_rubric_suite(
+        request, include_provenance=True,
+        runtime_attestation=runtime_attestation, requested_runtime=requested_runtime,
+        effective_runtime=effective_runtime, memory_telemetry=memory_telemetry,
+    )
     payload = _persist_result(workspace, replace(result, created_at=datetime.now(UTC).isoformat()))
     return _fit_result(payload)
 

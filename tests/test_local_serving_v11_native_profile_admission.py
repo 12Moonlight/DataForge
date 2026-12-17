@@ -6,12 +6,15 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11 import _http, server as server_module
-from dataforge_workbench.local_serving_v11.desktop_profile_clipboard import (
-    DesktopClipboardCompletion, _ClipboardProfileAuthority, _ClipboardSink, _NativeCompletion,
+from dataforge_workbench.local_serving_v11 import server as server_module
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import (
+    DesktopClipboardCompletion,
+    _ClipboardProfileAuthority,
+    _ClipboardSink,
+    _NativeCompletion,
     _NativeConsent,
+    _GestureMarker,
 )
-from dataforge_workbench.local_serving_v11.desktop_profile_copy import _GestureMarker
 from dataforge_workbench.local_serving_v11.entrypoint import ReviewSession
 from dataforge_workbench.local_serving_v11.server import LocalServer
 import test_local_serving_v11_profiles as fixture
@@ -44,7 +47,7 @@ class _ScopedFixture(_ClipboardProfileAuthority, _ClipboardSink):
         # Capture credential in isolated test memory only; never print it.
         self.token = row["api_key"]
         self.case.assertEqual(row["base_url"], self.case.session.base_url)
-        self.case.assertFalse(self.case.server._authorized(_http.fingerprint(self.token)))
+        self.case.assertFalse(self.case.server._authorized(server_module.fingerprint(self.token)))
         return True
 
     async def request_write(self, offer, cutoff):
@@ -115,7 +118,7 @@ class NativeProfileAdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(other_thread.is_alive())
         # The original loop has not yet processed cleanup, but auth is sealed.
         self.assertEqual(len(self.server._profile_grants), 1)
-        self.assertFalse(self.server._authorized(_http.fingerprint(self.backend.token)))
+        self.assertFalse(self.server._authorized(server_module.fingerprint(self.backend.token)))
         self.assertEqual((await self.request(self.backend.token))[0], 401)
         self.assertEqual((await self.request(legacy))[0], 200)
         self.assertEqual(len(self.server._profile_grants), 0)

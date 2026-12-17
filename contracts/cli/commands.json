@@ -1,5 +1,5 @@
 {
-  "command_count": 22,
+  "command_count": 26,
   "commands": [
     {
       "name": "artifacts",
@@ -10,6 +10,88 @@
         "--run",
         "--state-db",
         "--workspace"
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "behavior",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "approve",
+          "options": [
+            "--corrected-output",
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "build-dataset",
+          "options": [
+            "--format",
+            "--json",
+            "--out-dir",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "capture",
+          "options": [
+            "--bad-output",
+            "--json",
+            "--model-id",
+            "--model-sha256",
+            "--prompt",
+            "--rubric",
+            "--runtime-attestation",
+            "--source",
+            "--split",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "import",
+          "options": [
+            "--json",
+            "--split",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "list",
+          "options": [
+            "--json",
+            "--split",
+            "--status",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "replay",
+          "options": [
+            "--json",
+            "--rubric",
+            "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "bench",
+      "options": [
+        "--cold-runs",
+        "--endpoint",
+        "--impact-out",
+        "--json",
+        "--model",
+        "--out",
+        "--warm-runs"
       ],
       "subcommands": []
     },
@@ -89,10 +171,14 @@
       "name": "diagnose",
       "options": [
         "--artifact-root",
+        "--endpoint",
+        "--hardware-gate",
         "--json",
         "--no-live",
+        "--pid",
         "--run",
         "--state-db",
+        "--timeout-s",
         "--workspace"
       ],
       "subcommands": []
@@ -176,9 +262,21 @@
       "options": [],
       "subcommands": [
         {
-          "name": "compare",
+          "name": "calibrate-aa",
           "options": [
             "--json",
+            "--min-samples",
+            "--no-live",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "compare",
+          "options": [
+            "--aa-noise-band",
+            "--json",
+            "--min-coverage-ratio",
             "--min-samples",
             "--no-live",
             "--release-artifact-id",
@@ -221,15 +319,18 @@
         {
           "name": "gate",
           "options": [
+            "--aa-noise-band",
             "--allow-contamination-unknown",
             "--allow-report-only",
             "--json",
             "--max-pass-to-fail",
             "--max-regression-rate",
+            "--min-coverage-ratio",
             "--min-pass-rate",
             "--min-samples",
             "--no-live",
             "--release-artifact-id",
+            "--require-stat-sig-improvement",
             "--workspace",
             "--xray-baseline",
             "--xray-candidate"
@@ -262,16 +363,19 @@
         {
           "name": "report",
           "options": [
+            "--aa-noise-band",
             "--allow-contamination-unknown",
             "--allow-report-only",
             "--json",
             "--max-pass-to-fail",
             "--max-regression-rate",
+            "--min-coverage-ratio",
             "--min-pass-rate",
             "--min-samples",
             "--no-live",
             "--output-dir",
             "--release-artifact-id",
+            "--require-stat-sig-improvement",
             "--stem",
             "--workspace"
           ],
@@ -621,6 +725,36 @@
       "subcommands": []
     },
     {
+      "name": "sandbox",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "check",
+          "options": [
+            "--json",
+            "--path",
+            "--policy",
+            "--revoked",
+            "--scope",
+            "--tool"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "run",
+          "options": [
+            "--json",
+            "--policy",
+            "--revoked",
+            "--scope",
+            "--timeout-s",
+            "--tool"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
       "name": "state",
       "options": [],
       "subcommands": [
@@ -803,6 +937,15 @@
         "--run",
         "--state-db",
         "--workspace"
+      ],
+      "subcommands": []
+    },
+    {
+      "name": "verify-bundle",
+      "options": [
+        "--allow-extra",
+        "--json",
+        "--revocations"
       ],
       "subcommands": []
     }

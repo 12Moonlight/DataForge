@@ -10,9 +10,7 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11 import desktop_stock_bootstrap as B
-from dataforge_workbench.local_serving_v11 import desktop_stock_frozen_ack as A
-from dataforge_workbench.local_serving_v11 import desktop_stock_loss as L
+from dataforge_workbench.local_serving_v11 import desktop_lifecycle as lifecycle
 
 
 @unittest.skipUnless(sys.platform == "linux" and os.uname().machine == "x86_64", "Linux x64")
@@ -29,11 +27,11 @@ class FrozenReplyTests(unittest.IsolatedAsyncioTestCase):
             self.starts += 1
             raise AssertionError("reply must not release the launch gate")
 
-        self.enterContext(patch.object(B, "launch_stock", unexpected_launch))
+        self.enterContext(patch.object(lifecycle, "launch_stock", unexpected_launch))
         self.host = self.stock()
 
     def stock(self):
-        stock = B.StockBootstrap(
+        stock = lifecycle.StockBootstrap(
             origin_loop=self.loop, model=self.model, stamp=(1, 2, 3, 4, 5), quit_token=object(),
             native_current=lambda: True, seal_retired=lambda: None,
             max_handoff_s=10, enabled=True, **self.scope, **self.pick,
@@ -48,7 +46,7 @@ class FrozenReplyTests(unittest.IsolatedAsyncioTestCase):
         writer.shutdown(socket.SHUT_RD)
         reader.shutdown(socket.SHUT_WR)
         self.writer = writer
-        self.cookie = L._observe_owned_cookie(reader)
+        self.cookie = lifecycle._observe_owned_cookie(reader)
         self.assertGreater(self.cookie, 0)
         accepted = []
 
@@ -78,7 +76,7 @@ class FrozenReplyTests(unittest.IsolatedAsyncioTestCase):
             tag=bytes(range(16)), not_after_ns=time.monotonic_ns() + 4_000_000_000,
             **self.scope, **self.pick,
         )
-        return A._FrozenReplyBinding(**(base | overrides))
+        return lifecycle._FrozenReplyBinding(**(base | overrides))
 
     def receive(self, binding, **options):
         tx, rx = socket.socketpair(socket.AF_UNIX, options.get("kind", socket.SOCK_DGRAM))
@@ -87,13 +85,13 @@ class FrozenReplyTests(unittest.IsolatedAsyncioTestCase):
         rx.setblocking(False)
         tx.settimeout(options.get("timeout", 0.0))
         tx.set_inheritable(options.get("inheritable", False))
-        return A._FrozenReplySession(A._SEAL, binding, owned_control=tx), tx, rx
+        return lifecycle._FrozenReplySession(lifecycle._SEAL, binding, owned_control=tx), tx, rx
 
     def emit(self, session):
         # Inject only the already-approved app-mode condition for this unit
         # sink; no real production caller or proof provider is installed.
-        with patch.object(A, "_packaged_linux", return_value=True):
-            return A._emit_frozen_owner_reply(session)
+        with patch.object(lifecycle, "_packaged_linux", return_value=True):
+            return lifecycle._emit_frozen_owner_reply(session)
 
     def no_packet(self, peer):
         with self.assertRaises(BlockingIOError):
@@ -124,7 +122,7 @@ class FrozenReplyTests(unittest.IsolatedAsyncioTestCase):
         self.assert_parked(offer)
 
     async def test_no_provider_source_entry_or_early_retain_can_emit(self):
-        self.assertFalse(A._emit_frozen_owner_reply(None))
+        self.assertFalse(lifecycle._emit_frozen_owner_reply(None))
         early = []
 
         def retain(offer):
@@ -142,7 +140,7 @@ class FrozenReplyTests(unittest.IsolatedAsyncioTestCase):
         confirmation = self.host.take_confirmation(offer, **self.scope)
         binding = self.binding(offer, confirmation=confirmation)
         session, tx, rx = self.receive(binding)
-        self.assertFalse(A._emit_frozen_owner_reply(session))
+        self.assertFalse(lifecycle._emit_frozen_owner_reply(session))
         self.assertEqual(tx.fileno(), -1)
         self.no_packet(rx)
         self.assertFalse(self.host._correlated)
@@ -154,7 +152,7 @@ class FrozenReplyTests(unittest.IsolatedAsyncioTestCase):
         binding = self.binding(offer, confirmation=confirmation)
         for change in (dict(channel=object()), dict(view=object()), dict(fence=object()),
                        dict(snapshot=object()), dict(generation=8), dict(generation=True),
-                       dict(offer=B.PendingStockLaunch(offer.marker, offer.task))):
+                       dict(offer=lifecycle.PendingStockLaunch(offer.marker, offer.task))):
             with self.subTest(fields=tuple(change)):
                 session, tx, rx = self.receive(replace(binding, **change))
                 self.assertFalse(self.emit(session))
@@ -200,7 +198,7 @@ class FrozenReplyTests(unittest.IsolatedAsyncioTestCase):
                 session, tx, rx = self.receive(self.binding(
                     offer, confirmation=confirmation, not_after_ns=20,
                 ))
-                with patch.object(A, "time") as stamp:
+                with patch.object(lifecycle, "time", wraps=time) as stamp:
                     stamp.monotonic_ns.side_effect = iter(clock)
                     self.assertFalse(self.emit(session))
                 self.assertEqual(tx.fileno(), -1)

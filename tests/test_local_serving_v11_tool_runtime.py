@@ -7,11 +7,14 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11 import linux_host
-from dataforge_workbench.local_serving_v11._http import Request, Response
-from dataforge_workbench.local_serving_v11._tool_provider import ToolLoad, ToolProfile
-from dataforge_workbench.local_serving_v11._tool_runtime import SelectedToolRuntime, ToolAdmission
-from dataforge_workbench.local_serving_v11._tool_wire import ToolDeclaration
+from dataforge_workbench.local_serving_v11 import owner as linux_host
+from dataforge_workbench.local_serving_v11.server import Request, Response, ToolDeclaration
+from dataforge_workbench.local_serving_v11.tool_runtime import (
+    ToolLoad,
+    ToolProfile,
+    SelectedToolRuntime,
+    ToolAdmission,
+)
 from dataforge_workbench.local_serving_v11.entrypoint import review_plan
 from dataforge_workbench.local_serving_v11.owner import Attempt, Binding, Busy, Observation, Owner, Stop, Stopped, Unavailable
 

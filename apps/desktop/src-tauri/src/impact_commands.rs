@@ -407,7 +407,22 @@ pub(super) async fn impact_ingest_eval(
     .await
 }
 
+fn evidence_options(
+    band: Option<f64>,
+    coverage: Option<f64>,
+) -> [(&'static str, Option<String>); 2] {
+    [
+        ("--aa-noise-band", band.map(|v| v.to_string())),
+        ("--min-coverage-ratio", coverage.map(|v| v.to_string())),
+    ]
+}
+
+fn significance_switch(required: Option<bool>) -> (&'static str, Option<bool>) {
+    ("--require-stat-sig-improvement", required)
+}
+
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn impact_compare(
     app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
@@ -415,7 +430,10 @@ pub(super) async fn impact_compare(
     candidate_eval_id: String,
     release_artifact_id: Option<String>,
     min_samples: Option<u64>,
+    aa_noise_band: Option<f64>,
+    min_coverage_ratio: Option<f64>,
 ) -> Result<Value, DesktopDiagnostic> {
+    let [band, coverage] = evidence_options(aa_noise_band, min_coverage_ratio);
     impact_request(
         app,
         preferences,
@@ -424,6 +442,8 @@ pub(super) async fn impact_compare(
         [
             ("--release-artifact-id", release_artifact_id),
             ("--min-samples", min_samples.map(|value| value.to_string())),
+            band,
+            coverage,
         ],
         &[],
     )
@@ -441,11 +461,15 @@ pub(super) async fn impact_gate(
     max_pass_to_fail: Option<u64>,
     min_pass_rate: Option<f64>,
     min_samples: Option<u64>,
+    aa_noise_band: Option<f64>,
+    min_coverage_ratio: Option<f64>,
+    require_stat_sig_improvement: Option<bool>,
     allow_contamination_unknown: Option<bool>,
     allow_report_only: Option<bool>,
     xray_baseline: Option<String>,
     xray_candidate: Option<String>,
 ) -> Result<Value, DesktopDiagnostic> {
+    let [band, coverage] = evidence_options(aa_noise_band, min_coverage_ratio);
     impact_request(
         app,
         preferences,
@@ -466,11 +490,14 @@ pub(super) async fn impact_gate(
                 min_pass_rate.map(|value| value.to_string()),
             ),
             ("--min-samples", min_samples.map(|value| value.to_string())),
+            band,
+            coverage,
             ("--xray-baseline", xray_baseline),
             ("--xray-candidate", xray_candidate),
         ],
         &[
             ("--allow-contamination-unknown", allow_contamination_unknown),
+            significance_switch(require_stat_sig_improvement),
             ("--allow-report-only", allow_report_only),
         ],
     )
@@ -595,6 +622,34 @@ mod tests {
         }
         let args = impact_args("xray", &workspace, ["with spaces/model".into()], [], &[]).unwrap();
         assert_eq!(args[2], "with spaces/model");
+    }
+
+    #[test]
+    fn evidence_flags_and_inconclusive_gate() {
+        let args = impact_args(
+            "gate",
+            &env::temp_dir(),
+            ["comparison".into()],
+            evidence_options(Some(0.0), Some(0.9)),
+            &[significance_switch(Some(true))],
+        )
+        .unwrap();
+        assert_eq!(
+            &args[6..],
+            [
+                "--aa-noise-band",
+                "0",
+                "--min-coverage-ratio",
+                "0.9",
+                "--require-stat-sig-improvement"
+            ]
+        );
+        let output =
+            br#"{"verdict":"INCONCLUSIVE","exit_code":2,"reasons":["INSUFFICIENT_COVERAGE"]}"#;
+        assert_eq!(
+            parse_output("gate", Some(2), output).unwrap()["reasons"][0],
+            "INSUFFICIENT_COVERAGE"
+        );
     }
 
     #[test]

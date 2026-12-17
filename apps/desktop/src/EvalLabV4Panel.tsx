@@ -1,9 +1,14 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { ConfirmActionButton } from "./ConfirmActionButton";
 import { DesktopIpcError, desktopIpc } from "./desktopIpc";
-import type { EvalOutputStatus, EvalRubricRule, EvalRubricSpec, EvalSampleScore, EvalSuiteResult, ExperimentDiffResult, StudioRun } from "./desktopIpc";
+import type { EvalOutputStatus, EvalRubricRule, EvalRubricSpec, EvalSampleScore, EvalSuiteResult as IpcSuiteResult, ExperimentDiffResult, StudioRun } from "./desktopIpc";
 import { evalV4Strings, type EvalV4StringKey } from "./evalV4Strings";
 import { useI18n, type Language, type TranslationKey } from "./i18n";
+
+type EvalSuiteResult = IpcSuiteResult & {
+  runtime_attestation?: Record<string, unknown>;
+  provenance?: { runtime_attestation?: Record<string, unknown> };
+};
 
 export interface EvalLabV4PanelProps {
   runs: StudioRun[];
@@ -161,6 +166,7 @@ const ruleKinds = ["exact_match", "contains", "not_contains", "regex", "json_val
 const normalizationProfiles = ["legacy_v1", "strict_unicode_v1", "vi_asr_v1"] as const;
 const presets = {
   jsonSchemaPreset: { kind: "json_schema", schema: '{"type":"object","required":["status"],"properties":{"status":{"type":"string"}}}' },
+  viToolCallStarterPreset: { kind: "tool_call_json_valid" },
   keywordPreset: { kind: "contains", target: "approved" },
   overlapPreset: { kind: "token_overlap", threshold: "0.5" },
 } as const;
@@ -377,10 +383,17 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
     setRules((current) => current.map((rule) => rule.key === key ? { ...rule, ...update } : rule));
   }
 
-  function loadSampleTemplate() {
+  function loadSampleTemplate(choice: Preset = preset) {
     recordEdit();
     setLoadedHeldOut(false);
-    const output = preset === "jsonSchemaPreset" ? '{"status":"approved"}' : "approved";
+    if (choice === "viToolCallStarterPreset") {
+      setSamplesText(JSON.stringify([
+        { prompt: "Tra thời tiết Hà Nội.", output: JSON.stringify({ name: "thoi_tiet", arguments: { city: "Hà Nội" } }) },
+        { prompt: "Tra thời tiết Đà Nẵng.", output: "Trời nắng." },
+      ], null, 2));
+      return;
+    }
+    const output = choice === "jsonSchemaPreset" ? '{"status":"approved"}' : "approved";
     setSamplesText(JSON.stringify([
       { prompt: copy.samplePrompt, output, reference: output },
       { prompt: copy.samplePrompt, output: "denied", reference: output },
@@ -481,6 +494,9 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
           const choice = event.currentTarget.value as Preset;
           if (!choice) return;
           setPreset(choice);
+          if (choice === "viToolCallStarterPreset" && !samplesText.trim() && !runId && !adapterPath.trim()) {
+            loadSampleTemplate(choice);
+          }
           setRules([makeRule(nextRuleKey.current++, presets[choice])]);
         }}>
           <option value="" disabled>{copy.choosePreset}</option>
@@ -593,7 +609,7 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
       <input value={bundleId} maxLength={128} disabled={locked} onChange={(event) => setBundleId(event.currentTarget.value)} />
     </label>
     <div className="action-buttons">
-      <button type="button" className="secondary-action" disabled={locked} onClick={loadSampleTemplate}>{copy.loadTemplate}</button>
+      <button type="button" className="secondary-action" disabled={locked} onClick={() => loadSampleTemplate()}>{copy.loadTemplate}</button>
       <button type="button" className="secondary-action" disabled={locked || !bundleId.trim()}
         onClick={() => void loadHeldOut()}>{loadingHeldOut ? copy.loadingHeldOut : copy.loadHeldOut}</button>
     </div>
@@ -628,13 +644,33 @@ function resolveStatusCounts(result: EvalSuiteResult) {
   return { completedCount, emptyOutputCount, missingCount, incompleteCount, duplicateCount };
 }
 
+function RuntimeSummary({ report, copy }: { report: Record<string, unknown>; copy: Copy }) {
+  const field = (record: unknown, key: string) => {
+    if (!record || typeof record !== "object") return undefined;
+    const value = (record as Record<string, unknown>)[key];
+    return typeof value === "string" && value && value !== "unknown" ? value : undefined;
+  };
+  const requested = report.requested_runtime;
+  const actual = report.effective_runtime;
+  const reason = field(actual, "fallback_reason");
+  return <div className="wvi-notice">
+    <strong>{copy.runtimeEvidence}</strong>
+    <div>Backend {field(requested, "backend_requested") ?? copy.unknown} → {field(actual, "backend_actual") ?? copy.unknown}</div>
+    <div>KV Cache {field(requested, "kv_cache_dtype_requested") ?? copy.unknown} → {field(actual, "kv_cache_dtype_actual") ?? copy.unknown}</div>
+    {(report.backend_fallback_detected === true || report.kv_cache_fallback_detected === true) &&
+      <strong role="alert">{copy.runtimeFallback}{reason && ` · ${reason}`}</strong>}
+  </div>;
+}
+
 const ScoreBreakdown = memo(function ScoreBreakdown({ result, copy, language }: {
   result: EvalSuiteResult; copy: Copy; language: Language;
 }) {
   const rate = result.pass_rate.toLocaleString(language, { style: "percent", maximumFractionDigits: 2 });
   const totalCount = result.expected_count ?? result.sample_count;
   const statusCounts = resolveStatusCounts(result);
+  const report = result.runtime_attestation ?? result.provenance?.runtime_attestation;
   return <div className="studio-stack">
+    {report && <RuntimeSummary report={report} copy={copy} />}
     <div className="wvi-kpi-row">
       <div className="wvi-kpi-card">{copy.overallScore}<strong>{displayValue(result.overall_score, language)} / 100</strong></div>
       <div className="wvi-kpi-card">{copy.passRate}<strong>{rate}</strong></div>

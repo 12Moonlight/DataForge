@@ -54,13 +54,18 @@ def _run_operation(svc: ImpactService, args: argparse.Namespace) -> dict[str, An
                 limit=args.limit, batch_size=args.batch_size, split=args.split, metric_key=args.metric,
                 pass_threshold=args.threshold, runner=partial(subprocess.run, check=False, stdout=sys.stderr),
             )
+        case "calibrate-aa":
+            return svc.calibrate_aa(args.eval_id, min_samples=args.min_samples)
         case "compare":
             return svc.compare_evals(
                 args.baseline_eval_id, args.candidate_eval_id, release_artifact_id=args.release_artifact_id,
+                aa_noise_band=args.aa_noise_band, min_coverage_ratio=args.min_coverage_ratio,
                 min_samples=args.min_samples,
             )
         case "gate" | "report":
             policy = ImpactGatePolicy(
+                aa_noise_band=args.aa_noise_band, min_coverage_ratio=args.min_coverage_ratio,
+                require_stat_sig_improvement=args.require_stat_sig_improvement,
                 max_regression_rate=args.max_regression_rate, max_pass_to_fail=args.max_pass_to_fail,
                 min_pass_rate=args.min_pass_rate, min_samples=args.min_samples,
                 allow_contamination_unknown=args.allow_contamination_unknown, allow_report_only=args.allow_report_only,

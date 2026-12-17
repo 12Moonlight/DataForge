@@ -4,6 +4,19 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-17
+
+### Added
+
+- **DF-033..037 Behavior Lab (PR #206):** Added workspace-scoped SQLite failure capture and redacted explicit import (`src/dataforge_workbench/behavior/`), deterministic pre-train prompt/config replay via `eval_lab.grade_rubric_suite`, zero-leakage SFT/preference dataset export guarded by normalized prompt digests and `split_guard.assert_disjoint_splits`, `dforge behavior` CLI subcommands (`capture`, `import`, `list`, `approve`, `replay`, `build-dataset`), and the bilingual EN/VI `apps/desktop/src/BehaviorLabPanel.tsx` UI component.
+- **DF-082 Offline Trust Root & DF-043 Deterministic Benchmark (PR #205):** Added pure-stdlib `dataforge.trust_root.v1` offline bundle verification (`src/dataforge_workbench/security/trust_root.py`), non-cherry-picking cold/warm benchmark execution (`src/dataforge_workbench/benchmark/`) with nearest-rank p95 latency, `DF-077` runtime attestation (reporting `"unknown"`/`"unavailable"` when unmeasured), `ImpactService.ingest_eval` row export, and `dforge verify-bundle` / `dforge bench` CLI commands.
+- **DF-032 Opt-in Agent Tool Sandbox (PR #207):** Added default-deny capability policy, `chat_only` vs `tool_enabled` token scoping, symlink/traversal fail-closed checks, bounded child-tree termination on timeout/cancel, redacted audit receipts (`dataforge.agent_sandbox.audit.v1`) with DF-076 trajectory grading (`src/dataforge_workbench/agent_sandbox/`), and `dforge sandbox check|run` CLI commands.
+- **v1.1.5 Hardening Folded In (PR #202, PR #203):** Wired `DF-078` anti-gaming impact flags (`within_aa_noise_band`, `aa_calibrated`, `prefill_vs_decode_split`, `best_of_n_flagged`), generic OpenAI-compatible multi-client quick-copy cards (Hermes, Open WebUI, Continue), Vietnamese Quick-Start starter banner, `dforge diagnose --hardware-gate`, and `DF-077` runtime attestation telemetry across `local_serve_owner`, `LocalChatShell`, and `EvalLab`.
+
+### Changed
+
+- **CI Parallelization & v1.1 Scaffolding Consolidation (PR #204):** Parallelized Python wheel/pytest, frontend build/Vitest, and Rust Cargo suites via `.github/scripts/run_ci_toolchains.sh`; allowed single interior ASCII spaces in `_internal/` bundle labels during Desktop inventory checks; and consolidated Rust `local_chat_v11` (`17 -> 5` files) and Python `local_serving_v11` (`31 -> 6` modules) while preserving frozen v1.0.0 manifest contracts.
+
 ## [1.1.2] - 2026-12-17
 
 ### Fixed
@@ -220,6 +233,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Security
 - **Local-Only Credentials & Stdlib Sidecar:** OAuth credentials remain isolated in `<workspace>/.secrets/` (`0600`) with automatic log redaction; packaged sidecar contains only Python 3.12 stdlib modules verified at build time.
 
+[1.2.0]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.2.0
 [1.1.2]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.1.2
 [1.1.1]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.1.1
 [1.1.0]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.1.0

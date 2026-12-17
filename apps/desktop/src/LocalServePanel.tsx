@@ -75,8 +75,12 @@ const en = {
   revokeProfiles: "Revoke keys",
   revokeDone: "Revoked active local API keys.",
   probeTools: "Probe tools",
-  probeSupported: "Tool calling supported.",
-  probeUnsupported: "Tool calling not triggered by model.",
+  connect: "Connect Local Client", ready: "Chat / Streaming: Ready", probe: "Tool Probe",
+  notRun: "Not run", checking: "Checking…", snippet: "Copy snippet", copied: "Snippet copied.",
+  failed: "Could not copy snippet.", probeSupported: "Verified",
+  probeUnsupported: "Unsupported",
+  probeSupportedMsg: "Tool calling supported.",
+  probeUnsupportedMsg: "Tool calling not triggered by model.",
   probeError: "Tool probe failed.",
   note: "Closing chat leaves local serving running. Stop closes the listener only. Quit also stops the local worker.",
 };
@@ -95,8 +99,12 @@ const vi: Record<keyof typeof en, string> = {
   revokeProfiles: "Thu hồi khóa",
   revokeDone: "Đã thu hồi toàn bộ khóa API nội bộ đang hoạt động.",
   probeTools: "Kiểm tra gọi hàm",
-  probeSupported: "Mô hình hỗ trợ gọi hàm (tool calling).",
-  probeUnsupported: "Mô hình chưa kích hoạt gọi hàm.",
+  connect: "Kết nối ứng dụng cục bộ", ready: "Trò chuyện / Truyền dòng: Sẵn sàng", probe: "Kiểm tra gọi hàm",
+  notRun: "Chưa chạy", checking: "Đang kiểm tra…", snippet: "Sao chép đoạn mã", copied: "Đã sao chép đoạn mã.",
+  failed: "Không thể sao chép đoạn mã.", probeSupported: "Đã xác minh",
+  probeUnsupported: "Không hỗ trợ",
+  probeSupportedMsg: "Mô hình hỗ trợ gọi hàm (tool calling).",
+  probeUnsupportedMsg: "Mô hình chưa kích hoạt gọi hàm.",
   probeError: "Kiểm tra gọi hàm thất bại.",
   note: "Đóng chat không dừng phục vụ. Nút Dừng chỉ đóng cổng. Thoát Desktop cũng dừng tiến trình mô hình.",
 };
@@ -339,20 +347,6 @@ export function LocalServePanel({ language, selection, owner = null, chatView }:
     }
   }
 
-  async function handleProbeTools() {
-    if (!owner?.probeTools || phase !== "serving" || auxBusy) return;
-    setAuxBusy(true);
-    try {
-      const probe = await owner.probeTools();
-      const suffix = probe.toolNames.length > 0 ? ` (${probe.toolNames.join(", ")})` : "";
-      setAuxStatus((probe.supported ? labels.probeSupported : labels.probeUnsupported) + suffix);
-    } catch {
-      setAuxStatus(labels.probeError);
-    } finally {
-      setAuxBusy(false);
-    }
-  }
-
   return (
     <section aria-labelledby={title} className="hf-stack">
       <h3 id={title}>{labels.title}</h3>
@@ -379,14 +373,11 @@ export function LocalServePanel({ language, selection, owner = null, chatView }:
             {labels.revokeProfiles}
           </button>
         )}
-        {phase === "serving" && typeof owner?.probeTools === "function" && (
-          <button type="button" disabled={auxBusy} onClick={() => void handleProbeTools()}>
-            {labels.probeTools}
-          </button>
-        )}
       </div>
       <p id={copyDescription}>{hasCopyBridge ? labels.copyReady : labels.copyUnavailable}</p>
       {auxStatus && <p className="d5-subcopy" aria-live="polite">{auxStatus}</p>}
+      {phase === "serving" && view?.port != null && owner &&
+        <ClientCard language={language} model={model} port={view.port} owner={owner} busy={auxBusy} onProbeStatus={setAuxStatus} />}
       {chatOpen && chatView != null &&
         <div>
           {chatView}
@@ -394,4 +385,72 @@ export function LocalServePanel({ language, selection, owner = null, chatView }:
         </div>}
     </section>
   );
+}
+
+function ClientCard({ language, model, port, owner, busy, onProbeStatus }: {
+  language: Props["language"]; model: string; port: number; owner: LocalServeOwner; busy: boolean; onProbeStatus: (msg: string) => void;
+}) {
+  const labels = language === "vi" ? vi : en;
+  const [tab, setTab] = useState(0);
+  const [feedback, setFeedback] = useState<"copied" | "failed" | null>(null);
+  const [probe, setProbe] = useState<"notRun" | "checking" | "probeSupported" | "probeUnsupported" | "probeError">("notRun");
+  const base = `http://127.0.0.1:${port}/v1`;
+  const key = "${DATAFORGE_LOCAL_API_KEY}";
+  const tabs = ["OpenAI SDK / .env", "Continue / Cline / OpenCode", "Hermes (cli-config.yaml)"];
+  const snippets = [
+    `# .env
+OPENAI_BASE_URL=${base}
+OPENAI_API_KEY=${key}
+
+# Python
+import os, openai
+client = openai.OpenAI(base_url="${base}", api_key=os.environ["DATAFORGE_LOCAL_API_KEY"])
+model = "${model}"`,
+    JSON.stringify({ provider: "openai", baseURL: base, apiKey: key, model }, null, 2),
+    `base_url: ${base}
+api_key: ${key}
+model: ${model}`,
+  ];
+
+  async function copySnippet() {
+    try {
+      await navigator.clipboard.writeText(snippets[tab]);
+      setFeedback("copied");
+    } catch {
+      setFeedback("failed");
+    }
+  }
+
+  async function checkTools() {
+    if (!owner.probeTools) return;
+    setProbe("checking");
+    try {
+      const result = await owner.probeTools();
+      setProbe(result.supported && result.toolCallsCount > 0 ? "probeSupported" : "probeUnsupported");
+      const suffix = result.toolNames.length > 0 ? ` (${result.toolNames.join(", ")})` : "";
+      onProbeStatus((result.supported ? labels.probeSupportedMsg : labels.probeUnsupportedMsg) + suffix);
+    } catch {
+      setProbe("probeError");
+      onProbeStatus(labels.probeError);
+    }
+  }
+
+  return <section className="studio-stack" aria-label={labels.connect}>
+    <h4>{labels.connect}</h4>
+    <div className="d5-actions">
+      <span className="d5-badge">{labels.ready}</span>
+      <span className="d5-badge" aria-live="polite">{labels.probe}: {labels[probe]}</span>
+      {owner.probeTools && <button type="button" disabled={busy || probe === "checking"}
+        onClick={() => void checkTools()}>{labels.probeTools}</button>}
+    </div>
+    <div className="d5-actions" role="tablist" aria-label={labels.connect}>
+      {tabs.map((title, index) => <button type="button" role="tab" key={title} aria-selected={tab === index}
+        onClick={() => { setTab(index); setFeedback(null); }}>{title}</button>)}
+    </div>
+    <pre role="tabpanel" aria-label={tabs[tab]} style={{ overflowX: "auto" }}>{snippets[tab]}</pre>
+    <div className="d5-actions">
+      <button type="button" onClick={() => void copySnippet()}>{labels.snippet}</button>
+      <span aria-live="polite">{feedback && labels[feedback]}</span>
+    </div>
+  </section>;
 }

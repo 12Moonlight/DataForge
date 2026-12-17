@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11 import _http, linux_host, owner, server
+from dataforge_workbench.local_serving_v11 import owner, server
 from test_local_serving_v11_linux_host import DONE, HEAD, MODEL, PINS, Runner, Sink, event
 
 
@@ -71,15 +71,15 @@ class StockStreamLifecycle(unittest.IsolatedAsyncioTestCase):
             (asyncio, "start_server", forbidden),
             (asyncio, "open_connection", fake_connect),
             (asyncio, "to_thread", probe_only),
-            (linux_host, "_probe", probe),
+            (owner, "_probe", probe),
             # Simulate only the private Linux preflight shape, even on other OSes.
-            (linux_host, "sys", SimpleNamespace(platform="linux")),
-            (linux_host, "os", SimpleNamespace(path=posixpath,
+            (owner, "sys", SimpleNamespace(platform="linux")),
+            (owner, "os", SimpleNamespace(path=posixpath,
                                               uname=lambda: SimpleNamespace(machine="x86_64"))),
         ):
             self.enterContext(patch.object(obj, method, target))
 
-        host = await linux_host.LinuxHost.prepare(authority.b, authority.p, authority.r, authority)
+        host = await owner.LinuxHost.prepare(authority.b, authority.p, authority.r, authority)
         runtime = owner.Owner(authority.b, authority.p, host)
         api = server.LocalServer(runtime)
         # A synthetic already-admitted front-end, without starting a listener.
@@ -87,7 +87,7 @@ class StockStreamLifecycle(unittest.IsolatedAsyncioTestCase):
         api._enabled = True
         api._authority = "127.0.0.1:23456"
         key = "c" * 64
-        api._keys.add(_http.fingerprint(key))
+        api._keys.add(server.fingerprint(key))
         body = json.dumps({"model": MODEL, "stream": True,
                            "messages": [{"role": "user", "content": "fixture"}]}).encode()
         request = (

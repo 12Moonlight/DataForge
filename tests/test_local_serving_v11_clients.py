@@ -85,7 +85,7 @@ class ClientChecks(unittest.TestCase):
                 clients.sdk_json_result(raw, _MODEL, typed_reply, eof)
 
     def test_stock_text_profile_does_not_admit_tool_requests_or_results(self):
-        from dataforge_workbench.local_serving_v11 import _http
+        from dataforge_workbench.local_serving_v11 import server as _http
 
         base = {"model": _MODEL, "messages": [{"role": "user", "content": "fixture"}]}
         credential = b"fixture"
@@ -99,7 +99,7 @@ class ClientChecks(unittest.TestCase):
                 _http._chat(encode(body), credential)
 
     def test_stock_text_profile_rejects_non_chat_routes(self):
-        from dataforge_workbench.local_serving_v11 import _http
+        from dataforge_workbench.local_serving_v11 import server as _http
 
         authority = "127.0.0.1:12345"
         key = "c" * 64
@@ -188,7 +188,7 @@ class ClientChecks(unittest.TestCase):
 
 class InMemoryResponseTests(unittest.IsolatedAsyncioTestCase):
     async def test_json_and_sse_serialize_the_same_multilingual_text(self):
-        from dataforge_workbench.local_serving_v11 import _http
+        from dataforge_workbench.local_serving_v11 import server as _http
 
         def response():
             buffer = io.BytesIO()
@@ -268,7 +268,7 @@ class LocalClientFixtures(unittest.IsolatedAsyncioTestCase):
         await self.exercise(clients.sdk_sse)
 
     async def test_sdk_rejects_complete_http_sse_missing_done(self):
-        from dataforge_workbench.local_serving_v11 import _http
+        from dataforge_workbench.local_serving_v11 import server as _http
 
         send = _http.Response.send
 
@@ -290,7 +290,7 @@ class LocalClientFixtures(unittest.IsolatedAsyncioTestCase):
             self.assert_single_text_post(script)
 
     async def test_sdk_rejects_extra_null_refusal_in_completed_json(self):
-        from dataforge_workbench.local_serving_v11 import _http
+        from dataforge_workbench.local_serving_v11 import server as _http
 
         send = _http.Response.send
 

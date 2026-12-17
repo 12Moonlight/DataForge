@@ -17,7 +17,30 @@ export type DesktopDiagnosticCode =
   | "DF620" | "DF621" | "DF622" | "DF623" | "DF624" | "DF625"
   | "DF626" | "DF627" | "DF628" | "DF629" | "DF630" | "DF631" | "DF632";
 
+export type LocalServeRuntimeTelemetry = {
+  backendRequested: string;
+  backendActual: string;
+  kvCacheDtypeRequested: string;
+  kvCacheDtypeActual: string;
+  gpuLayersRequested: number | null;
+  gpuLayersActual: number | null;
+  contextRequested: number | null;
+  contextActual: number | null;
+  chatTemplateSource: string;
+  ttftMs: number | null;
+  prefillTokPerS: number | null;
+  decodeTokPerS: number | null;
+  peakRssMb: number | null;
+  peakVramMb: number | null;
+  freeVramMb: number | null;
+  memoryStatus: "measured" | "unavailable" | "query_failed" | "unknown";
+  backendFallbackDetected: boolean;
+  kvCacheFallbackDetected: boolean;
+  fallbackReason: string | null;
+};
+
 export type LocalServeStatusSnapshot = {
+  runtimeTelemetry?: LocalServeRuntimeTelemetry | null;
   runtimeAvailable: boolean;
   loaded: boolean;
   ownerEpoch: number;
@@ -54,6 +77,7 @@ export type LocalServeCancelReceipt = {
 };
 
 export type LocalServeChatTurnOutcome = {
+  runtimeTelemetry?: LocalServeRuntimeTelemetry | null;
   ownerEpoch: number;
   attempt: number;
   completed: boolean;
@@ -2027,6 +2051,8 @@ type CommandPayloads = {
     candidateEvalId: string;
     releaseArtifactId?: string;
     minSamples?: number;
+    aaNoiseBand?: number;
+    minCoverageRatio?: number;
   };
   impact_gate: {
     comparisonId: string;
@@ -2035,6 +2061,9 @@ type CommandPayloads = {
     maxPassToFail?: number;
     minPassRate?: number;
     minSamples?: number;
+    aaNoiseBand?: number;
+    minCoverageRatio?: number;
+    requireStatSigImprovement?: boolean;
     allowContaminationUnknown?: boolean;
     allowReportOnly?: boolean;
     xrayBaseline?: string;

@@ -1,0 +1,13 @@
+{
+  "rubric_id": "tra-cuu-thoi-tiet",
+  "name": "Gọi hàm tra cứu thời tiết",
+  "pass_threshold": 100,
+  "rules": [
+    {"rule_id": "dinh_dang", "kind": "tool_call_json_valid"},
+    {"rule_id": "quyet_dinh", "kind": "tool_call_abstain_correct"},
+    {"rule_id": "ten_ham", "kind": "tool_call_name_match"},
+    {"rule_id": "tham_so", "kind": "tool_call_args_match"},
+    {"rule_id": "truong", "kind": "json_keys_present", "target": "[\"name\",\"arguments\"]"},
+    {"rule_id": "do_dai", "kind": "word_count", "target": "1..12"}
+  ]
+}

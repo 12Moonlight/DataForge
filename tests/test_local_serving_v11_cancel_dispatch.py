@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from dataforge_workbench.local_serving_v11 import server
-from dataforge_workbench.local_serving_v11.desktop_cancel_handoff import (
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import (
     CancelHandoff, Observation, _on,
 )
 from dataforge_workbench.local_serving_v11.owner import Cancel, _native_plan

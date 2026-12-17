@@ -9,7 +9,7 @@ import sys
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from dataforge_workbench.local_serving_v11 import _http, linux_host as host
+from dataforge_workbench.local_serving_v11 import server as _http, owner as host
 from dataforge_workbench.local_serving_v11.server import LocalServer
 from dataforge_workbench.local_serving_v11.owner import (
     Attempt, Binding, Observation, Owner, Plan, Stopped, Unavailable, _NATIVE_R2,

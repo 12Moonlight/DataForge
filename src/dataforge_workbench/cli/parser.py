@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from .cmd_sandbox import add_sandbox_subparsers
+
 
 def _add_output_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
@@ -120,6 +122,9 @@ def _add_impact_commands(commands: argparse._SubParsersAction) -> None:
         sub.add_argument("--threshold", type=float, default=0.5)
 
     policy = ImpactGatePolicy()
+    calibration = add("calibrate-aa")
+    calibration.add_argument("eval_id")
+    calibration.add_argument("--min-samples", type=int, default=policy.min_samples)
     compare = add("compare")
     compare.add_argument("baseline_eval_id")
     compare.add_argument("candidate_eval_id")
@@ -132,7 +137,11 @@ def _add_impact_commands(commands: argparse._SubParsersAction) -> None:
     report = add("report")
     report.add_argument("--output-dir", type=Path)
     report.add_argument("--stem", default="impact_report")
+    for sub in (compare, gate, report):
+        sub.add_argument("--aa-noise-band", type=float)
+        sub.add_argument("--min-coverage-ratio", type=float)
     for sub in (gate, report):
+        sub.add_argument("--require-stat-sig-improvement", action="store_true")
         sub.add_argument("comparison_id")
         sub.add_argument("--release-artifact-id")
         sub.add_argument("--max-regression-rate", type=float, default=policy.max_regression_rate)
@@ -153,6 +162,26 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--state-db", default=None, help="M1 SQLite state database")
     parser.add_argument("--artifact-root", default=None, help="local ArtifactStore root")
     commands = parser.add_subparsers(dest="command", required=True)
+    add_sandbox_subparsers(commands)
+
+    from ..benchmark.schema import DEFAULT_ENDPOINT
+
+    verify_bundle = commands.add_parser("verify-bundle", help="verify files against a pinned offline manifest")
+    verify_bundle.add_argument("bundle_dir", type=Path)
+    verify_bundle.add_argument("manifest_path", type=Path)
+    verify_bundle.add_argument("--revocations", type=Path, help="offline revoked_key_ids snapshot (JSON)")
+    verify_bundle.add_argument("--allow-extra", action="store_true")
+    verify_bundle.add_argument("--json", action="store_true")
+
+    bench = commands.add_parser("bench", help="run all scheduled trials against a loopback chat endpoint")
+    bench.add_argument("prompts_path", type=Path, help="JSON array of prompt strings")
+    bench.add_argument("--model", required=True)
+    bench.add_argument("--endpoint", default=DEFAULT_ENDPOINT)
+    bench.add_argument("--cold-runs", type=int, default=1)
+    bench.add_argument("--warm-runs", type=int, default=0)
+    bench.add_argument("--out", type=Path)
+    bench.add_argument("--impact-out", type=Path)
+    bench.add_argument("--json", action="store_true")
 
     initialize = commands.add_parser("init", help="create or reuse a local workspace")
     _add_workflow_options(initialize)
@@ -222,6 +251,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
     diagnose = commands.add_parser("diagnose")
     diagnose.add_argument("--run", dest="run_id")
+    diagnose.add_argument("--hardware-gate", action="store_true")
+    diagnose.add_argument("--pid", type=int)
+    diagnose.add_argument("--endpoint")
+    diagnose.add_argument("--timeout-s", type=float, default=15.0)
     _add_config_options(diagnose)
     _add_output_options(diagnose)
 
@@ -379,6 +412,9 @@ def _build_parser() -> argparse.ArgumentParser:
     studio_steer_cmp.add_argument("--execution-mode", choices=("colab_api", "notebook_fallback", "local", "local_mlx", "ssh_remote"), default=None)
     _add_output_options(studio_steer_cmp)
 
+    from .cmd_behavior import add_behavior_subparsers
+
+    add_behavior_subparsers(commands)
     _add_impact_commands(commands)
     _add_hf_commands(commands)
 

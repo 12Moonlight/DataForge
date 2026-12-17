@@ -10,11 +10,10 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11._http import Request, Response
-from dataforge_workbench.local_serving_v11._tool_provider import (
+from dataforge_workbench.local_serving_v11.server import Request, Response, ToolDeclaration
+from dataforge_workbench.local_serving_v11.tool_runtime import (
     ToolExchange, ToolIdle, ToolLoad, ToolProfile, _COMMIT,
 )
-from dataforge_workbench.local_serving_v11._tool_wire import ToolDeclaration
 from dataforge_workbench.local_serving_v11.owner import Attempt, Binding, Observation, Plan
 
 

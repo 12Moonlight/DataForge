@@ -4,7 +4,7 @@ import json
 import os
 import unittest
 
-from dataforge_workbench.local_serving_v11._tool_wire import PendingToolResult, ToolDeclaration
+from dataforge_workbench.local_serving_v11.server import PendingToolResult, ToolDeclaration
 from dataforge_workbench.local_serving_v11.owner import Attempt, Binding
 import test_local_serving_v11_http as http
 

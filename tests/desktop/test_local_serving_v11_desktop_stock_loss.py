@@ -8,7 +8,7 @@ from threading import Event, get_ident
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11 import desktop_stock_loss as L
+from dataforge_workbench.local_serving_v11 import desktop_lifecycle as L
 
 
 class StockLossTests(unittest.TestCase):

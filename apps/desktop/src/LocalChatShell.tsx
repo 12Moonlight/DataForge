@@ -1,4 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+
+import type { LocalServeRuntimeTelemetry } from "./desktopIpc";
 
 // Isolated presentation contract, NOT a native channel. The trusted parent owns admission,
 // epoch/attempt identities and deadlines; never reconstruct these objects from JSON or props
@@ -29,6 +31,8 @@ export type Selection = Readonly<{ snapshotId: string; model: string }>;
 export type ChatLease = Selection & Readonly<{
   epoch: object;
   contextTokens: number | null;
+  runtimeTelemetry?: LocalServeRuntimeTelemetry | null;
+  watchTelemetry?: (refresh: () => void) => () => void;
   residentBytes: number | null;
   vramBytes: number | null;
   canCancel: boolean;
@@ -50,6 +54,7 @@ const en = {
   unloading: "Unloading…", unloaded: "Model unloaded", unloadUnknown: "Unload unconfirmed",
   prompt: "Message", answer: "Reply", send: "Send", retry: "Retry", cancel: "Cancel", unload: "Unload model",
   memory: "Measured RAM", video: "Measured VRAM", context: "Current context limit (tokens)", missing: "Unknown",
+  fallback: "Runtime fallback detected", peak: "peak", free: "free",
   note: "Actions require a verified session and support for this turn.",
 };
 const vi: Record<keyof typeof en, string> = {
@@ -61,6 +66,7 @@ const vi: Record<keyof typeof en, string> = {
   unloading: "Đang dỡ…", unloaded: "Đã dỡ mô hình", unloadUnknown: "Chưa xác nhận dỡ mô hình",
   prompt: "Tin nhắn", answer: "Câu trả lời", send: "Gửi", retry: "Thử lại", cancel: "Hủy", unload: "Dỡ mô hình",
   memory: "RAM đã đo", video: "VRAM đã đo", context: "Giới hạn ngữ cảnh hiện tại (token)", missing: "Chưa rõ",
+  fallback: "Phát hiện cấu hình chạy thay thế", peak: "cao nhất", free: "còn trống",
   note: "Các thao tác cần phiên đã xác minh và phải được hỗ trợ cho lượt này.",
 };
 type Phase = "ready" | "waiting" | "streaming" | "confirming" | "done" | "cut" |
@@ -284,6 +290,30 @@ function controller(s: ChatLease, history: TurnHistory, draft: string, publish: 
   };
 }
 
+const noSubscription = () => () => {};
+
+function RuntimeStrip({ lease, copy }: { lease: ChatLease; copy: typeof en }) {
+  const t = useSyncExternalStore(lease.watchTelemetry ?? noSubscription, () => lease.runtimeTelemetry);
+  const label = (value?: string) => value && value !== "unknown" ? value : copy.missing;
+  const metric = (value: number | null | undefined, unit: string) =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 ? `${+value.toFixed(2)} ${unit}` : copy.missing;
+  const changes = [
+    t?.backendFallbackDetected && `Backend ${label(t.backendRequested)} → ${label(t.backendActual)}`,
+    t?.kvCacheFallbackDetected && `KV Cache ${label(t.kvCacheDtypeRequested)} → ${label(t.kvCacheDtypeActual)}`,
+  ].filter(Boolean);
+  return <>
+    <dl>
+      <dt>Backend / KV Cache</dt><dd>{label(t?.backendActual)} / {label(t?.kvCacheDtypeActual)}</dd>
+      <dt>TTFT / Decode</dt><dd>{metric(t?.ttftMs, "ms")} / {metric(t?.decodeTokPerS, "tok/s")}</dd>
+      <dt>VRAM ({copy.peak} / {copy.free})</dt>
+      <dd>{metric(t?.memoryStatus === "measured" ? t.peakVramMb : null, "MB")} / {metric(t?.memoryStatus === "measured" ? t.freeVramMb : null, "MB")}</dd>
+    </dl>
+    {changes.length > 0 && <p role="alert" className="wvi-notice">
+      <strong>{copy.fallback}</strong> · {changes.join(" · ")}{t?.fallbackReason && ` · ${t.fallbackReason}`}
+    </p>}
+  </>;
+}
+
 type Props = { language: "en" | "vi"; selection: Selection; session: ChatLease | null; previewLabel?: string };
 export function LocalChatShell({ language, selection, session, previewLabel }: Props) {
   const copy = language === "vi" ? vi : en;
@@ -367,6 +397,7 @@ export function LocalChatShell({ language, selection, session, previewLabel }: P
         <dt>{copy.memory}</dt><dd>{memory(lease?.residentBytes ?? null)}</dd>
         <dt>{copy.video}</dt><dd>{memory(lease?.vramBytes ?? null)}</dd>
       </dl>
+      {state && <RuntimeStrip lease={state.lease} copy={copy} />}
       <label>{copy.prompt}
         <textarea value={input} disabled={!canWrite} aria-describedby={explanation} maxLength={65536}
           onChange={preview ? undefined : (e) => ref.current?.edit(e.currentTarget.value)} />

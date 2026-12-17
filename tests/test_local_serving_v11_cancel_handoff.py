@@ -6,8 +6,8 @@ import sys
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from dataforge_workbench.local_serving_v11 import linux_host
-from dataforge_workbench.local_serving_v11.desktop_cancel_handoff import (
+from dataforge_workbench.local_serving_v11 import owner as linux_host
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import (
     CancelHandoff, Observation,
 )
 from dataforge_workbench.local_serving_v11.owner import Cancel, Idle, Owner, _NATIVE_R2

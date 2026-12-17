@@ -9,11 +9,10 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11 import desktop_serve_attachment as attach
-from dataforge_workbench.local_serving_v11.desktop_pilot_producer import _claim_owner_route
+from dataforge_workbench.local_serving_v11 import desktop_lifecycle as attach
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import _claim_owner_route
 from dataforge_workbench.local_serving_v11.entrypoint import ReviewSession, open_review, review_plan
-from dataforge_workbench.local_serving_v11.linux_host import Receipt
-from dataforge_workbench.local_serving_v11.owner import Binding, Observation
+from dataforge_workbench.local_serving_v11.owner import Receipt, Binding, Observation
 from dataforge_workbench.local_serving_v11.server import LocalServer
 
 
@@ -77,7 +76,7 @@ class GatewayAttachmentTests(unittest.IsolatedAsyncioTestCase):
                               receipt_sha256="2" * 64, model_path="/fixture.gguf")
         # Only listener socket state is real. This is not a worker or packaged test.
         authority = _ControlledAuthority(binding, facts, receipt)
-        with patch("dataforge_workbench.local_serving_v11.linux_host._probe", return_value=(object(),)):
+        with patch("dataforge_workbench.local_serving_v11.owner._probe", return_value=(object(),)):
             session = await open_review(binding=binding, receipt=receipt, authority=authority,
                                         config_sha256=digest, enable_http=True)
         self.addAsyncCleanup(session.stop_http)

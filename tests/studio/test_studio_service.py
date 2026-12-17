@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,8 @@ from dataforge_workbench.studio.colab import ColabApiClient
 from dataforge_workbench.studio.huggingface import HuggingFaceHubClient
 from dataforge_workbench.studio.models import StudioError
 from dataforge_workbench.studio.service import StudioService
+
+_WORKER_TIMEOUT = 10.0 if sys.platform == "win32" else 5.0
 
 
 @pytest.mark.parametrize("token", [None, ""])
@@ -403,7 +406,7 @@ def test_studio_service_colab_login_updates_mode_without_leaking_tokens(tmp_path
             self._stop = threading.Event()
 
         def serve_forever(self, poll_interval: float = 0.1) -> None:
-            self._stop.wait(timeout=5)
+            self._stop.wait(timeout=_WORKER_TIMEOUT)
 
         def trigger(self, auth_url: str) -> None:
             state = parse_qs(urlparse(auth_url).query)["state"][0]
@@ -430,7 +433,7 @@ def test_studio_service_colab_login_updates_mode_without_leaking_tokens(tmp_path
     status = svc.colab_login(
         client_id_file=client_file,
         open_browser=False,
-        timeout_s=5,
+        timeout_s=_WORKER_TIMEOUT,
         transport=fake_token_transport,
         server_factory=make_server,
         on_authorize_url=lambda auth_url: holder["srv"].trigger(auth_url),  # type: ignore[attr-defined]
@@ -492,7 +495,6 @@ def test_notebook_fallback_does_not_refresh_expired_token_offline(tmp_path: Path
 def test_colab_api_downloads_adapter_before_cleanup_and_async_mode(tmp_path: Path) -> None:
     import base64
     import io
-    import time
     import zipfile
 
     ws = tmp_path / "dl-ws"
@@ -558,14 +560,8 @@ def test_colab_api_downloads_adapter_before_cleanup_and_async_mode(tmp_path: Pat
         async_mode=True,
     )
     run_id = launched["run"]["run_id"]
-    final_run = launched["run"]
-    for _ in range(40):
-        runs = svc.runs_list()["runs"]
-        matched = next(item for item in runs if item["run_id"] == run_id)
-        if matched["status"] in {"completed", "failed"}:
-            final_run = matched
-            break
-        time.sleep(0.05)
+    assert svc.wait_for_background_jobs(timeout_s=_WORKER_TIMEOUT)
+    final_run = next(item for item in svc.runs_list()["runs"] if item["run_id"] == run_id)
 
     assert final_run["status"] == "completed"
     assert final_run["config_summary"]["train_loss"] == 0.42
@@ -1140,7 +1136,6 @@ def test_stage2_async_failure_hint_reports_only_safe_codes_and_stages() -> None:
 
 
 def test_stage2_model_export_batch_eval_telemetry_and_protocol(tmp_path: Path) -> None:
-    import time
     import zipfile
 
     ws = tmp_path / "ws_stage2"
@@ -1491,11 +1486,7 @@ def test_stage2_model_export_batch_eval_telemetry_and_protocol(tmp_path: Path) -
         async_mode=True,
     )
     ft_async_id = launched["run"]["run_id"]
-    for _ in range(40):
-        rec = svc._load_run(ft_async_id)
-        if rec.status in {"completed", "failed"}:
-            break
-        time.sleep(0.05)
+    assert svc.wait_for_background_jobs(timeout_s=_WORKER_TIMEOUT)
     final_async = svc._load_run(ft_async_id)
     if final_async.status != "completed":
         outcome = "failed" if final_async.status == "failed" else "not-completed"
@@ -2076,7 +2067,6 @@ def test_colab_configure_preserves_existing_fields_when_omitted(tmp_path: Path) 
 def test_local_mlx_configure_finetune_compare_export_and_cancel(tmp_path: Path) -> None:
     import sys
     import threading
-    import time
     import zipfile
 
     ws = tmp_path / "ws_local_mlx"
@@ -2193,7 +2183,7 @@ def test_local_mlx_configure_finetune_compare_export_and_cancel(tmp_path: Path) 
     def _cancellable_runner(**kwargs: Any) -> dict[str, Any]:
         started.set()
         cancel_ev = kwargs["cancel_event"]
-        assert cancel_ev.wait(timeout=3.0)
+        assert cancel_ev.wait(timeout=_WORKER_TIMEOUT)
         cancelled_inside.set()
         from dataforge_workbench.studio.local import StudioRunCancelled
 
@@ -2208,18 +2198,14 @@ def test_local_mlx_configure_finetune_compare_export_and_cancel(tmp_path: Path) 
         execution_mode="local_mlx",
         async_mode=True,
     )
-    assert started.wait(timeout=3.0)
-    cancel_res = svc_cancel.cancel_run(run_id=launched["run"]["run_id"])
-    assert cancel_res["run"]["status"] == "cancelled"
-    assert cancelled_inside.wait(timeout=3.0)
-    time.sleep(0.05)
-
-
-
-
-
-
-
+    try:
+        assert started.wait(timeout=_WORKER_TIMEOUT)
+        cancel_res = svc_cancel.cancel_run(run_id=launched["run"]["run_id"])
+        assert cancel_res["run"]["status"] == "cancelled"
+        assert cancelled_inside.wait(timeout=_WORKER_TIMEOUT)
+    finally:
+        # Let the worker finish writing its terminal state before tmp_path cleanup.
+        assert svc_cancel.wait_for_background_jobs(timeout_s=_WORKER_TIMEOUT)
 
 
 @pytest.mark.parametrize("vector_id", ["../outside", "nested/vector", r"nested\vector", "/tmp/vector", ".", ".."])
@@ -2282,7 +2268,7 @@ def test_finetune_persists_bounded_progress_and_preserves_completion(tmp_path, a
         base_model="Qwen/Qwen2.5-0.5B-Instruct", records=[{"input": "Q", "output": "A"}],
         execution_mode="local", async_mode=async_mode,
     )
-    assert service.wait_for_background_jobs(timeout_s=5)
+    assert service.wait_for_background_jobs(timeout_s=_WORKER_TIMEOUT)
     run = service._load_run(result["run"]["run_id"])
     assert run.status == "completed"
     assert len(run.events) == MAX_LIVE_TELEMETRY_EVENTS + 1

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux staging filesystem checks")
+linux_only = pytest.mark.skipif(sys.platform != "linux", reason="Linux staging filesystem checks")
 
 SCRIPT = Path(__file__).resolve().parents[2] / "apps/desktop/scripts/build_installed_inventory.py"
 inventory = runpy.run_path(str(SCRIPT))
@@ -29,6 +29,7 @@ def sample(root, reverse=False):
     return root
 
 
+@linux_only
 def test_deterministic_relative_complete_inventory(tmp_path):
     a = generate(sample(tmp_path / "a"), IO, MEMBERS)
     b = generate(sample(tmp_path / "b", True), IO, dict(reversed(list(MEMBERS.items()))))
@@ -46,6 +47,7 @@ def test_deterministic_relative_complete_inventory(tmp_path):
                                         "hardlink", "entry-not-executable", "empty-entry", "privileged-entry",
                                         "empty-directory",
                                         "root-symlink"])
+@linux_only
 def test_refuses_unsafe_or_incomplete_tree(tmp_path, mutation):
     root = sample(tmp_path / "root")
     member = root / "_internal/toy"
@@ -80,12 +82,39 @@ def test_refuses_unsafe_or_incomplete_tree(tmp_path, mutation):
 
 
 @pytest.mark.parametrize("extra", ["../outside", "C:/different", "_internal/Toy", "_internal/toy/as-dir", "_internal/@alias"])
+@linux_only
 def test_refuses_invalid_scope_entries(tmp_path, extra):
     with pytest.raises(Refused):
         generate(sample(tmp_path / "root"), IO, {**MEMBERS, extra: "runtime-member"})
 
 
+@linux_only
 def test_refuses_wrong_declared_archive_identity(tmp_path):
     with pytest.raises(Refused):
         generate(sample(tmp_path / "root"), replace(IO, basename="unrelated.AppImage"), MEMBERS)
 
+
+def test_runtime_label_accepts_single_interior_spaces():
+    name = "_internal/setuptools/Lorem ipsum.txt"
+    paths, _ = inventory["_members"]({**MEMBERS, name: "runtime-member"})
+    assert tuple(name.split("/")) in paths
+
+
+@pytest.mark.parametrize("name", [
+    "_internal/ Lorem.txt", "_internal/Lorem.txt ", "_internal/Lorem  ipsum.txt",
+    "_internal/Lorem\tipsum.txt", "_internal/Lorem\nipsum.txt", "_internal/Lorem.txt\n",
+    "_internal/Lorem\u00a0ipsum.txt", "_internal/../Lorem ipsum.txt", "_internal/./a b",
+    "_internal//a b", "dataforge sidecar", "other/Lorem ipsum.txt",
+])
+def test_refuses_invalid_member_whitespace_and_traversal(name):
+    with pytest.raises(Refused):
+        inventory["_members"]({**MEMBERS, name: "runtime-member"})
+
+
+@linux_only
+def test_generates_inventory_for_runtime_file_with_space(tmp_path):
+    root = sample(tmp_path / "root")
+    name = "_internal/Lorem ipsum.txt"
+    (root / name).write_bytes(b"sample")
+    result = generate(root, IO, {**MEMBERS, name: "runtime-member"})
+    assert name in [item["path"] for item in json.loads(result[len(DOMAIN):])["files"]]

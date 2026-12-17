@@ -340,6 +340,21 @@ class ImpactService:
         ))
         return {"comparison_id": comparison.comparison_id, "contamination_status": contamination, **metrics}
 
+    def calibrate_aa(self, eval_id: str, *, min_samples: int = 20) -> dict[str, Any]:
+        result = self.compare_evals(eval_id, eval_id, min_samples=min_samples)
+        ci = result["bootstrap_pass_rate"]
+        delta = result["pass_rate_delta"]
+        observed = abs(delta) if delta is not None else None
+        width = (ci["ci_high"] - ci["ci_low"]) / 2 if ci["ci_low"] is not None else None
+        return {
+            "schema": "dataforge.impact.aa_calibration.v1", "eval_id": eval_id,
+            "comparison_id": result["comparison_id"], "sample_count": result["n_paired"],
+            "status": result["status"], "status_reasons": result["status_reasons"],
+            "observed_abs_delta": observed, "ci_half_width": width,
+            "suggested_aa_noise_band": max(observed, width) if observed is not None and width is not None else None,
+            "limitation": "Self-comparison cannot estimate variation across independent runs.",
+        }
+
     def _gate_context(self, comparison_id: str, release_artifact_id: str | None) -> tuple[
         ImpactComparison, ImpactEvalRun, ImpactEvalRun, ImpactArtifact, ImpactArtifact, ImpactArtifact | None,
     ]:

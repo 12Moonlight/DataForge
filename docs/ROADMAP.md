@@ -86,8 +86,16 @@ Following architecture, security, and product strategy review, the path from `v0
 
 - [x] Real-hardware E2E verification completed for Text LLM, VLM, and Whisper/ASR.
 - [x] At least one external PEFT LoRA adapter completes the full *Forge Impact* workflow (import → X-Ray → paired eval → offline report → CLI verdict).
-- [ ] CLI, Live IPC, MCP, and Manifest contracts frozen with full 3-OS CI regression coverage.
-- [ ] 3-OS desktop installers (verified via Minisign + `SHA256SUMS.txt` + SLSA provenance) and `pip install dataforge-workbench` verified end-to-end by external installation and execution.
+- [x] CLI, Live IPC, MCP, and Manifest contracts frozen with full 3-OS CI regression coverage.
+- [x] 3-OS desktop installers (verified via Minisign + `SHA256SUMS.txt` + SLSA provenance) and `pip install dataforge-workbench` shipped (`v1.0.0`–`v1.2.0`).
+
+## `v1.1.5` Hardening & `v1.2.0` Release Summary
+
+- **Hardening folded from `v1.1`:** `DF-078` anti-gaming impact flags, `DF-077` runtime attestation across local serving/chat/Eval Lab, generic OpenAI multi-client profile cards, EN/VI Quick-Start starter banner, `dforge diagnose --hardware-gate`, consolidated `local_chat_v11` / `local_serving_v11` modules, and parallelized 3-OS CI toolchains.
+- **Track A1 (`DF-033..037` Behavior Lab):** Explicit failure capture and redacted Hermes/JSONL import, deterministic pre-train prompt/config replay via Eval Lab rubrics, holdout-disjoint SFT/preference export, `dforge behavior` CLI, and EN/VI `BehaviorLabPanel.tsx`.
+- **Track B1 (`DF-082` + `DF-043`):** Pure-stdlib `dataforge.trust_root.v1` offline bundle verifier (`dforge verify-bundle`) and non-cherry-picking cold/warm benchmark runner (`dforge bench`) exporting `ImpactService.ingest_eval` rows without fabricating GPU/VRAM metrics.
+- **Opt-in Track B2 (`DF-032` Agent Sandbox):** Default-deny per-tool capability policy, `chat_only` vs `tool_enabled` token boundary, cross-OS sandboxed child execution (`dforge sandbox check|run`), redacted receipts, and DF-076 trajectory grading.
+- *(Next UI follow-up: wire the standalone `BehaviorLabPanel.tsx` into `App.tsx` navigation and Live IPC handlers alongside Phase 3 performance tuning.)*
 
 ---
 
@@ -147,5 +155,3 @@ Following architecture, security, and product strategy review, the path from `v0
 - **Propose a feature or RFC:** Start a thread in [GitHub Discussions → Ideas](https://github.com/rikkurea-boop/DataForge/discussions/categories/ideas).
 - **Share your hardware results:** Log your OS/GPU setup in the [Hardware Compatibility Discussion](https://github.com/rikkurea-boop/DataForge/discussions).
 - **Start coding in 5 minutes:** Follow the independent dev tracks in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
-
-## Kế hoạch 28 tuần đến giữa 2027

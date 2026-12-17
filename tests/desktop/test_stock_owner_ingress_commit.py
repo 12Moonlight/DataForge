@@ -8,8 +8,7 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11 import desktop_stock_bootstrap as B
-from dataforge_workbench.local_serving_v11 import desktop_stock_loss as L
+from dataforge_workbench.local_serving_v11 import desktop_lifecycle as lifecycle
 
 
 @unittest.skipUnless(sys.platform == "linux" and os.uname().machine == "x86_64", "Linux x64")
@@ -22,7 +21,7 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
         self.loss = []
         self.lease = object()
         self.path = Path("/synthetic/stock")
-        self.host = B.StockBootstrap(
+        self.host = lifecycle.StockBootstrap(
             origin_loop=self.loop, **self.pick,
             model=self.path, stamp=(1, 2, 3, 4, 5), quit_token=object(),
             native_current=lambda: True, seal_retired=lambda: self.loss.append(True),
@@ -33,12 +32,12 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
         async def launch_stock(**kwargs):
             self.starts += 1
             return self.lease
-        self.enterContext(patch.object(B, "launch_stock", launch_stock))
+        self.enterContext(patch.object(lifecycle, "launch_stock", launch_stock))
 
     def post(self, **callbacks):
         writer, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         self.writer = writer
-        self.offered_cookie = L._observe_owned_cookie(endpoint)
+        self.offered_cookie = lifecycle._observe_owned_cookie(endpoint)
         self.addCleanup(writer.close)
         self.addCleanup(endpoint.close)
         writer.shutdown(socket.SHUT_RD)
@@ -101,9 +100,9 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.starts, 0)
         self.assertIsNone(self.take(offer, channel=object()))
         self.assertIsNone(self.take(offer, fence=object()))
-        self.assertIsNone(self.take(B.PendingStockLaunch(offer.marker, offer.task)))
+        self.assertIsNone(self.take(lifecycle.PendingStockLaunch(offer.marker, offer.task)))
         confirmation = self.take(offer)
-        self.assertIs(type(confirmation), B.CommittedStockIngress)
+        self.assertIs(type(confirmation), lifecycle.CommittedStockIngress)
         self.assertIsNone(self.take(offer))
         await self.assert_recorded_not_activated(offer, confirmation)
         self.assertTrue(self.host.retire(**self.scope))
@@ -131,7 +130,7 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
         offer = self.host.accept(
             owned_endpoint=endpoint, runtime=self.path, archive=self.path,
             handoff_remaining_s=2, **self.scope)
-        self.assertIs(type(offer), B.PendingStockLaunch)
+        self.assertIs(type(offer), lifecycle.PendingStockLaunch)
         self.assertIsNone(self.take(offer))
         self.assertIs(await offer.task, self.lease)
         self.assertEqual(self.starts, 1)
@@ -146,14 +145,14 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(receipt)
         # A different real kernel peer is not the received read half.
         self.assertIsNotNone(self.offered_cookie)
-        self.assertNotEqual(self.offered_cookie, L._observe_owned_cookie(self.writer))
+        self.assertNotEqual(self.offered_cookie, lifecycle._observe_owned_cookie(self.writer))
         # New document, changed selection generation, aliases and mismatched
         # bootstrap handles must not retire or spend the current candidate.
         for override in ({"channel": object()}, {"fence": object()}, {"view": object()},
                          {"snapshot": object()}, {"generation": 2}, {"generation": True}):
             with self.subTest(scope=override):
                 self.assertIsNone(self.correlate(receipt, offer, **override))
-        self.assertIsNone(self.correlate(receipt, B.PendingStockLaunch(offer.marker, offer.task)))
+        self.assertIsNone(self.correlate(receipt, lifecycle.PendingStockLaunch(offer.marker, offer.task)))
         self.assertEqual(self.correlate(receipt, offer), self.offered_cookie)
         self.assertIsNone(self.correlate(receipt, offer))
         await self.assert_recorded_not_activated(offer, receipt)
@@ -170,7 +169,7 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
         self.retained.clear()
         # A distinct bootstrap and kernel reader are not the original session,
         # even if the caller reuses all selection handles and generation.
-        self.host = B.StockBootstrap(
+        self.host = lifecycle.StockBootstrap(
             origin_loop=self.loop, **self.pick, model=self.path,
             stamp=(1, 2, 3, 4, 5), quit_token=object(), native_current=lambda: True,
             seal_retired=lambda: self.loss.append(True), max_handoff_s=3, enabled=True,
@@ -210,7 +209,7 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_retired(offer)
 
     async def test_unavailable_cookie_never_recovers_historical_receipt_into_ack(self):
-        with patch.object(L, "_observe_owned_cookie", return_value=None):
+        with patch.object(lifecycle, "_observe_owned_cookie", return_value=None):
             offer = await self.park()
         receipt = self.take(offer)
         await self.assert_recorded_not_activated(offer, receipt)
@@ -218,7 +217,7 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_retired(offer)
 
     async def test_cutoff_after_read_keeps_past_receipt_from_becoming_current(self):
-        with patch.object(B.Timer, "start"), patch.object(B, "time") as clock:
+        with patch.object(lifecycle.Timer, "start"), patch.object(lifecycle, "time") as clock:
             clock.monotonic.return_value = 10.
             offer = await self.park()
             receipt = self.take(offer)
@@ -251,7 +250,7 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
 
     async def assert_recorded_not_activated(self, offer, confirmation):
         await asyncio.sleep(0)
-        self.assertIs(type(confirmation), B.CommittedStockIngress)
+        self.assertIs(type(confirmation), lifecycle.CommittedStockIngress)
         self.assertIs(self.host._recorded, confirmation)
         self.assertIs(self.host._held.offer, offer)
         self.assertFalse(self.host._held.start.done())
@@ -270,7 +269,7 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.loss, [True])
 
     async def test_expired_exact_offer_cannot_be_consumed(self):
-        with patch.object(B.Timer, "start"), patch.object(B, "time") as clock:
+        with patch.object(lifecycle.Timer, "start"), patch.object(lifecycle, "time") as clock:
             clock.monotonic.return_value = 10.
             offer = await self.park()
             self.assertEqual(self.host._deadline, 12.)
@@ -279,7 +278,7 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_retired(offer)
 
     async def test_late_retain_cannot_publish_any_confirmation(self):
-        with patch.object(B.Timer, "start"), patch.object(B, "time") as clock:
+        with patch.object(lifecycle.Timer, "start"), patch.object(lifecycle, "time") as clock:
             clock.monotonic.return_value = 10.
 
             def retain(offer):
@@ -304,7 +303,7 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_retired(offer)
 
     async def test_walk_away_uses_original_watchdog_and_cancels_parked_task(self):
-        with patch.object(B.Timer, "start"):
+        with patch.object(lifecycle.Timer, "start"):
             offer = await self.park()
             self.assertIsNotNone(self.host._watchdog)
             self.assertFalse(self.host._bound)
@@ -368,7 +367,7 @@ class CommitTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_retired(offer)
 
     async def test_original_watchdog_stays_armed_after_recording(self):
-        with patch.object(B.Timer, "start"):
+        with patch.object(lifecycle.Timer, "start"):
             offer = await self.park()
             timer = self.host._watchdog
             deadline = self.host._deadline

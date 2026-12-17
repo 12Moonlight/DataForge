@@ -626,3 +626,12 @@ describe("typed desktop IPC client", () => {
     ]);
   });
 });
+
+it("passes Impact thresholds and gate policy through IPC", async () => {
+  invokeMock.mockResolvedValue({});
+  const compare = { baselineEvalId: "a", candidateEvalId: "b", aaNoiseBand: 0, minCoverageRatio: 1 };
+  const gate = { comparisonId: "c", aaNoiseBand: 0.01, minCoverageRatio: 0.8, requireStatSigImprovement: true };
+  await desktopIpc.impactCompare(compare);
+  await desktopIpc.impactGate(gate);
+  expect(invokeMock.mock.calls).toEqual([["impact_compare", compare], ["impact_gate", gate]]);
+});

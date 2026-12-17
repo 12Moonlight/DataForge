@@ -22,7 +22,7 @@ exact cancellation terminal, complete framing and EOF. Owner will not clear
 the attempt without matching CANCEL_APPLIED and QUIESCENT for its exact
 ticket. Missing, stale, reordered, or unconfirmed proof remains fail closed.
 
-The [native cancellation reader](../../src/dataforge_workbench/local_serving_v11/_native_cancel.py)
+The [native cancellation reader](../../src/dataforge_workbench/local_serving_v11/owner.py)
 (`NativeCancel.request`, `retire`, and `poll`) uses one strict, monotonic two-second
 deadline, set immediately before sending CANCEL. Both markers, retirement of
 the original reader, and the final receipt check must complete before it;

@@ -6,7 +6,7 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11.desktop_profile_copy import (
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import (
     CopyReceiptGate, _GestureMarker, _ObservedAcknowledgement,
 )
 from dataforge_workbench.local_serving_v11.entrypoint import ReviewSession, review_plan

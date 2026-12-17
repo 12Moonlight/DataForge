@@ -14,8 +14,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from dataforge_workbench.local_serving_v11 import linux_host
-from dataforge_workbench.local_serving_v11 import stock_launcher as L
+from dataforge_workbench.local_serving_v11 import owner as linux_host, desktop_lifecycle as L
 from dataforge_workbench.local_serving_v11.owner import Stop, Unavailable
 
 
@@ -291,7 +290,7 @@ class StockTests(unittest.IsolatedAsyncioTestCase):
                                     archive=self.file, **kw)
 
     async def test_synchronous_task_cancel_before_delivery_abandons_exact_load(self):
-        from dataforge_workbench.local_serving_v11.desktop_stock_join import StockProducerFactory
+        from dataforge_workbench.local_serving_v11.desktop_lifecycle import StockProducerFactory
 
         prepare, observe = L.DesktopLeaseIntake.prepare, L.StockLease.observe
         for stage in ("factory", "after_prepare", "final_observation"):
@@ -405,14 +404,16 @@ class StockTests(unittest.IsolatedAsyncioTestCase):
             capture["reenter"] = True
             return prepare(intake, ref, **scope)
 
+        # Spy on construction without replacing the exact type checked by intake.
         with patch.object(L.DesktopLeaseIntake, "prepare", before), \
-             patch.object(L, "HostOfferedLease", wraps=L.HostOfferedLease) as offered:
+             patch.object(L.HostOfferedLease, "__init__", autospec=True,
+                          side_effect=L.HostOfferedLease.__init__) as offered:
             lease = await self.launch(selected=replace(self.selection, current=current),
                                       enabled=True, intake_factory=factory)
         self.assertEqual(attempts, [None, None, None])
         offered.assert_called_once()
-        self.assertIs(offered.call_args.args[2], lease._row.owner)
-        self.assertIs(offered.call_args.args[3], lease._binding)
+        self.assertIs(offered.call_args.args[3], lease._row.owner)
+        self.assertIs(offered.call_args.args[4], lease._binding)
         self.assertTrue(await lease.quit(self.token))
 
     async def test_pending_retirement_before_prepare_spends_no_owner(self):

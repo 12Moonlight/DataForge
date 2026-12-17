@@ -276,6 +276,26 @@ describe("Forge Impact", () => {
     expect(screen.getByText("COMPARABLE")).toBeVisible();
   });
 
+  it("forwards optional evidence thresholds and a significant improvement requirement", async () => {
+    invokeMock.mockResolvedValueOnce(inventory).mockResolvedValueOnce(comparison);
+    await open();
+    change("A/A noise band (optional)", "0");
+    change("Minimum coverage ratio (0–1)", "0.9");
+    await compareEvaluations();
+    const options = { aaNoiseBand: 0, minCoverageRatio: 0.9 };
+    expect(invokeMock).toHaveBeenCalledWith("impact_compare", expect.objectContaining(options));
+    fireEvent.click(screen.getByLabelText("Require statistically significant improvement"));
+    invokeMock.mockResolvedValueOnce({
+      schema: "dataforge.impact.gate.v1", comparison_id: comparison.comparison_id,
+      verdict: "INCONCLUSIVE", exit_code: 2, reasons: ["INSUFFICIENT_COVERAGE"], policy, release_artifact_verified: false,
+    });
+    click("Run CI gate");
+    expect(await screen.findByText("INSUFFICIENT_COVERAGE")).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("impact_gate", expect.objectContaining({
+      ...options, requireStatSigImprovement: true,
+    }));
+  });
+
   it("pairs regression and improvement IDs with their counts and shows calibration", async () => {
     invokeMock.mockResolvedValueOnce(inventory).mockResolvedValueOnce({
       ...comparison, coverage_ratio: 0.8, aa_noise_band: 0.02, n_clusters: 12, aggregation_mode: "all_trials_mean",

@@ -4,9 +4,8 @@ import socket
 import sys
 import unittest
 
-from dataforge_workbench.local_serving_v11._native_cancel import NativeCancel
-from dataforge_workbench.local_serving_v11.desktop_stock_loss import StockLossReader
-from dataforge_workbench.local_serving_v11.owner import Attempt, Binding, Cancel, Unavailable
+from dataforge_workbench.local_serving_v11.owner import NativeCancel, Attempt, Binding, Cancel, Unavailable
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import StockLossReader
 
 
 @unittest.skipUnless(sys.platform == "linux", "uses Linux native receipt sockets")

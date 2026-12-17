@@ -8,7 +8,7 @@ import logging
 import os
 import unittest
 
-from dataforge_workbench.local_serving_v11 import _http
+from dataforge_workbench.local_serving_v11 import server as _http
 from dataforge_workbench.local_serving_v11.entrypoint import ReviewSession, review_plan
 from dataforge_workbench.local_serving_v11.owner import Binding, Owner
 from dataforge_workbench.local_serving_v11.server import LocalServer

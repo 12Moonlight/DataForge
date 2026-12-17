@@ -105,3 +105,26 @@ def test_provenance_is_opt_in_and_digests_are_unchanged():
         assert compute_eval_provenance({}, rows, runtime_attestation=value) == {
             **expected, "runtime_attestation": value,
         }
+
+
+def test_eval_runtime_evidence_round_trips_without_changing_plain_results(tmp_path):
+    from dataforge_workbench.studio.service import StudioService
+
+    service = StudioService(tmp_path)
+    args = {
+        "rubric": {"rules": [{"rule_id": "word", "kind": "contains", "target": "hello"}]},
+        "samples": [{"output": "hello"}],
+    }
+    plain = service.eval_run_rubric(**args, runtime_attestation=None)
+    assert "runtime_attestation" not in plain
+    assert "runtime_attestation" not in plain["provenance"]
+    requested = RequestedRuntime("demo", backend_requested="cuda")
+    effective = EffectiveRuntime("demo", backend_actual="cpu")
+    result = service.eval_run_rubric(**args, requested_runtime=asdict(requested), effective_runtime=effective)
+    report = build_runtime_attestation(requested, effective, MemoryTelemetry())
+    assert result["runtime_attestation"] == report
+    assert result["provenance"] == {**plain["provenance"], "runtime_attestation": report}
+    assert result["eval_id"] != plain["eval_id"]
+    saved = {item["eval_id"]: item for item in service.eval_results_list()["results"]}
+    assert saved[result["eval_id"]] == result
+    assert saved[plain["eval_id"]] == plain

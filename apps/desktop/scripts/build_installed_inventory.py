@@ -30,6 +30,7 @@ if sys.platform == "linux":
 else:
     DIR = FILE = 0  # Operations refuse before using these flags.
 LABEL = re.compile(r"[A-Za-z0-9_.+-]+")
+RUNTIME_LABEL = re.compile(r"[A-Za-z0-9_.+-]+(?: [A-Za-z0-9_.+-]+)*")
 VERSION = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}")
 
 
@@ -67,7 +68,8 @@ def _relative(name):
     if type(name) is not str or not name.isascii() or not 0 < len(name) <= 240:
         raise Refused("invalid relative path")
     parts = tuple(name.split("/"))
-    if any(p in (".", "..") or not LABEL.fullmatch(p) for p in parts):
+    label = RUNTIME_LABEL if parts[0] == "_internal" else LABEL
+    if any(p in (".", "..") or not label.fullmatch(p) for p in parts):
         raise Refused("invalid/escaping relative path")
     return parts
 

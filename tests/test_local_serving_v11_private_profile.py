@@ -7,8 +7,8 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11 import _http
-from dataforge_workbench.local_serving_v11.desktop_private_profile import (
+from dataforge_workbench.local_serving_v11 import server as _http
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import (
     DesktopPrivateProfileTransfer, _EnrolledRecipient, _RecipientAuthority,
     _RecipientIncarnation, _TransferGesture, _Transferred, copy_public_profile,
 )

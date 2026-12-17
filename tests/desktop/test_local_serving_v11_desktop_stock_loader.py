@@ -8,8 +8,8 @@ from threading import Event, Thread, get_ident
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11 import desktop_stock_loader as L
-from dataforge_workbench.local_serving_v11.stock_launcher import StockSelection
+from dataforge_workbench.local_serving_v11 import desktop_lifecycle as L
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import StockSelection
 
 
 class LoaderTests(unittest.TestCase):

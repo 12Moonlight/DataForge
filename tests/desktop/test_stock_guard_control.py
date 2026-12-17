@@ -14,7 +14,7 @@ _STAMP = (1, 2, 3, 4, 5)
 
 def _guard_child(gate):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-    from dataforge_workbench.local_serving_v11 import _stock_guard as guard
+    from dataforge_workbench.local_serving_v11 import entrypoint as guard
 
     # Keep _main, _watch, _reap and both control pipes real. Only the child
     # owns these patches. The synthetic worker cannot spawn or contact a server.
@@ -48,7 +48,7 @@ def _guard_child(gate):
 @unittest.skipUnless(sys.platform == "linux" and os.uname().machine == "x86_64", "Linux x86_64")
 class GuardControlTests(unittest.TestCase):
     def _case(self, action):
-        from dataforge_workbench.local_serving_v11.stock_launcher import _Supervisor
+        from dataforge_workbench.local_serving_v11.desktop_lifecycle import _Supervisor
 
         owner = _Supervisor(self.fail)
         read_fd, write_fd = os.pipe()

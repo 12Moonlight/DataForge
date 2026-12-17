@@ -8,7 +8,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11.desktop_pilot_producer import (
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import (
     DesktopCreation, DesktopProducer, LaunchObservation, WorkerStopReceipt,
 )
 from dataforge_workbench.local_serving_v11.entrypoint import review_plan

@@ -5,12 +5,13 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from dataforge_workbench.local_serving_v11.desktop_cancel_handoff import Observation
-from dataforge_workbench.local_serving_v11.desktop_cancel_registrar import (
-    ExplicitCancel, VerifiedTurn, register_cancel,
-)
-from dataforge_workbench.local_serving_v11.desktop_pilot_producer import (
-    DesktopCreation, LaunchObservation,
+from dataforge_workbench.local_serving_v11.desktop_lifecycle import (
+    Observation,
+    ExplicitCancel,
+    VerifiedTurn,
+    register_cancel,
+    DesktopCreation,
+    LaunchObservation,
 )
 import test_local_serving_v11_cancel_issue as dispatch
 

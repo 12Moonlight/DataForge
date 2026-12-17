@@ -366,3 +366,42 @@ describe("LocalServePanel public connection details", () => {
     expect(f.quitDesktop).not.toHaveBeenCalled();
   });
 });
+
+it("previews placeholder-only snippets and verifies tools only after a successful probe", async () => {
+  const f = fixture();
+  const privateSecret = `sk-secret-${crypto.randomUUID()}`;
+  const probeTools = vi.fn().mockResolvedValueOnce({ supported: false, toolCallsCount: 0, toolNames: [] })
+    .mockResolvedValueOnce({ supported: true, toolCallsCount: 1, toolNames: ["get_local_time"] });
+  const copyProfile = vi.fn().mockResolvedValue({ copied: true, profileId: privateSecret, label: "cli", baseUrl: "http://127.0.0.1:49152/v1", model: selection.model, listenerEpoch: 1 });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  try {
+    render(panel({ ...f.owner, copyProfile, probeTools }));
+    click(copy.start);
+    await f.opened();
+    click("Copy endpoint and model");
+    expect(await screen.findByText("Connection profile copied to clipboard.")).toBeVisible();
+    expect(screen.getByText("Chat / Streaming: Ready")).toBeVisible();
+    expect(screen.getByText("Tool Probe: Not run")).toBeVisible();
+    for (const tab of screen.getAllByRole("tab")) {
+      fireEvent.click(tab);
+      const preview = screen.getByRole("tabpanel");
+      expect(preview).toHaveTextContent("http://127.0.0.1:49152/v1");
+      expect(preview).toHaveTextContent("${DATAFORGE_LOCAL_API_KEY}");
+      click("Copy snippet");
+      expect(await screen.findByText("Snippet copied.")).toBeVisible();
+      expect(writeText).toHaveBeenLastCalledWith(preview.textContent);
+    }
+    expect(writeText).toHaveBeenCalledTimes(3);
+    click("Probe tools");
+    expect(await screen.findByText("Tool Probe: Unsupported")).toBeVisible();
+    click("Probe tools");
+    expect(await screen.findByText("Tool Probe: Verified")).toBeVisible();
+    expect(screen.getByText(/Tool calling supported.*get_local_time/)).toBeVisible();
+    expect(document.body.innerHTML).not.toContain(privateSecret);
+    f.loseListener();
+    expect(screen.queryByRole("tabpanel")).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

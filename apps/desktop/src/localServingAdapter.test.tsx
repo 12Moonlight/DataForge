@@ -163,6 +163,30 @@ afterEach(() => {
 });
 
 describe("localServingAdapter", () => {
+  it("updates status telemetry when the matching turn resolves without replacing the lease", async () => {
+    const api = makeMockApi();
+    const send = api.localServeChatSend;
+    const initial = {
+      backendRequested: "cuda", backendActual: "unknown", kvCacheDtypeRequested: "auto", kvCacheDtypeActual: "unknown",
+      gpuLayersRequested: null, gpuLayersActual: null, contextRequested: 2048, contextActual: null,
+      chatTemplateSource: "unknown", ttftMs: null, prefillTokPerS: null, decodeTokPerS: null,
+      peakRssMb: null, peakVramMb: null, freeVramMb: null, memoryStatus: "unavailable" as const,
+      backendFallbackDetected: false, kvCacheFallbackDetected: false, fallbackReason: null,
+    };
+    api.localServeChatSend = async (...args) => ({
+      ...await send(...args),
+      runtimeTelemetry: { ...initial, backendActual: "cpu", backendFallbackDetected: true },
+    });
+    const { chatLease } = createLocalServingSession(selection, loadedStatus({ runtimeTelemetry: initial }), api);
+    expect(chatLease.runtimeTelemetry).toEqual(initial);
+    render(<LocalChatShell language="en" selection={selection} session={chatLease} />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Backend cuda → cpu");
+    expect(screen.getByText("Hello world")).toBeVisible();
+    expect(chatLease.runtimeTelemetry?.backendActual).toBe("cpu");
+  });
+
   it("drives LocalChatShell through bound, delta, stop, end, owner confirmation, and unload", async () => {
     const api = makeMockApi();
     const session = createLocalServingSession(selection, loadedStatus(), api);

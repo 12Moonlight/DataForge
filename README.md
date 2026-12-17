@@ -9,14 +9,16 @@
 
 **DataForge** helps you prepare training data, fine-tune a model on your own machine and check the result before exporting to GGUF or Hugging Face.
 
-### What's new in 1.1.0
+### What's new in 1.1 (`v1.1.2` Latest)
 
-- **Cross-platform Local Serving & Loopback HTTP Gateway:** `LocalServeController` and `localServingAdapter` verify single-file GGUF digests (`check_id`, header validation, SHA-256), run `llama-server` workers with idle/loaded/unloaded memory telemetry and streaming desktop chat, and expose an authenticated localhost OpenAI-compatible gateway (`127.0.0.1:0`) with fail-closed clipboard profile export.
-- **Eval Lab** now has 17 rubric rules. Four check whether a tool call is valid JSON, whether the model should abstain, which tool it chose and what arguments it supplied, while keeping empty/missing/incomplete outputs in the denominator.
-- **Forge Impact** checks coverage, weights clusters by `source_group_id`, and compares the same model twice (A/A calibration) to flag gains inside the noise band as `INCONCLUSIVE`.
-- **Model Studio** covers SFT, DPO, and ORPO desktop VRAM estimates on compatible causal text hosts, warns when MLX validation has too few groups for one batch (`DF618`), and blocks adapter export if training made no optimizer update.
+> Built as a major step up from `v1.0.0` — turning DataForge into an end-to-end local **Fine-Tune → Serve → Tool-Call Eval → Verified Release** workbench:
 
-See the [changelog](CHANGELOG.md) for details (current release: [`v1.1.2`](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.1.2)).
+- **Local GGUF Serving & OpenAI-Compatible Loopback API:** Verify GGUF files by header & SHA-256, launch `llama-server` with live RSS/VRAM & unload telemetry, stream desktop chat, or expose a localhost OpenAI-compatible endpoint (`http://127.0.0.1:<port>/v1`) for external agents and coding tools (Hermes, Continue, OpenAI SDK) with OS-clipboard credential isolation and 1-click key revocation.
+- **17-Rule Tool-Call Eval Lab (Offline, Zero `eval()`):** Score function calling across four strict layers — valid JSON, correct abstain decisions, tool name matching, and exact argument typing (`bool` vs `int`) — while keeping missing, empty, and incomplete outputs in the denominator.
+- **Anti-Gaming Forge Impact Gate:** Measure same-model A/A noise bands, cluster correlated samples by `source_group_id`, enforce coverage before comparing prefill/decode throughput, and mark small fluctuations `INCONCLUSIVE` (`WITHIN_AA_NOISE_BAND`) instead of false passes.
+- **SFT / DPO / ORPO VRAM Estimator & MLX Safety Guards:** Estimate memory before launching DPO or ORPO runs on compatible hosts, catch undersized MLX validation groups before training starts (`DF618`), and block broken adapter exports when zero optimizer steps executed.
+
+See the [changelog](CHANGELOG.md) for release notes and [GitHub Releases (`v1.1.2`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.1.2) for native macOS, Windows, and Linux installers.
 
 ### Forge Impact · Why block a model that got more answers right?
 
@@ -30,16 +32,16 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-studio-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-eval-light.png">
-    <img alt="DataForge Desktop — Model Studio and Eval Lab" src="docs/assets/screenshot-studio-dark.png" width="100%">
+    <img alt="DataForge v1.1.2 Desktop — Model Studio, Local Serving and Eval Lab" src="docs/assets/screenshot-studio-dark.png" width="100%">
   </picture>
 </p>
 
-<details>
-<summary>View both Desktop themes &amp; workflows (Dark: Model Studio · Light: Eval Lab &amp; Weight Surgery)</summary>
+<details open>
+<summary>Desktop Showcase (`v1.1.2` · Model Studio, Local GGUF Serving &amp; Forge Impact)</summary>
 
-| Model Studio (Dark) | Eval Lab &amp; Weight Surgery (Light) |
-| :---: | :---: |
-| ![DataForge Model Studio Dark](docs/assets/screenshot-studio-dark.png) | ![DataForge Eval Lab Light](docs/assets/screenshot-eval-light.png) |
+| Model Studio · DPO &amp; Local Runtime (Dark) | Model Hub · Verified GGUF &amp; Fit (Dark) | Eval Lab · Forge Impact Gate (Light) |
+| :---: | :---: | :---: |
+| ![DataForge Model Studio Dark](docs/assets/screenshot-studio-dark.png) | ![DataForge Local Serving Dark](docs/assets/screenshot-local-serve-dark.png) | ![DataForge Eval Lab Light](docs/assets/screenshot-eval-light.png) |
 
 </details>
 

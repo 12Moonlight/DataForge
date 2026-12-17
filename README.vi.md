@@ -9,14 +9,16 @@
 
 **DataForge** giúp bạn chuẩn bị dữ liệu, tinh chỉnh mô hình trên máy cá nhân và kiểm tra kết quả trước khi xuất sang GGUF hoặc Hugging Face.
 
-### Có gì mới ở 1.1.0
+### Có gì mới ở bản 1.1 (`v1.1.2` Mới nhất)
 
-- **Local Serving đa nền tảng & Cổng HTTP Loopback:** `LocalServeController` và `localServingAdapter` kiểm tra toàn vẹn GGUF (`check_id`, header, SHA-256), quản lý worker `llama-server` kèm đo bộ nhớ idle/loaded/unloaded và chat streaming, đồng thời mở cổng OpenAI-compatible trên localhost (`127.0.0.1:0`) có khóa Bearer và sao chép hồ sơ an toàn.
-- **Eval Lab 17 quy tắc:** Bổ sung 4 quy tắc kiểm tra tool-call (JSON hợp lệ, khi nào cần từ chối gọi hàm, tên hàm và tham số) và hạch toán đủ mẫu rỗng/thiếu/chưa hoàn tất trong mẫu số.
-- **Forge Impact chống nhiễu A/A:** Kiểm tra tỷ lệ phủ, gom cụm theo `source_group_id` và đo dao động A/A cùng mô hình để trả về `INCONCLUSIVE` khi mức tăng nằm trong dải nhiễu.
-- **Model Studio VRAM DPO/ORPO & Khóa an toàn MLX:** Mở rộng ước lượng VRAM cho DPO/ORPO trên host hỗ trợ, cảnh báo `DF618` khi nhóm validation MLX nhỏ hơn batch size và chặn xuất adapter khi chưa có bước cập nhật optimizer nào.
+> Nâng cấp trọng tâm từ `v1.0.0` — khép kín chuỗi **Huấn luyện → Chạy & Phục vụ GGUF cục bộ → Chấm Tool-Call & Cổng chống tự lừa mình** ngay trên máy cá nhân:
 
-Xem [CHANGELOG.md](CHANGELOG.md) để biết chi tiết (bản phát hành mới nhất: [`v1.1.2`](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.1.2)).
+- **Chạy GGUF cục bộ & Cổng API OpenAI-Compatible nội bộ:** Xác thực tệp GGUF theo header & SHA-256, chạy worker `llama-server` kèm đo bộ nhớ khi nạp/dỡ, chat streaming trực tiếp trên Desktop, hoặc mở địa chỉ API OpenAI nội bộ (`http://127.0.0.1:<port>/v1`) để cắm vào các agent/ứng dụng ngoài (như Continue, Cline, Hermes hoặc Python SDK) kèm cơ chế sao chép khóa cách ly và thu hồi 1 chạm.
+- **Eval Lab 17 quy tắc với bộ chấm Tool-Call 4 tầng (ngoại tuyến, không dùng `eval()`):** Kiểm tra JSON gọi hàm, khả năng tự từ chối khi không nên gọi (`abstain`), đúng tên hàm và đúng kiểu tham số (`bool` khác `int`) — đồng thời giữ đủ mẫu rỗng/thiếu/dở dang trong mẫu số thay vì giấu lỗi.
+- **Forge Impact Gate chống nhiễu A/A:** Đo dải nhiễu A/A trên cùng một mô hình, gom cụm mẫu theo `source_group_id`, kiểm tra độ phủ trước khi so tốc độ prefill/decode và gắn nhãn `INCONCLUSIVE` (`WITHIN_AA_NOISE_BAND`) nếu mức tăng còn nằm trong dao động ngẫu nhiên.
+- **Ước lượng VRAM cho SFT / DPO / ORPO & Khóa an toàn MLX:** Dự toán VRAM ngay trước khi chạy DPO/ORPO trên host hỗ trợ, chặn sớm lỗi nhóm validation nhỏ hơn batch size (`DF618`) và cấm xuất adapter rỗng khi chưa có bước cập nhật optimizer nào.
+
+Xem [CHANGELOG.md](CHANGELOG.md) để theo dõi chi tiết và trang [GitHub Releases (`v1.1.2`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.1.2) để tải bộ cài cho macOS, Windows và Linux.
 
 ### Forge Impact · Mô hình trả lời đúng nhiều hơn, sao vẫn bị chặn?
 
@@ -30,16 +32,16 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-studio-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-eval-light.png">
-    <img alt="DataForge Desktop — Model Studio và Eval Lab" src="docs/assets/screenshot-studio-dark.png" width="100%">
+    <img alt="DataForge v1.1.2 Desktop — Model Studio, Local Serving và Eval Lab" src="docs/assets/screenshot-studio-dark.png" width="100%">
   </picture>
 </p>
 
-<details>
-<summary>Xem cả 2 giao diện Desktop (Dark: Model Studio · Light: Eval Lab &amp; Weight Surgery)</summary>
+<details open>
+<summary>Giao diện Desktop `v1.1.2` (Model Studio · Local Serving · Eval Lab &amp; Forge Impact)</summary>
 
-| Model Studio (Dark) | Eval Lab &amp; Weight Surgery (Light) |
-| :---: | :---: |
-| ![DataForge Model Studio Dark](docs/assets/screenshot-studio-dark.png) | ![DataForge Eval Lab Light](docs/assets/screenshot-eval-light.png) |
+| Model Studio · DPO &amp; Runtime cục bộ (Dark) | Model Hub · Xác minh GGUF &amp; Bộ nhớ (Dark) | Eval Lab · Cổng Forge Impact (Light) |
+| :---: | :---: | :---: |
+| ![DataForge Model Studio Dark](docs/assets/screenshot-studio-dark.png) | ![DataForge Local Serving Dark](docs/assets/screenshot-local-serve-dark.png) | ![DataForge Eval Lab Light](docs/assets/screenshot-eval-light.png) |
 
 </details>
 
@@ -60,7 +62,7 @@ Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.1.x` (b�
 - **Pro Training Engine & điều hướng mô hình:** Tùy biến **18 siêu tham số Pro** (`ProTrainingConfig`), ước lượng VRAM trước khi chạy (**Pre-flight VRAM Estimator** chỉ đọc), xuất/nhập preset JSON bất biến có phiên bản (`dataforge.training_preset.v1`), và huấn luyện LoRA/QLoRA (**SFT, DPO, ORPO**) qua **giao diện Desktop 2 tầng Nhanh/Chuyên sâu** với digest kế hoạch nhất quán trên CausalLM, Seq2Seq, **Apple Silicon MLX** (`mlx-lm>=0.32.0`) và **Google Colab** (kèm khôi phục checkpoint khi fallback GPU) — song song trích xuất steering vector và soi neuron.
 - **Hugging Face Hub & bảo mật 4 lớp:** Tìm kiếm, ghim commit SHA 40 ký tự, quét an toàn chuỗi cung ứng trước khi tải/đẩy mô hình, lưu bí mật qua OS Keychain và cô lập tiến trình bằng sandbox nhân hệ điều hành.
 - **Chỉnh sửa trọng số tiết kiệm RAM:** Xử lý trực tiếp checkpoint `.safetensors` chia mảnh theo từng shard mà không cần nạp toàn bộ mô hình vào RAM.
-- **Đánh giá & xuất mô hình:** Chấm **Eval Lab theo bộ quy tắc ngoại tuyến 12 loại** (gồm `word_count` theo khoảng và chỉ số **WER / CER** thuần stdlib `max_wer`, `max_cer`), đối chiếu diff đa lượt chạy, so sánh đầu ra theo lô prompt và xuất trực tiếp sang **GGUF** (Ollama, `llama.cpp`) hoặc **HuggingFace Merged** (MLX, CTranslate2).
+- **Đánh giá & xuất mô hình:** Chấm **Eval Lab theo bộ quy tắc ngoại tuyến 17 loại** (gồm 4 lớp chấm **Tool-Call**, `word_count` theo khoảng và chỉ số **WER / CER** thuần stdlib `max_wer`, `max_cer`), đối chiếu diff đa lượt chạy, so sánh đầu ra theo lô prompt và xuất trực tiếp sang **GGUF** (Ollama, `llama.cpp`) hoặc **HuggingFace Merged** (MLX, CTranslate2).
 - **Nhân nhẹ không phụ thuộc nặng:** Phần lõi và sidecar desktop chỉ dùng thư viện chuẩn Python; các thư viện ML nặng nằm tách biệt trong môi trường Python ngoài hoặc trên Colab.
 - **Đa phương thức VLM, Whisper LoRA & Máy chủ MCP bản địa:** Quản lý bundle đa phương thức và bundle `audio_stt` kiểm tra chặt cấu trúc container (`studio/bundles.py`), trình biên dịch công thức Apache-2.0 `vlm.trl_sft.v1` và **`audio.whisper_lora.v1` (Whisper LoRA CUDA Preview)** kèm truyền tải SSH theo khối khôi phục được, cùng máy chủ stdio `dforge mcp` (15 tool gọn nhẹ phủ **91 RPC**, xem [`docs/mcp.md`](docs/mcp.md)).
 

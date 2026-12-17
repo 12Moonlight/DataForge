@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -15,9 +17,11 @@ from dataforge_workbench.security.paths import (
     reject_link_ancestors,
 )
 from dataforge_workbench.security.secrets import redact_secret_text
+from dataforge_workbench.studio.gguf_library import free_disk_bytes, origin_summary, reuse_gguf
 from dataforge_workbench.studio.hf_catalog import (
     build_model_file_catalog,
     cancel_download,
+    gguf_shard_group,
     list_downloads,
 )
 from dataforge_workbench.studio.huggingface import (
@@ -59,7 +63,30 @@ def _model_paths(directory: Path, files: list[Any]) -> dict[str, str | None]:
     return paths
 
 
-def _pulled_library(hf_dir: Path, kind: str) -> list[dict[str, Any]]:
+def _gguf_selection(raw: dict[str, Any]) -> dict[str, tuple[int, str]]:
+    """Only a single GGUF or one complete shard group can back an exact-file action."""
+    try:
+        files = raw["files"]
+        expected = {row["path"]: (row["size"], row["sha256"]) for row in files}
+        if (raw.get("kind") != "model" or not expected or len(expected) != len(files)
+                or not all(isinstance(n, str) and n.lower().endswith(".gguf") for n in expected)):
+            return {}
+        first = min(expected)
+        if group := gguf_shard_group(first):
+            prefix, count = group
+            if count != len(files) or any(
+                f"{prefix}-{i:05}-of-{count:05}.gguf".casefold() != name.casefold()
+                for i, name in enumerate(sorted(expected), 1)
+            ):
+                return {}
+        elif len(files) != 1:
+            return {}
+        return expected
+    except (TypeError, KeyError):
+        return {}
+
+
+def _pulled_library(hf_dir: Path, kind: str, verify_gguf: str | None = None) -> list[dict[str, Any]]:
     base = hf_dir / ("models" if kind == "model" else "datasets")
     try:
         reject_link_ancestors(base)
@@ -78,6 +105,11 @@ def _pulled_library(hf_dir: Path, kind: str) -> list[dict[str, Any]]:
                 body = stream.read(HF_MAX_JSON_BYTES + 1)
             if len(body) > HF_MAX_JSON_BYTES:
                 continue
+            # A path never comes from the renderer. Bind actions to both the workspace
+            # snapshot and the exact manifest, including the complete shard inventory.
+            check_id = hashlib.sha256(path.parent.name.encode() + b"\0" + body).hexdigest()
+            if verify_gguf is not None and verify_gguf != check_id:
+                continue
             raw = json.loads(body)
             files = raw["files"]
             if not isinstance(files, list):
@@ -95,8 +127,47 @@ def _pulled_library(hf_dir: Path, kind: str) -> list[dict[str, Any]]:
             continue
         if kind == "model":
             item.update(_model_paths(path.parent, files))
-        items.append(item)
+            if origin := origin_summary(raw):
+                item["gguf_origin"] = origin
+                expected = _gguf_selection(raw)
+                if expected and origin["file_count"] == len(files) and raw["revision"] == item["revision"]:
+                    item["gguf_verify_id"] = check_id
+                    if verify_gguf is not None:
+                        verified = reuse_gguf(
+                            path.parent, raw["repo_id"], raw["revision"], expected,
+                            check_chat=True, manifest_snapshot=body,
+                        )
+                        if verified:
+                            item["chat_preflight"] = verified["chat_preflight"]
+                            return [item]
+        if verify_gguf is None:
+            items.append(item)
     return items
+
+
+def _gguf_worker(action: str, workspace: str, value: str) -> int:
+    """Internal desktop worker only. No shell, remote lookup or public CLI extension."""
+    if not Path(workspace).is_absolute() or len(value.encode()) > 4096:
+        return 2
+    try:
+        hf_dir = Path(workspace).resolve() / "studio" / "hf"
+        if action == "import" and Path(value).is_absolute():
+            from dataforge_workbench.studio.gguf_library import import_gguf
+
+            saved = import_gguf(hf_dir, Path(value))
+            result = {"ok": True, "reused": saved["reused"]}
+        elif action == "verify" and re.fullmatch("[0-9a-f]{64}", value):
+            models = _pulled_library(hf_dir, "model", value)
+            if not models:
+                raise StudioError("DF618", "GGUF selection unavailable or changed")
+            result = {"downloads": [], "pulled_models": models, "pulled_datasets": [], "verified_gguf": value}
+        else:
+            return 2
+    except (OSError, RuntimeError, ValueError):
+        print(json.dumps({"ok": False, "code": "DF618"}))
+        return 1
+    print(json.dumps(result, allow_nan=False))
+    return 0
 
 
 def _hf_command(args: argparse.Namespace, json_output: bool) -> int:
@@ -118,6 +189,7 @@ def _hf_command(args: argparse.Namespace, json_output: bool) -> int:
                 args.repo_id.strip(), args.revision.strip(), entries, kind=args.kind,
                 vram_bytes=vram_bytes, ram_bytes=ram_bytes, unified_memory=args.unified,
             )
+            result["free_disk_bytes"] = free_disk_bytes(hf_dir / ".staging")
             has_readme = any(
                 isinstance(entry, Mapping)
                 and str(entry.get("path") or entry.get("rfilename") or "").strip().lower() == "readme.md"

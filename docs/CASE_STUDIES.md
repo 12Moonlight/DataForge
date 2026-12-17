@@ -1,6 +1,6 @@
 # Forge Impact case studies
 
-A paired evaluation scores the same examples before and after a model change. Forge Impact records what happened to each example, then applies a release gate to the comparison. These three case studies use synthetic weights and prewritten scores to demonstrate the workflow. They require Python 3.11 or later and run without a GPU, model download, or evaluation harness.
+A paired evaluation scores the same examples before and after a model change. Forge Impact records what happened to each example, then applies a release gate to the comparison. Cases 01–03 use synthetic weights and prewritten scores. Case 04 grades synthetic responses with Eval Lab. All four require Python 3.11 or later and run without a GPU, model download, or evaluation harness.
 
 <a id="sample"></a>
 ## Sample report · FAIL
@@ -23,6 +23,9 @@ The pass rate rose from 66.7% to 79.2%. Two regressions (samples `held-out-14` a
 | [Unsloth regression check](../examples/case_studies/01_unsloth_regression_check/run_case_study.py) | The candidate passes 19 of 24 examples, up from 16. Two examples that previously passed now fail. The 8.3% paired regression rate exceeds the 2% limit. | `FAIL` (exit `1`) |
 | [Vietnamese adapter retention](../examples/case_studies/02_vietnamese_adapter_retention/run_case_study.py) | A LoRA scale sweep changes the active adapter setting. The old evaluation becomes `STALE`. A new evaluation at scale 0.75 passes with zero paired regressions. | `INCONCLUSIVE` (exit `2`), then `PASS` (exit `0`) |
 | [GGUF release artifact gate](../examples/case_studies/03_gguf_release_artifact_gate/run_case_study.py) | The adapter and GGUF file have different SHA-256 digests. The adapter scores fail the GGUF release gate. Scores associated with the GGUF digest pass it. | `FAIL` (exit `1`), then `PASS` (exit `0`) |
+| [04 · Tool calls and the A/A gate](../examples/case_studies/04_v110_tool_call_and_aa_gate/README.md) | Eval Lab grades seven synthetic responses. Two corrected prompts share one source. The gain across six sources matches the baseline repeat. | `INCONCLUSIVE` (`WITHIN_AA_NOISE_BAND`, gate code `2`, script exit `0`) |
+
+## CLI release checks (cases 01–03)
 
 For a release check, import the baseline, candidate, and exact file you plan to ship. Evaluate on the same held-out samples, which are examples set aside from training. Supply training digests when ingesting external scores so Forge Impact can check for overlap. Run `dforge impact compare`, then `dforge impact gate` and `dforge impact report`. Pass `--release-artifact-id` to `compare` to retain that release target for later gate and report commands.
 

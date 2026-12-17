@@ -201,6 +201,7 @@ def test_zip_lora_bound_and_compatibility(tmp_path, adapter_name):
     assert result == inspect_model_xray(good)
     assert result["source_digest"] == hashlib.sha256(good.read_bytes()).hexdigest()
     summary = result["lora_summary"]
+    assert summary["adapter_layout"] == "peft_lora_ab"
     assert summary["peft_type"] == "LORA"
     assert summary["r"] == 1
     assert summary["lora_alpha"] == 4
@@ -409,3 +410,51 @@ def test_change_during_inspection_cannot_pair_stale_digest_with_new_weights(tmp_
     monkeypatch.setattr(xray, "_checkpoint", replace_after_hash)
     with pytest.raises(ValueError, match="Artifact file changed while reading"):
         inspect_model_xray(original)
+
+
+def test_mlx_lora_dimensions_and_native_scale(tmp_path):
+    root = tmp_path / "mlx"
+    root.mkdir()
+    _json(root / "adapter_config.json", {"lora_parameters": {"rank": 1, "scale": 2.5}})
+    _write(root / "adapters.safetensors", **{
+        "proj.lora_a": ("F32", (2, 1), [3, 4]),
+        "proj.lora_b": ("F32", (1, 3), [1, 0, 0]),
+    })
+    summary = inspect_model_xray(root)["lora_summary"]
+    assert summary["adapter_layout"] == "mlx_lora_ab"
+    pair, = summary["paired_modules"]
+    assert (pair["rank"], pair["in_features"], pair["out_features"]) == (1, 2, 3)
+    assert pair["effective_delta_bound"] == 12.5
+    base = _write(tmp_path / "base.safetensors", **{"proj.weight": ("F32", (3, 2), [0] * 6)})
+    assert diff_model_xray(base, root)["adapter_compatibility"]["compatible"]
+
+
+@pytest.mark.parametrize("scale", [-1.0, 0.5, 0.0])
+@pytest.mark.parametrize("mlx", [True, False])
+def test_linear_delta_after_real_weight_edit(tmp_path, scale, mlx):
+    from dataforge_workbench.studio.weights import edit_adapter_weights
+
+    a, b = ("lora_a", "lora_b") if mlx else ("lora_A.default.weight", "lora_B.default.weight")
+    src = _write(tmp_path / "adapter.safetensors", **{
+        f"proj.{a}": ("F32", (2, 1) if mlx else (1, 2), [2, -1]),
+        f"proj.{b}": ("F32", (1, 3) if mlx else (3, 1), [3, -2, 1]),
+    })
+    dst = tmp_path / "edited.safetensors"
+    edit_adapter_weights(src, dst, global_scale=scale)
+    a0, a1, *b_values = struct.unpack("<5f", dst.read_bytes()[-20:])
+    assert (a0, a1) == (2, -1)
+    # x = [3, 2], xW = [1, 2, 3], xAB = [12, -8, 4].
+    actual = [i + (3 * a0 + 2 * a1) * v for i, v in enumerate(b_values, 1)]
+    assert actual == pytest.approx([1 + 12 * scale, 2 - 8 * scale, 3 + 4 * scale], abs=1e-6)
+
+
+@pytest.mark.parametrize("names", [("proj.foo", "proj.bar"), ("proj.lora_a", "proj.lora_B.weight")])
+def test_unknown_layout_cannot_edit_delta(tmp_path, names):
+    from dataforge_workbench.studio.models import StudioError
+    from dataforge_workbench.studio.weights import edit_adapter_weights
+
+    src = _write(tmp_path / "adapter.safetensors", **{n: ("F32", (1, 1), [1]) for n in names})
+    dst = tmp_path / "edited.safetensors"
+    with pytest.raises(StudioError, match="layout"):
+        edit_adapter_weights(src, dst, global_scale=-1)
+    assert not dst.exists()

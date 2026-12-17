@@ -10,7 +10,6 @@ import os
 import stat
 import subprocess
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -503,7 +502,9 @@ def test_run_ssh_script_rejects_sha256_mismatch_and_path_traversal(tmp_path: Pat
         )
 
 
-def test_run_ssh_script_cancellation_kills_local_and_remote_pid(tmp_path: Path) -> None:
+def test_run_ssh_script_cancellation_kills_local_and_remote_pid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     vault = _make_vault(tmp_path)
     vault.set_text(ssh_key_slot("pod1"), _SAMPLE_ED25519_KEY)
     host = SshHostConfig(
@@ -521,38 +522,41 @@ def test_run_ssh_script_cancellation_kills_local_and_remote_pid(tmp_path: Path) 
                 return subprocess.CompletedProcess(cmd, 0, stdout="/workspace/df_runs/job_cancel\n", stderr="")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    def _trigger_cancel() -> None:
-        time.sleep(0.05)
-        cancel_event.set()
-
     backend = SshComputeBackend(get_host_config=lambda: host, secret_vault=vault)
     handle = ComputeRunHandle(run_id="r-ssh-1", backend_name="ssh_remote", cancel_event=cancel_event)
+    fake = _FakePipePopen(stdout_lines=["line1\n", "line2\n", "line3\n"])
 
-    t = threading.Thread(target=_trigger_cancel, daemon=True)
-    t.start()
-    try:
-        with pytest.raises(StudioRunCancelled):
-            run_ssh_script(
-                host=host,
-                vault=vault,
-                script="print('slow')",
-                uploads=(),
-                job_tag="job_cancel",
-                cancel_event=cancel_event,
-                on_process_start=lambda p: setattr(handle, "proc", p),
-                ssh_bin="/usr/bin/ssh",
-                scp_bin="/usr/bin/scp",
-                run_cmd=_run_cmd,
-                popen_factory=lambda cmd, **_kw: _FakePipePopen(
-                    stdout_lines=["line1\n", "line2\n", "line3\n"],
-                    delay_per_line_s=0.3,
-                ),
-            )
-    finally:
-        t.join(timeout=1.0)
+    def _cancel_after_start(proc: _FakePipePopen) -> None:
+        assert proc is fake
+        handle.proc = proc
+        cancel_event.set()
 
-    assert backend.cancel(handle) is True
+    def _terminate_fake(proc: _FakePipePopen) -> None:
+        assert proc is fake
+        proc.kill()
+
+    # Exercise cancellation after a launch, not a race with prelaunch key
+    # setup. Never send a real process-group signal for this fake PID.
+    monkeypatch.setattr("dataforge_workbench.studio.ssh.terminate_local_process_tree", _terminate_fake)
+    with pytest.raises(StudioRunCancelled):
+        run_ssh_script(
+            host=host,
+            vault=vault,
+            script="print('slow')",
+            uploads=(),
+            job_tag="job_cancel",
+            cancel_event=cancel_event,
+            on_process_start=_cancel_after_start,
+            ssh_bin="/usr/bin/ssh",
+            scp_bin="/usr/bin/scp",
+            run_cmd=_run_cmd,
+            popen_factory=lambda _cmd, **_kw: fake,
+        )
+
+    assert handle.proc is fake
+    assert fake.poll() == -9
     assert any(".df_pid" in cmd and "kill -TERM" in cmd for cmd in kill_cmds)
+    assert backend.cancel(handle) is True
 
 
 def test_run_ssh_script_directory_artifact_fallback_and_std_only(tmp_path: Path) -> None:

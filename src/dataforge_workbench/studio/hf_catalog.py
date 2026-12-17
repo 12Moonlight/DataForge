@@ -6,7 +6,7 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -66,6 +66,16 @@ def recommend_gguf_quant(files: Sequence[dict[str, Any]]) -> None:
 def gguf_shard_group(path: str) -> tuple[str, int] | None:
     match = _SHARD.fullmatch(path)
     return (match[1], int(match[3])) if match else None
+
+
+def _complete_gguf_shard_group(group: tuple[str, int], paths: Iterable[str]) -> bool:
+    """True only when the names cover every index of this exact group."""
+    prefix, count = group
+    names = {path.casefold() for path in paths}
+    return count > 0 and len(names) == count and all(
+        f"{prefix}-{index:05}-of-{count:05}.gguf".casefold() in names
+        for index in range(1, count + 1)
+    )
 
 
 def hf_file_size(entry: Mapping[str, Any]) -> int:
@@ -152,11 +162,16 @@ def build_model_file_catalog(
         else:
             configs.append(file)
 
-    for (_, shard_count), shards in shard_groups.items():
-        paths = sorted(shard["path"] for shard in shards)
-        total_size = sum(shard["size_bytes"] for shard in shards)
-        complete = len(paths) == len(set(paths)) == shard_count
-        fit_result = fit(total_size if complete and all(shard["size_bytes"] for shard in shards) else 0)
+    for group, shards in shard_groups.items():
+        _, shard_count = group
+        complete = len(shards) == shard_count and _complete_gguf_shard_group(
+            group, (shard["path"] for shard in shards),
+        )
+        # A malformed group or one with unavailable size metadata has no trustworthy total.
+        total_size = sum(shard["size_bytes"] for shard in shards) if (
+            complete and all(shard["size_bytes"] for shard in shards)
+        ) else 0
+        fit_result = fit(total_size)
         for shard in shards:
             shard.update({"hardware_fit": fit_result, "shard_count": shard_count, "variant_size_bytes": total_size})
     recommend_gguf_quant(gguf)

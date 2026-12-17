@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DiagnosticsPage, ExportPage, SearchPage } from "./D5Pages";
@@ -82,9 +83,10 @@ describe("D5 search, export, and diagnostics pages", () => {
     expect(screen.getByText("alpha is a local matching record")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next results" }));
     expect(await screen.findByText("record-2")).toBeInTheDocument();
-    expect(invokeMock).toHaveBeenLastCalledWith("search_query", {
+    const searchCalls = invokeMock.mock.calls.filter(([command]) => command === "search_query");
+    expect(searchCalls.at(-1)).toEqual(["search_query", {
       manifestArtifactId: "manifest-1", manifestContentHash: "sha256:manifest", query: "alpha", limit: "20", cursor: "opaque-next",
-    });
+    }]);
   });
 
   it("shows and renames one display name across dataset list, detail, and search", async () => {
@@ -419,6 +421,30 @@ describe("D5 search, export, and diagnostics pages", () => {
     fireEvent.click(second);
     await waitFor(() => expect(second).toHaveAttribute("aria-pressed", "true"));
     expect(invokeMock).toHaveBeenCalledWith("export_prepare", { manifestArtifactId: "manifest-2", manifestContentHash: "sha256:manifest-2" });
+  });
+
+  it("keeps the user's choice if it arrives before the default selection effect", async () => {
+    invokeMock.mockImplementation(async (command: string, payload?: Record<string, string>) => {
+      if (command === "dataset_list") return { datasets: [dataset, secondDataset], nextCursor: "", end: true, limit: 20 };
+      if (command === "export_prepare") return payload?.manifestArtifactId === "manifest-2" ? secondDataset : dataset;
+      throw new Error(`unexpected ${command}`);
+    });
+    // Click once on the first commit that exposes both choices, before passive effects.
+    let clicked = false;
+    function selectWhenListed() {
+      if (clicked) return;
+      const second = screen.queryByRole("button", { name: /Teacher-paired dataset/ });
+      if (!second) return;
+      clicked = true;
+      second.click();
+    }
+    render(<Profiler id="export" onRender={selectWhenListed}><ExportPage ready /></Profiler>);
+    await screen.findByText("Verified by DataForge");
+    expect(screen.getByRole("button", { name: /Teacher-paired dataset/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /Source-only dataset/ })).toHaveAttribute("aria-pressed", "false");
+    expect(invokeMock).toHaveBeenLastCalledWith("export_prepare", {
+      manifestArtifactId: "manifest-2", manifestContentHash: "sha256:manifest-2",
+    });
   });
 
   it("uses available count metadata when a canonical dataset has no display profile", async () => {

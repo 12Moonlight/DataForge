@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { ConfirmActionButton } from "./ConfirmActionButton";
 import { DesktopIpcError, desktopIpc } from "./desktopIpc";
-import type { EvalRubricRule, EvalRubricSpec, EvalSampleScore, EvalSuiteResult, ExperimentDiffResult, StudioRun } from "./desktopIpc";
+import type { EvalOutputStatus, EvalRubricRule, EvalRubricSpec, EvalSampleScore, EvalSuiteResult, ExperimentDiffResult, StudioRun } from "./desktopIpc";
 import { evalV4Strings, type EvalV4StringKey } from "./evalV4Strings";
 import { useI18n, type Language, type TranslationKey } from "./i18n";
 
@@ -156,7 +156,8 @@ function DiffTable({ result, copy }: { result: ExperimentDiffResult; copy: Copy 
 }
 
 const ruleKinds = ["exact_match", "contains", "not_contains", "regex", "json_valid", "json_schema", "json_keys_present",
-  "min_length", "max_length", "token_overlap", "word_count", "max_wer", "max_cer"] as const satisfies readonly EvalRubricRule["kind"][];
+  "min_length", "max_length", "token_overlap", "word_count", "max_wer", "max_cer",
+  "tool_call_json_valid", "tool_call_abstain_correct", "tool_call_name_match", "tool_call_args_match"] as const satisfies readonly EvalRubricRule["kind"][];
 const normalizationProfiles = ["legacy_v1", "strict_unicode_v1", "vi_asr_v1"] as const;
 const presets = {
   jsonSchemaPreset: { kind: "json_schema", schema: '{"type":"object","required":["status"],"properties":{"status":{"type":"string"}}}' },
@@ -177,12 +178,13 @@ type RuleDraft = {
   normalization_profile: NonNullable<EvalRubricRule["normalization_profile"]>;
   case_sensitive: boolean;
   schema: string;
+  toolDefaults: string;
 };
 
 function makeRule(key: number, defaults: Partial<RuleDraft> = {}): RuleDraft {
   return { key, rule_id: `rule-${key}`, kind: "contains", weight: "1", target: "", threshold: "",
     min_words: "0", max_words: "100", normalization_profile: "legacy_v1",
-    case_sensitive: false, schema: "{}", ...defaults };
+    case_sensitive: false, toolDefaults: "{}", schema: "{}", ...defaults };
 }
 
 function hasTarget(kind: RuleDraft["kind"]) {
@@ -201,6 +203,8 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const VALID_OUTPUT_STATUSES = new Set<EvalOutputStatus>(["completed", "empty_output", "missing", "incomplete"]);
+
 function parseSamples(text: string): Record<string, unknown>[] | "tooManySamples" {
   const input = text.trim();
   if (!input) return [];
@@ -213,11 +217,21 @@ function parseSamples(text: string): Record<string, unknown>[] | "tooManySamples
     items = input.split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line) as unknown);
   }
   if (Array.isArray(items) && items.length > 500) return "tooManySamples";
-  if (!Array.isArray(items) || !items.every((item: unknown) => isObject(item)
-    && typeof item.prompt === "string" && item.prompt.trim()
-    && typeof item.output === "string"
-    && (!("reference" in item) || typeof item.reference === "string")
-    && (!("sample_id" in item) || (typeof item.sample_id === "string" && item.sample_id.trim())))) {
+  if (!Array.isArray(items) || !items.every((item: unknown) => {
+    if (!isObject(item) || typeof item.prompt !== "string" || !item.prompt.trim()) return false;
+    const rawStatus = item.output_status;
+    if (rawStatus !== undefined && (typeof rawStatus !== "string" || !VALID_OUTPUT_STATUSES.has(rawStatus as EvalOutputStatus))) {
+      return false;
+    }
+    const isIncomplete = rawStatus === "missing" || rawStatus === "incomplete";
+    const validOutput = isIncomplete
+      ? (!("output" in item) || item.output === null || typeof item.output === "string")
+      : typeof item.output === "string";
+    if (!validOutput) return false;
+    if (rawStatus === "empty_output" && item.output !== "") return false;
+    return (!("reference" in item) || typeof item.reference === "string")
+      && (!("sample_id" in item) || (typeof item.sample_id === "string" && item.sample_id.trim()));
+  })) {
     throw new Error("Invalid samples");
   }
   return items;
@@ -263,7 +277,7 @@ function buildRubric(drafts: RuleDraft[], passThreshold: string, name: string):
     return "invalidNumbers";
   }
   const rules: EvalRubricRule[] = [];
-  for (const { rule_id, kind, weight, target, threshold, case_sensitive, schema, min_words, max_words,
+  for (const { rule_id, kind, weight, target, threshold, case_sensitive, schema, toolDefaults, min_words, max_words,
     normalization_profile } of drafts) {
     const numericWeight = Number(weight || "1");
     const numericThreshold = hasThreshold(kind) && threshold.trim() ? Number(threshold) : undefined;
@@ -300,9 +314,9 @@ function buildRubric(drafts: RuleDraft[], passThreshold: string, name: string):
     }
     if (isSpeechRule(kind)) rule.normalization_profile = normalization_profile;
     if (numericThreshold !== undefined) rule.threshold = numericThreshold;
-    if (kind === "json_schema") {
+    if (kind === "json_schema" || kind.startsWith("tool_call_")) {
       try {
-        const object: unknown = JSON.parse(schema);
+        const object: unknown = JSON.parse(kind === "json_schema" ? schema : toolDefaults);
         if (!isObject(object)) return "invalidSchema";
         rule.schema = object;
       } catch {
@@ -522,16 +536,17 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
             onChange={(event) => updateRule(rule.key, {
               normalization_profile: event.currentTarget.value as RuleDraft["normalization_profile"],
             })}>
-            {normalizationProfiles.map((profile) => <option key={profile} value={profile}>{profile}</option>)}
+            {normalizationProfiles.map((profile) => <option key={profile} value={profile}>{copy[profile]} ({profile})</option>)}
           </select>
         </label>}
         {hasTarget(rule.kind) && <label className="studio-checkbox">
           <input type="checkbox" checked={rule.case_sensitive} disabled={locked}
             onChange={(event) => updateRule(rule.key, { case_sensitive: event.currentTarget.checked })} />{copy.caseSensitive}
         </label>}
-        {rule.kind === "json_schema" && <label className="studio-field studio-span-full">{copy.schema}
-          <textarea rows={2} value={rule.schema} disabled={locked}
-            onChange={(event) => updateRule(rule.key, { schema: event.currentTarget.value })} />
+        {(rule.kind === "json_schema" || rule.kind.startsWith("tool_call_")) && <label className="studio-field studio-span-full">
+          {rule.kind === "json_schema" ? copy.schema : copy.toolDefaults}
+          <textarea rows={2} value={rule.kind === "json_schema" ? rule.schema : rule.toolDefaults} disabled={locked}
+            onChange={(event) => updateRule(rule.key, { [rule.kind === "json_schema" ? "schema" : "toolDefaults"]: event.currentTarget.value })} />
         </label>}
       </div>
       <div className="welcome-actions-row">
@@ -572,6 +587,7 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
       <textarea rows={6} value={samplesText} disabled={locked} onChange={(event) => setSamplesText(event.currentTarget.value)} />
     </label>
     <p className="d5-subcopy">{copy.samplesHint}</p>
+    {rules.some((rule) => rule.kind.startsWith("tool_call_")) && <p className="d5-subcopy">{copy.toolHint}</p>}
     {loadedHeldOut && <p role="status" className="d5-subcopy">{copy.heldOutOutputHint}</p>}
     <label className="studio-field">{copy.bundleId}
       <input value={bundleId} maxLength={128} disabled={locked} onChange={(event) => setBundleId(event.currentTarget.value)} />
@@ -591,16 +607,69 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
   </section>;
 }
 
+function resolveStatusCounts(result: EvalSuiteResult) {
+  const hasCounts = result.completed_count !== undefined
+    || result.empty_output_count !== undefined
+    || result.missing_count !== undefined
+    || result.incomplete_count !== undefined
+    || result.expected_count !== undefined
+    || result.duplicate_count !== undefined
+    || result.samples.some((sample) => sample.output_status !== undefined);
+  if (!hasCounts) return undefined;
+  const completedCount = result.completed_count
+    ?? result.samples.filter((sample) => sample.output_status === "completed").length;
+  const emptyOutputCount = result.empty_output_count
+    ?? result.samples.filter((sample) => sample.output_status === "empty_output").length;
+  const missingCount = result.missing_count
+    ?? result.samples.filter((sample) => sample.output_status === "missing").length;
+  const incompleteCount = result.incomplete_count
+    ?? result.samples.filter((sample) => sample.output_status === "incomplete").length;
+  const duplicateCount = result.duplicate_count ?? 0;
+  return { completedCount, emptyOutputCount, missingCount, incompleteCount, duplicateCount };
+}
+
 const ScoreBreakdown = memo(function ScoreBreakdown({ result, copy, language }: {
   result: EvalSuiteResult; copy: Copy; language: Language;
 }) {
   const rate = result.pass_rate.toLocaleString(language, { style: "percent", maximumFractionDigits: 2 });
+  const totalCount = result.expected_count ?? result.sample_count;
+  const statusCounts = resolveStatusCounts(result);
   return <div className="studio-stack">
     <div className="wvi-kpi-row">
       <div className="wvi-kpi-card">{copy.overallScore}<strong>{displayValue(result.overall_score, language)} / 100</strong></div>
       <div className="wvi-kpi-card">{copy.passRate}<strong>{rate}</strong></div>
-      <div className="wvi-kpi-card">{copy.passedCount}<strong>{result.passed_count} / {result.sample_count}</strong></div>
+      <div className="wvi-kpi-card">{copy.passedCount}<strong>{result.passed_count} / {totalCount}</strong></div>
     </div>
+    {result.tool_call_breakdown && <div className="wvi-kpi-row">
+      {([
+        ["json_valid_rate", copy.tool_call_json_valid],
+        ["abstain_rate", copy.tool_call_abstain_correct],
+        ["name_match_rate", copy.tool_call_name_match],
+        ["args_match_rate", copy.tool_call_args_match],
+      ] as const).map(([key, label]) => {
+        const value = result.tool_call_breakdown?.[key];
+        return typeof value === "number" && <div key={key} className="wvi-kpi-card">{label}
+          <strong>{value.toLocaleString(language, { style: "percent", maximumFractionDigits: 2 })}</strong>
+        </div>;
+      })}
+    </div>}
+    {statusCounts && <div className="wvi-kpi-row" data-testid="eval-output-status-summary">
+      <div className="wvi-kpi-card">{copy.outputStatusCompleted}<strong>{statusCounts.completedCount}</strong></div>
+      <div className="wvi-kpi-card">{copy.outputStatusEmpty}<strong>{statusCounts.emptyOutputCount}</strong></div>
+      <div className="wvi-kpi-card">{copy.outputStatusMissing}
+        <strong className={statusCounts.missingCount > 0 ? "d5-state warn" : undefined}>{statusCounts.missingCount}</strong>
+      </div>
+      <div className="wvi-kpi-card">{copy.outputStatusIncomplete}
+        <strong className={statusCounts.incompleteCount > 0 ? "d5-state warn" : undefined}>{statusCounts.incompleteCount}</strong>
+      </div>
+      {statusCounts.duplicateCount > 0 && <div className="wvi-kpi-card">{copy.duplicates}
+        <strong className="d5-state warn">{statusCounts.duplicateCount}</strong>
+      </div>}
+    </div>}
+    {statusCounts && (statusCounts.missingCount > 0 || statusCounts.incompleteCount > 0) &&
+      <p role="status" className="wvi-notice">{copy.incompleteRunWarning}</p>}
+    {statusCounts && statusCounts.duplicateCount > 0 &&
+      <p role="status" className="wvi-notice">{copy.duplicateWarning}</p>}
     {result.samples_truncated && <p className="wvi-notice">{copy.samplesTruncated}</p>}
     {result.samples.length === 0 && <p className="d5-empty">{copy.noSamples}</p>}
     {result.samples.map((sample, index) =>
@@ -608,13 +677,26 @@ const ScoreBreakdown = memo(function ScoreBreakdown({ result, copy, language }: 
   </div>;
 });
 
+function outputStatusLabel(status: EvalOutputStatus | undefined, copy: Copy) {
+  if (status === "missing") return { text: copy.outputStatusMissing, cls: "d5-state warn" };
+  if (status === "incomplete") return { text: copy.outputStatusIncomplete, cls: "d5-state warn" };
+  if (status === "empty_output") return { text: copy.outputStatusEmpty, cls: "d5-state severity-warning" };
+  return undefined;
+}
+
 function SampleBreakdown({ sample, copy, language }: { sample: EvalSampleScore; copy: Copy; language: Language }) {
   const [open, setOpen] = useState(false);
+  const statusBadge = outputStatusLabel(sample.output_status, copy);
   return (
     <details className="studio-telemetry-details" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="d5-sample-head">
         {sample.sample_id} · {displayValue(sample.score, language)} / 100 {" "}
         <span className={`d5-state ${sample.passed ? "good" : "warn"}`}>{sample.passed ? copy.passed : copy.failed}</span>
+        {Array.from(new Set(sample.rule_scores.flatMap((detail) =>
+          typeof detail.kind === "string" && detail.kind.startsWith("tool_call_") && detail.passed === false
+          && typeof detail.reason === "string" ? [detail.reason] : []
+        ))).map((reason) => <span className="d5-state warn" key={reason}>{reason}</span>)}
+        {statusBadge && <> <span className={statusBadge.cls}>{statusBadge.text}</span></>}
       </summary>
       {open && <div className="d5-result">
         <dl>

@@ -19,6 +19,12 @@ The following canonical contract manifests are frozen for `v1.x`:
 - **Strict request validation:** Live IPC and desktop sidecar endpoints continue to enforce strict unknown-key rejection (`expected_keys <= actual_keys <= (expected_keys | optional_keys)`).
 - **Redacted shareable reports:** Forge Impact reports exported for external review recursively strip local Unix/Windows filesystem paths across `source_path`, `model_id`, `base_model_name_or_path`, `xray` metadata, and nested `evaluation_provenance` fields while keeping immutable `content_digest`, verified `artifact_kind`, Hub repo slugs, and `*_name` basenames.
 
+### Contract additions in 1.1.0
+
+- **Eval Lab.** The [schema manifest](../contracts/schemas/manifests.json) lists 17 values for `EVAL_RUBRIC_RULE_KINDS` under `eval_rubric_rule_kinds`. The four additions are `tool_call_json_valid`, `tool_call_abstain_correct`, `tool_call_name_match` and `tool_call_args_match`. Readers should accept results without the optional `tool_call_breakdown` summary.
+- **Forge Impact.** Gate exit codes stay the same. Insufficient coverage or a gain within the calibrated A/A noise band can yield `INCONCLUSIVE` (exit 2). Keep this outcome distinct from a pass in automation.
+- **Desktop memory estimates.** In 1.0.x the estimator supports SFT only. In 1.1.0 the desktop checks host support before sending the optional training objective. Omitting it preserves the SFT default. DPO and ORPO estimates require a compatible host and a causal text model.
+
 ## Non-Frozen & Post-`1.0` Surfaces
 
 - Internal Python module paths/private helpers inside `src/dataforge_workbench/` and internal React components inside `apps/desktop/src/` are not public SemVer APIs unless surfaced in the contracts above.

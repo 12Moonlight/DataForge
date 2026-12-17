@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from itertools import islice
@@ -13,6 +14,53 @@ from .models import ImpactArtifact, ImpactError, LoraSweepPoint, LoraSweepRecord
 from .store import ImpactStore, _validate_scale
 
 _MAX_SWEEP_POINTS = 32
+
+
+_PEFT_NAME = re.compile(r"(.+)\.lora_([AB])(?:\.(?!weight$)([^.]+))?(?:\.weight)?")
+_MLX_NAME = re.compile(r"(.+)\.lora_([ab])")
+
+
+def lora_factor(name: str) -> tuple[str, str, str, str] | None:
+    """Return layout, module, adapter and normalized side without folding case."""
+    if match := _MLX_NAME.fullmatch(name):
+        return "mlx_lora_ab", match[1], "", match[2].upper()
+    if match := _PEFT_NAME.fullmatch(name):
+        return "peft_lora_ab", match[1], match[3] or "", match[2]
+    return None
+
+
+def detect_adapter_layout(names: Iterable[str]) -> str:
+    layout = "unknown"
+    for name in names:
+        factor = lora_factor(name)
+        if factor is None:
+            if "lora_" in name.lower():
+                return "unknown"
+            continue
+        if layout not in ("unknown", factor[0]):
+            return "unknown"
+        layout = factor[0]
+    return layout
+
+
+def delta_scale_targets(names: Iterable[str]) -> set[str]:
+    """Apply a signed multiplier exactly once, to B in either multiplication order."""
+    names = tuple(names)
+    layout = detect_adapter_layout(names)
+    if layout == "unknown":
+        raise ImpactError("DF701", "Unknown or mixed LoRA adapter layout")
+    factors: dict[tuple[str, str], dict[str, str]] = {}
+    for name in names:
+        if factor := lora_factor(name):
+            _, module, adapter, side = factor
+            pair = factors.setdefault((module, adapter), {})
+            if side in pair:
+                raise ImpactError("DF701", "Ambiguous LoRA factor layout")
+            pair[side] = name
+    # Existing PEFT editing also supports isolated B tensors.
+    if any("B" not in pair or (layout == "mlx_lora_ab" and "A" not in pair) for pair in factors.values()):
+        raise ImpactError("DF701", "Incomplete LoRA adapter layout")
+    return {pair["B"] for pair in factors.values()}
 
 
 def run_lora_scale_sweep(
@@ -38,6 +86,10 @@ def run_lora_scale_sweep(
     if not artifact.lora_r or artifact.lora_r < 0 or artifact.lora_alpha is None:
         raise ImpactError("DF701", "LoRA sweep requires a positive rank and alpha metadata")
 
+    # Legacy PEFT registry entries predate layout metadata. Never interpret
+    # an explicitly unknown or native MLX scale as PEFT alpha / rank.
+    if artifact.metadata.get("adapter_layout", "peft_lora_ab") != "peft_lora_ab":
+        raise ImpactError("DF701", "Unsupported adapter layout for PEFT sweep")
     scales = [_validate_scale(scale) for scale in requested]
     multiplier = _validate_scale(artifact.lora_alpha) / artifact.lora_r
     effective_scales = [multiplier * scale if enabled else 0.0 for scale in scales]

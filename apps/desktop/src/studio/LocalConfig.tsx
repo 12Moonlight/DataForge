@@ -30,7 +30,7 @@ export function LocalConfig({
   localProbe, runBusy, clientId, defaultSpec, allowGpuFallback, idleTimeoutMinutes, colabInitRef,
   setNotice, probeLocalHardware,
 }: LocalConfigProps) {
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   return (
     <div className="studio-stack">
       <div className="studio-form-grid">
@@ -126,10 +126,10 @@ export function LocalConfig({
               localPython.trim(), localDevice, idleTimeoutMinutes, undefined,
             );
             colabInitRef.current = false;
-            setNotice(language === "vi" ? "Đã lưu cấu hình cục bộ." : "Local configuration saved.");
+            setNotice(t("studio.localSaved"));
           })}
         >
-          {language === "vi" ? "Lưu cấu hình cục bộ" : "Save local configuration"}
+          {t("studio.localSave")}
         </button>
         <button
           type="button"

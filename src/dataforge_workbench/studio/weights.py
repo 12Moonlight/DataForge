@@ -599,12 +599,28 @@ def _rewrite_safetensors_stream(
     layer_scales: Mapping[str, float],
     zero_modules: frozenset[str],
     edit_record: Mapping[str, Any],
+    standalone: bool = True,
 ) -> tuple[int, int]:
     header, data_start = _parse_safetensors_header(stream, total_bytes=total_bytes)
     parsed_items = _parse_tensor_entries(header)
 
-    # Scale `lora_B` only when LoRA pairs exist so effective ΔW = B @ A scales linearly.
-    has_lora_b = any(parse_tensor_location(name)[4] == "lora_B" for _idx, name, *_rest in parsed_items)
+    from dataforge_workbench.impact.lora_sweep import (
+        ImpactError,
+        delta_scale_targets,
+        lora_factor,
+    )
+
+    names = [item[1] for item in parsed_items]
+    if global_scale == 1 and not layer_scales and not zero_modules:
+        targets = set()
+    elif standalone and all(name.endswith((".weight", ".bias")) and "lora_" not in name.lower() for name in names):
+        # Ordinary checkpoint surgery is independent of adapter delta editing.
+        targets = {name for name in names if name.endswith(".weight")}
+    else:
+        try:
+            targets = delta_scale_targets(names)
+        except ImpactError as exc:
+            raise StudioError("DF618", str(exc)) from exc
 
     new_header: dict[str, Any] = {}
     old_meta = header.get("__metadata__")
@@ -630,11 +646,11 @@ def _rewrite_safetensors_stream(
     modified_tensors = zeroed_tensors = 0
     for _idx, name, entry, off0, off1 in ordered:
         dtype = str(entry.get("dtype") or "")
-        block_group, layer_idx, layer_key, submodule, lora_side = parse_tensor_location(name)
+        factor = lora_factor(name)
+        block_group, layer_idx, layer_key, submodule, _ = parse_tensor_location(factor[1] if factor else name)
         is_zeroed = bool(zero_modules) and _submodule_matches(submodule, zero_modules)
-        target_for_scale = (lora_side == "lora_B") if has_lora_b else (lora_side == "weight")
         layer_factor = _resolve_layer_scale(layer_scales, layer_key=layer_key, layer_idx=layer_idx, block_group=block_group)
-        scale = 0.0 if is_zeroed else (global_scale * layer_factor if target_for_scale else 1.0)
+        scale = (0.0 if is_zeroed else global_scale * layer_factor) if name in targets else 1.0
         editable = dtype in _EDITABLE_FLOAT_DTYPES and off1 > off0 and not math.isclose(scale, 1.0, rel_tol=1e-9, abs_tol=1e-9)
         zeroed = editable and math.isclose(scale, 0.0, abs_tol=1e-12)
         if editable and not zeroed:
@@ -706,8 +722,9 @@ def edit_adapter_weights(
                             with z_in.open(member) as handle, z_out.open(out_info, "w", force_zip64=True) as output:
                                 if clean_member == tensor_member:
                                     modified_count, zeroed_count = _rewrite_safetensors_stream(
-                                        handle, output, total_bytes=member.file_size, global_scale=g_scale,
-                                        layer_scales=clean_layer_scales, zero_modules=zero_set, edit_record=edit_record,
+                                        handle, output, standalone=False, total_bytes=member.file_size,
+                                        global_scale=g_scale, layer_scales=clean_layer_scales,
+                                        zero_modules=zero_set, edit_record=edit_record,
                                     )
                                 else:
                                     shutil.copyfileobj(handle, output, length=1024 * 1024)
@@ -717,6 +734,7 @@ def edit_adapter_weights(
             with src.open("rb") as handle, tmp_path.open("wb") as output:
                 modified_count, zeroed_count = _rewrite_safetensors_stream(
                     handle, output,
+                    standalone=True,
                     total_bytes=src.stat().st_size,
                     global_scale=g_scale,
                     layer_scales=clean_layer_scales,

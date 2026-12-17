@@ -142,7 +142,7 @@ def test_packaged_sidecar_application_diagnostic_keeps_process_alive(tmp_path) -
     assert frames[2]["diagnostics"] == [
         {"code": "DF911", "severity": "ERROR", "summary": "PLUGIN_URL_UNSUPPORTED"}
     ]
-    assert frames[3]["result"] == {"state": "healthy", "dataforge_version": "1.0.0"}
+    assert frames[3]["result"] == {"state": "healthy", "dataforge_version": "1.0.0", "vram_objective": True}
     assert frames[4]["result"] == {"state": "stopping"}
 
 

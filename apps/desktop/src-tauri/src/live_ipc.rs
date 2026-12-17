@@ -464,6 +464,7 @@ const P_BUNDLES_BUILD: &[ParamSpec] = &[
 const P_ESTIMATE_VRAM: &[ParamSpec] = &[
     p_req("base_model", "string", "Hugging Face model ID or local model path"),
     p_opt("target_family", "string", Some("text_causal"), "Training model family"),
+    p_opt("objective", "string", Some("sft"), "Training objective (sft|dpo|orpo)"),
     p_opt("batch_size", "integer", Some("2"), "Per-device train batch size"),
     p_opt("max_seq_length", "integer", Some("2048"), "Maximum sequence length"),
     p_opt("lora_r", "integer", Some("16"), "LoRA rank"),
@@ -883,7 +884,8 @@ pub fn classify_error(raw: &str) -> ErrorDetail {
         || lower.contains("live.json not found")
         || lower.contains("live discovery path unavailable")
         || lower.contains("connect failed")
-        || lower.contains("socket ")
+        // Live socket timeouts already carry an explicit deadline code.
+        || (lower.contains("socket ") && extracted.as_deref() != Some("DF_WAIT_TIMEOUT"))
         || lower.contains("not running")
         || lower.contains("closed during handshake")
         || lower.contains("closed before responding")
@@ -2849,6 +2851,14 @@ fn validate_studio_phase_one(method: &str, map: &Map<String, Value>) -> Result<(
 
     match method {
         "studio.estimate_vram" => {
+            if map.contains_key("objective") && !matches!(value("objective"), "sft" | "dpo" | "orpo") {
+                return Err(invalid("objective"));
+            }
+            if matches!(value("objective"), "dpo" | "orpo") && map.contains_key("target_family")
+                && value("target_family") != "text_causal"
+            {
+                return Err(invalid("objective"));
+            }
             for key in ["batch_size", "max_seq_length", "lora_r", "max_pixels"] {
                 if map.contains_key(key) && !positive_int(key) {
                     return Err(invalid(key));
@@ -4347,6 +4357,31 @@ mod tests {
             format!("{:x}", Sha256::digest(serde_json::to_vec(&schema).unwrap())),
             "962aaeb1cf39cb8763d0f574bfc852cb885ade71ea30cbaed39544b723a7ad17"
         );
+    }
+
+    #[test]
+    fn vram_objective_is_optional_and_checked_by_live_rpc() {
+        let spec = find_method_spec("studio.estimate_vram").unwrap();
+        let field = spec.params.iter().find(|p| p.name == "objective").unwrap();
+        assert_eq!((field.param_type, field.required, field.default), ("string", false, Some("sft")));
+        let legacy = serde_json::json!({"base_model": "model"});
+        let baseline = normalize_rpc_payload(spec, &legacy, None).unwrap();
+        assert!(baseline.get("objective").is_none());
+        validate_required_params(spec, &baseline).unwrap();
+
+        for objective in ["sft", "dpo", "orpo"] {
+            let raw = serde_json::json!({"base_model": "model", "objective": objective});
+            let normalized = normalize_rpc_payload(spec, &raw, None).unwrap();
+            assert_eq!(normalized["objective"], objective);
+            validate_required_params(spec, &normalized).unwrap();
+        }
+        for objective in [serde_json::json!(""), serde_json::json!("DPO"), Value::Null, Value::Bool(true)] {
+            let raw = serde_json::json!({"base_model": "model", "objective": objective});
+            let checked = normalize_rpc_payload(spec, &raw, None)
+                .map_err(|err| classify_error(&err))
+                .and_then(|payload| validate_required_params(spec, &payload));
+            assert_eq!(checked.unwrap_err().code, "DF618");
+        }
     }
 
     #[test]

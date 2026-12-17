@@ -41,6 +41,7 @@ def compute_eval_provenance(
     rubric: Mapping[str, Any],
     samples: Sequence[Mapping[str, Any]],
     speech_metrics: Mapping[str, Any] | None = None,
+    runtime_attestation: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a compact provenance envelope binding rubric content, inputs, outputs, and speech profiles."""
     sample_inputs = [
@@ -53,12 +54,17 @@ def compute_eval_provenance(
         for sample in samples
     ]
     sample_outputs = [
-        (sample.get("sample_id", ""), sample.get("output", ""))
+        (sample.get("sample_id", ""), sample.get("output", ""), sample["output_status"])
+        if sample.get("output_status") is not None
+        else (sample.get("sample_id", ""), sample.get("output", ""))
         for sample in samples
     ]
-    return {
+    result: dict[str, Any] = {
         "rubric_digest": compute_rubric_digest(rubric),
         "input_digest": stable_digest("eval_inputs", sample_inputs),
         "output_digest": stable_digest("eval_outputs", sample_outputs),
         "normalization_profiles": list(extract_speech_profiles(speech_metrics)),
     }
+    if runtime_attestation is not None:
+        result["runtime_attestation"] = dict(runtime_attestation)
+    return result

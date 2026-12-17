@@ -179,6 +179,38 @@ def _inspect(source: Path, requested_kind: str | None) -> tuple[str, str, dict[s
     raise ValueError("Expected a safetensors model bundle, ZIP archive, or GGUF file")
 
 
+def _source_stamp(source: Path) -> dict[Path, tuple[int, int, int, int, int]]:
+    """Detect a file being replaced or a bundle changing while its bytes are read."""
+    _check_path_parts(source.parts)
+    reject_link_ancestors(source)
+    paths = [source]
+    if stat.S_ISDIR(regular_artifact_mode(source.lstat())):
+        paths.extend(source / name for name in _directory_files(source))
+    result = {}
+    for path in paths:
+        info = path.lstat()
+        result[path] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return result
+
+
+def artifact_content_issue(artifact: ImpactArtifact) -> str | None:
+    """Recheck a registered source without registering a new ID or trusting timestamps."""
+    try:
+        source = Path(artifact.source_path)
+        if not source.is_absolute() or not artifact.content_digest:
+            return "source is not pinned"
+        stamp = _source_stamp(source)
+        _, digest, _, _ = _inspect(source, artifact.artifact_kind)
+        if digest != artifact.content_digest or stamp != _source_stamp(source):
+            return "content changed"
+    except FileNotFoundError:
+        return "source missing or moved"
+    except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
+        # Keep paths, archive names and parser internals out of public reports.
+        return "content could not be verified"
+    return None
+
+
 def _config_text(config: dict[str, Any], *keys: str) -> str | None:
     for key in keys:
         value = config.get(key)
@@ -287,4 +319,4 @@ def import_external_artifact(
         raise
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error) as exc:
         raise ImpactError("DF701", f"Cannot import model artifact: {exc}") from exc
-    return store.register_artifact(artifact)
+    return store.register_artifact(artifact, rebind_missing=True)

@@ -89,6 +89,56 @@ fn endpoints_are_loopback_only_and_expired_requests_never_poll_or_connect() {
 }
 
 #[test]
+fn live_socket_timeouts_keep_the_deadline_error_even_before_the_clock_expires() {
+    use std::io::{Error, ErrorKind};
+
+    for op in ["read", "write"] {
+        for kind in [ErrorKind::TimedOut, ErrorKind::WouldBlock] {
+            let err = live_socket_error(op, Error::from(kind));
+            assert_eq!(
+                (err.code.as_str(), err.category.as_str(), err.exit_code, err.retryable),
+                ("DF_WAIT_TIMEOUT", "timeout", 5, true),
+                "{op} {kind:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn live_socket_disconnects_and_explicit_ipc_errors_stay_distinct_from_timeout() {
+    use std::io::{Error, ErrorKind};
+
+    for (op, kind) in [
+        ("read", ErrorKind::ConnectionReset),
+        ("write", ErrorKind::BrokenPipe),
+    ] {
+        let err = live_socket_error(op, Error::from(kind));
+        assert_eq!(
+            (err.code.as_str(), err.category.as_str(), err.exit_code),
+            ("DF_IPC_OFFLINE", "ipc", 4),
+            "{op} {kind:?}"
+        );
+    }
+    for code in ["DF_IPC_OFFLINE", "DF622", "DF625"] {
+        let err = classify_error(&format!("{code}: socket timed out"));
+        assert_eq!(
+            (err.code.as_str(), err.category.as_str(), err.exit_code),
+            (code, "ipc", 4)
+        );
+    }
+    let auth = classify_error("invalid live session token");
+    assert_eq!(
+        (auth.code.as_str(), auth.category.as_str(), auth.exit_code),
+        ("DF_AUTH_INVALID", "auth", 4)
+    );
+    let timeout = classify_error("request timed out");
+    assert_eq!(
+        (timeout.code.as_str(), timeout.category.as_str(), timeout.exit_code),
+        ("DF_TIMEOUT", "timeout", 5)
+    );
+}
+
+#[test]
 fn live_deadline_covers_blocked_writes_trickled_bytes_and_late_success() {
     for trickle in [false, true] {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -237,6 +287,36 @@ fn dry_run_flag_reaches_live_workspace_and_ui_operations() {
             DispatchPlan::LiveOp { payload, .. } => assert_eq!(payload["dryRun"], true),
             _ => panic!("expected live operation"),
         }
+    }
+}
+
+#[test]
+fn headless_session_keeps_one_deadline_and_the_shutdown_cap() {
+    let starts = Instant::now();
+    let spent = Duration::from_millis(400);
+    for (timeout, shutdown_budget) in [
+        (Duration::from_millis(1500), Duration::from_millis(1100)),
+        (Duration::from_secs(8), crate::SHUTDOWN_TIMEOUT),
+    ] {
+        let clock = std::cell::Cell::new(starts);
+        let result = run_headless_session(
+            timeout,
+            || clock.get(),
+            |deadline| {
+                assert_eq!(deadline, starts + timeout);
+                Ok(())
+            },
+            |_, deadline| {
+                assert_eq!(deadline, starts + timeout);
+                clock.set(starts + spent);
+                Ok(SidecarResponse::Success(serde_json::json!({"state": "healthy"})))
+            },
+            |_, deadline| {
+                assert_eq!(deadline, starts + spent + shutdown_budget);
+                Err(crate::BridgeFault("DF628"))
+            },
+        );
+        assert_eq!(result.unwrap_err().0, "DF628");
     }
 }
 

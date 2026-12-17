@@ -1,0 +1,9 @@
+{
+  "repeat": {
+    "wrong-name": "{\"name\":\"weather\",\"arguments\":{\"city\":\"Rome\"}}"
+  },
+  "candidate": {
+    "variant-1": "{\"name\":\"weather\",\"arguments\":{\"city\":\"Huế\"}}",
+    "variant-2": "{\"name\":\"weather\",\"arguments\":{\"city\":\"Huế\"}}"
+  }
+}

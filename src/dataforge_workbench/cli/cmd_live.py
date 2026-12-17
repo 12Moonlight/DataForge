@@ -6,6 +6,7 @@ import sys
 
 
 def _live_command(args: argparse.Namespace) -> int:
+    from ..studio.telemetry import iter_physical_jsonl_lines
     from .live_client import LiveClient, LiveSyncError
 
     op = args.live_command
@@ -56,7 +57,12 @@ def _live_command(args: argparse.Namespace) -> int:
             return 0
         if op == "rpc":
             raw_json = sys.stdin.read() if args.payload_json == "-" else args.payload_json
-            payload = json.loads(raw_json) if raw_json.strip() else {}
+            if args.method == "studio.eval.run_rubric" and raw_json.strip():
+                from ..studio.eval_lab import decode_eval_json
+
+                payload = decode_eval_json(raw_json)
+            else:
+                payload = json.loads(raw_json) if raw_json.strip() else {}
             if not isinstance(payload, dict):
                 raise ValueError("rpc payload must be a JSON object")
             ws_str = str(args.ws.expanduser().resolve()) if args.ws is not None else None
@@ -84,7 +90,7 @@ def _live_command(args: argparse.Namespace) -> int:
             if raw_batch.startswith("["):
                 ops = json.loads(raw_batch)
             else:
-                ops = [json.loads(line) for line in raw_batch.splitlines() if line.strip()]
+                ops = [json.loads(line) for line in iter_physical_jsonl_lines(raw_batch)]
             if not isinstance(ops, list):
                 raise LiveSyncError("batch ops must be a JSON array or NDJSON")
             ws_arg = getattr(args, "ws", None)

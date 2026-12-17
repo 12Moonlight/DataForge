@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ModelStudioPage } from "./StudioPages";
 import { desktopIpc, type ProTrainingConfig, type StudioExecutionMode, type TrainingPresetImportResult, type VramEstimateResult } from "./desktopIpc";
@@ -36,7 +36,7 @@ function mockStudio(mode: StudioExecutionMode = "notebook_fallback") {
 }
 
 async function renderStudio() {
-  const view = render(<LanguageProvider><ModelStudioPage ready /></LanguageProvider>);
+  const view = render(<LanguageProvider><ModelStudioPage ready vramSession={{ id: "fixture", objective: true }} /></LanguageProvider>);
   await screen.findByRole("option", { name: "Demo text (4)" });
   return view;
 }
@@ -146,6 +146,97 @@ describe("Studio Pro Training", () => {
       proConfig: { quantization_mode: "4bit", gradient_checkpointing: "standard" },
     }));
     expect(invokeMock.mock.calls.some(([command]) => command === "studio_local_probe")).toBe(false);
+  });
+
+  it("refreshes each effective objective and ignores stale estimates without an SFT fallback", async () => {
+    const estimate: VramEstimateResult = {
+      status: "fits", min_gb: 6.99, max_gb: 15.22, known_model_params_b: 7,
+      available_vram_gb: 16, warnings: [], assumptions: [],
+    };
+    let resolveLate!: (value: VramEstimateResult) => void;
+    const late = new Promise<VramEstimateResult>((resolve) => { resolveLate = resolve; });
+    const calculate = vi.fn()
+      .mockResolvedValueOnce(estimate)
+      .mockResolvedValueOnce({ ...estimate, status: "tight", min_gb: 9.78, max_gb: 23.72 })
+      .mockResolvedValueOnce({ ...estimate, status: "tight", min_gb: 8.3, max_gb: 21.67 })
+      .mockReturnValueOnce(late)
+      .mockRejectedValueOnce({ code: "DF618" })
+      .mockResolvedValueOnce(estimate);
+    const fallback = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((command, args) => command === "studio_estimate_vram" ? calculate(args) : fallback(command, args));
+    await renderStudio();
+    fireEvent.click(button("Advanced (Pro)"));
+    expect(calculate).not.toHaveBeenCalled();
+    fireEvent.click(button("Estimate VRAM"));
+    expect(await screen.findByText("VRAM: Fits · 6.99–15.22 GiB")).toBeVisible();
+
+    edit("Training objective", "dpo");
+    expect(screen.queryByText(/6.99–15.22 GiB/)).not.toBeInTheDocument();
+    expect(await screen.findByText("VRAM: Tight · 9.78–23.72 GiB")).toBeVisible();
+    edit("Training objective", "orpo");
+    expect(await screen.findByText("VRAM: Tight · 8.3–21.67 GiB")).toBeVisible();
+
+    edit("Training objective", "sft");
+    edit("Training objective", "dpo");
+    await waitFor(() => expect(button("Estimate VRAM")).toBeEnabled());
+    expect(screen.getByText("VRAM: Unknown")).toBeVisible();
+    expect(screen.queryByText(/GiB$/)).not.toBeInTheDocument();
+    edit("Training objective", "sft");
+    expect(await screen.findByText("VRAM: Fits · 6.99–15.22 GiB")).toBeVisible();
+    await act(async () => { resolveLate({ ...estimate, min_gb: 1 }); await late; });
+    expect(screen.getByText("VRAM: Fits · 6.99–15.22 GiB")).toBeVisible();
+    expect(calculate.mock.calls.map(([args]) => args.objective))
+      .toEqual(["sft", "dpo", "orpo", "sft", "dpo", "sft"]);
+  });
+
+  it.each(["dpo", "orpo"])("clears %s rather than estimating it on local MLX", async (objective) => {
+    const fallback = invokeMock.getMockImplementation()!;
+    const estimate = { status: "fits", min_gb: 1, max_gb: 2 };
+    invokeMock.mockImplementation((command, args) => command === "studio_estimate_vram" ? estimate : fallback(command, args));
+    await renderStudio();
+    fireEvent.click(button("Advanced (Pro)"));
+    edit("Training objective", objective);
+    expect(await screen.findByText("VRAM: Fits · 1–2 GiB")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune Local" }));
+    fireEvent.click(button("Use Apple MLX"));
+    expect(button("Estimate VRAM")).toBeDisabled();
+    expect(screen.queryByText(/1–2 GiB/)).not.toBeInTheDocument();
+    expect(screen.getByText("VRAM estimate unavailable for " + objective.toUpperCase() + ".")).toBeVisible();
+    expect(invokeMock.mock.calls.filter(([m]) => m === "studio_estimate_vram")).toHaveLength(1);
+  });
+
+  it("requests only SFT after switching a preference session to Seq2Seq", async () => {
+    await renderStudio();
+    fireEvent.click(button("Advanced (Pro)"));
+    edit("Training objective", "orpo");
+    fireEvent.change(screen.getByRole("combobox", { name: "Open-weight base model" }), {
+      target: { value: "facebook/nllb-200-distilled-600M" },
+    });
+    await waitFor(() => expect(button("Estimate VRAM")).toBeEnabled());
+    expect(invokeMock.mock.calls.filter(([m]) => m === "studio_estimate_vram")
+      .map(([, p]) => [p.targetFamily, p.objective])).toEqual([["text_causal", "orpo"], ["text_seq2seq", "sft"]]);
+  });
+
+  it("retains preference training but never estimates it through an older host", async () => {
+    const legacy = { id: "legacy:1.0", objective: false };
+    render(<LanguageProvider><ModelStudioPage ready vramSession={legacy} /></LanguageProvider>);
+    await screen.findByRole("option", { name: "Demo text (4)" });
+    fireEvent.click(button("Advanced (Pro)"));
+    for (const objective of ["dpo", "orpo"]) {
+      edit("Training objective", objective);
+      expect(screen.getByRole("combobox", { name: "Training objective" })).toHaveValue(objective);
+      expect(screen.getByText("VRAM estimate unavailable for " + objective.toUpperCase() + ".")).toBeVisible();
+      expect(button("Estimate VRAM")).toBeDisabled();
+      fireEvent.click(button("Estimate VRAM"));
+    }
+    expect(invokeMock.mock.calls.some(([method]) => method === "studio_estimate_vram")).toBe(false);
+    edit("Preference source", "dataset");
+    edit("Verified dataset", "manifest-1");
+    fireEvent.click(button("Launch Unsloth Fine-Tune"));
+    await screen.findByText(/Studio run prepared: ft-text/);
+    expect(invokeMock).toHaveBeenCalledWith("studio_finetune_launch", expect.objectContaining({
+      trainingObjective: "orpo", preferenceSource: "dataset",
+    }));
   });
 
   it("keeps VRAM unknown when an older backend rejects the estimator", async () => {

@@ -18,12 +18,14 @@ import {
   formatCompactCount,
   formatHfError as formatError,
   HfHardwareBar,
-  HfImpactImportButton,
+  HfModelActions,
+  hfPreview,
   HfModelBrowser,
   ModelAvatar,
   type HfHardware,
 } from "./HfModelBrowser";
 import { hfBrowserStrings } from "./hfBrowserStrings";
+import { LocalEngineCheck } from "./LocalEngineCheck";
 
 const STARTER_FILTERS = ["all", "gguf", "safetensors", "vlm", "whisper_asr", "vietnamese"] as const;
 type StarterFilter = typeof STARTER_FILTERS[number];
@@ -76,6 +78,9 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
   const labels = hfBrowserStrings[language];
   const mounted = useRef(false);
   const searchRequest = useRef(0);
+  const libraryRequest = useRef(0);
+  const libraryEnabled = useRef(false);
+  const libraryPending = useRef<number | null>(null);
   const searchTimer = useRef<number | undefined>(undefined);
   useEffect(() => {
     mounted.current = true;
@@ -103,30 +108,47 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
   const [lastPull, setLastPull] = useState<StudioHfPullResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const refreshDownloads = useCallback(async () => {
+  const refreshDownloads = useCallback(async (source: "explicit" | "poll" = "explicit") => {
+    // A slow passive read should finish before a timer starts another. A
+    // mutation's explicit refresh still supersedes a pre-mutation snapshot.
+    if (!mounted.current || !libraryEnabled.current || (source === "poll" && libraryPending.current !== null)) return;
+    const request = ++libraryRequest.current;
+    libraryPending.current = request;
+    const current = () => mounted.current && libraryEnabled.current && request === libraryRequest.current;
     try {
-      const next = await desktopIpc.hfDownloadsList();
-      if (!mounted.current) return;
-      if (Array.isArray(next?.downloads)) {
+      let next: StudioHfDownloadsResult | null;
+      try { next = await desktopIpc.hfDownloadsList(); }
+      catch { next = null; }
+      if (!current()) return;
+      if (Array.isArray(next?.downloads) && Array.isArray(next.pulled_models) && Array.isArray(next.pulled_datasets)) {
         setLibrary(next);
-        if (Array.isArray(next.pulled_models) && Array.isArray(next.pulled_datasets)) return;
+        setLibraryFallback(null);
+        return;
       }
-    } catch {
-      // The older desktop bridge can still show its verified pulls via HF status.
-    }
-    if (!mounted.current) return;
-    try {
-      const next = await desktopIpc.studioHfStatus(false);
-      if (mounted.current && next) {
-        setLibraryFallback({ pulled_models: next.pulled_models, pulled_datasets: next.pulled_datasets });
+      setLibrary(Array.isArray(next?.downloads) ? { downloads: next.downloads, pulled_models: [], pulled_datasets: [] } : null);
+      // Older HF status only describes manifests. Its rows must never authorize actions.
+      try {
+        const fallback = await desktopIpc.studioHfStatus(false);
+        if (current() && fallback) {
+          setLibraryFallback({ pulled_models: fallback.pulled_models, pulled_datasets: fallback.pulled_datasets });
+        }
+      } catch {
+        // The legacy library lookup is optional.
       }
-    } catch {
-      // The legacy library lookup is optional.
+    } finally {
+      if (libraryPending.current === request) libraryPending.current = null;
     }
   }, []);
 
   useEffect(() => {
+    libraryEnabled.current = ready;
     if (ready) void refreshDownloads();
+    else setLibrary(null);
+    return () => {
+      libraryEnabled.current = false;
+      libraryRequest.current++;
+      libraryPending.current = null;
+    };
   }, [ready, refreshDownloads]);
 
   // Local-only hardware probe on mount so fit pills display immediately without outbound requests.
@@ -158,7 +180,7 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
   );
   useEffect(() => {
     if (!ready || (!pulling && !hasActiveDownloads)) return;
-    const timer = window.setInterval(() => void refreshDownloads(), 1500);
+    const timer = window.setInterval(() => void refreshDownloads("poll"), 1500);
     return () => window.clearInterval(timer);
   }, [ready, pulling, hasActiveDownloads, refreshDownloads]);
 
@@ -200,6 +222,21 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
     return () => { active = false; };
   }, [ready, results, sort, filter]);
 
+  async function importLocalGguf() {
+    setPulling(true);
+    setErrorMsg(null);
+    try {
+      const added = await desktopIpc.hfImportGguf();
+      // Import starts in Library. Refresh it without overriding a tab the
+      // user selected while the sidecar was processing the file.
+      if (added) await refreshDownloads();
+    } catch (err) {
+      setErrorMsg(formatError(err, t("common.error.action")));
+    } finally {
+      setPulling(false);
+    }
+  }
+
   async function handleCancel(downloadId: string) {
     setErrorMsg(null);
     try {
@@ -232,12 +269,16 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
       if (!isCurrent()) return;
       const nextResults = Array.isArray(res?.results) ? res.results : [];
       setResults(targetKind === "lora" ? nextResults.filter(isLoraAdapter) : nextResults);
+      if (searchQuery.startsWith("https://") && nextResults.length === 1) {
+        setFilter("all");
+        setSelectedItem(nextResults[0]);
+      }
     } catch (err) {
-      if (isCurrent()) setErrorMsg(formatError(err, t("common.error.action")));
+      if (isCurrent()) setErrorMsg(formatError(err, ""));
     } finally {
       if (isCurrent()) setSearching(false);
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     if (!ready) {
@@ -287,7 +328,7 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
       setLastPull(res);
       await refreshDownloads();
       if (!mounted.current) return;
-      pushToast({ kind: "success", title: t("studio.hf.pullSuccess", { repo: cleanRepo }) });
+      pushToast({ kind: "success", title: t("studio.hf.pullSuccess", { repo: hfPreview(cleanRepo) }) });
       return res;
     } catch (err) {
       setErrorMsg(formatError(err, t("common.error.action")));
@@ -297,10 +338,10 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
     }
   }
 
-  const pulledModels = Array.isArray(library?.pulled_models) ? library.pulled_models
-    : Array.isArray(libraryFallback?.pulled_models) ? libraryFallback.pulled_models : [];
-  const pulledDatasets = Array.isArray(library?.pulled_datasets) ? library.pulled_datasets
-    : Array.isArray(libraryFallback?.pulled_datasets) ? libraryFallback.pulled_datasets : [];
+  const indexed = ready && library !== null && libraryFallback === null;
+  const displayed = libraryFallback ?? library;
+  const pulledModels = Array.isArray(displayed?.pulled_models) ? displayed.pulled_models : [];
+  const pulledDatasets = Array.isArray(displayed?.pulled_datasets) ? displayed.pulled_datasets : [];
   const visibleResults = useMemo(() => {
     const filtered = results.filter((item) => item.kind === hubKind && matchesStarterFilter(item, filter));
     if (sort === "hub") return filtered;
@@ -320,11 +361,6 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
   ).length ?? 0;
   const totalDownloadCount = library?.downloads.length ?? 0;
   const totalLibraryCount = pulledModels.length + pulledDatasets.length;
-  const selectedPulledEntry = selectedItem
-    ? (selectedItem.kind === "model" ? pulledModels : pulledDatasets).find(
-        (entry) => entry.repo_id === selectedItem.repo_id && entry.revision === selectedItem.sha,
-      ) ?? null
-    : null;
 
   return (
     <div className="hf-explorer-shell" data-testid="hf-hub-search-pull">
@@ -346,6 +382,7 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
               value={query}
               aria-label={t("studio.hf.searchLabel")}
               placeholder={labels.searchPlaceholder}
+              title={labels.linkHint}
               onChange={(e) => setQuery(e.target.value)}
             />
             {query.trim() && (
@@ -436,16 +473,16 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
         </div>
       )}
 
-      {errorMsg && (
+      {errorMsg !== null && (
         <div className="action-error hf-banner-error" role="alert">
-          {errorMsg}
+          {errorMsg || t("common.error.action")}
         </div>
       )}
 
       {lastPull && (
         <div className="hf-result hf-pull-toast">
-          <strong>{t("studio.hf.pullSuccess", { repo: lastPull.repo_id })}</strong> ·{" "}
-          <code>{lastPull.local_dir}</code> ({lastPull.files.length} {labels.allSafeFiles},{" "}
+          <strong>{t("studio.hf.pullSuccess", { repo: hfPreview(lastPull.repo_id) })}</strong> ·{" "}
+          <code>{hfPreview(lastPull.local_dir)}</code> ({lastPull.files.length} {labels.allSafeFiles},{" "}
           {formatBytesCompact(lastPull.total_bytes)})
         </div>
       )}
@@ -455,7 +492,7 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
           <div className="hf-list-pane" role="region" aria-label={labels.hubResults}>
             {searching && <p className="d5-subcopy" role="status">{labels.searching}</p>}
             {loadingSizes && <p className="d5-subcopy" role="status">{labels.loadingSizes}</p>}
-            {ready && !searching && !errorMsg && results.length === 0 && (
+            {ready && !searching && errorMsg === null && results.length === 0 && (
               <p className="d5-subcopy">{labels.noHubResults}</p>
             )}
             {!searching && results.length > 0 && visibleResults.length === 0 && (
@@ -490,7 +527,7 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
                     <ModelAvatar repoId={item.repo_id} family={item.model_family_hint} avatarDataUrl={item.avatar_data_url} size="sm" />
                     <div className="hf-list-copy">
                       <div className="hf-list-title-row">
-                        <strong className="hf-list-title">{shortName}</strong>
+                        <strong className="hf-list-title">{hfPreview(shortName)}</strong>
                         <span className="hf-mini-badges">
                           {item.has_gguf && (
                             <span className="d5-badge">{labels.gguf}{recommendedQuant ? ` · ${recommendedQuant}` : ""}</span>
@@ -502,7 +539,7 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
                         </span>
                       </div>
                       <div className="hf-list-item-main">
-                        <span className="hf-list-repo" title={item.repo_id}>{item.repo_id}</span>
+                        <span className="hf-list-repo" title={hfPreview(item.repo_id)}>{hfPreview(item.repo_id)}</span>
                         <span className="hf-list-meta">
                           ↓ {formatCompactCount(item.downloads)} · ♥ {formatCompactCount(item.likes)}
                           {sizeValue > 0 && Number.isFinite(sizeValue) ? ` · ${formatBytesCompact(sizeValue)}` : ""}
@@ -520,12 +557,12 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
             <HfHardwareBar hardware={hardware} labels={labels} />
             {selectedItem ? (
               <HfModelBrowser
-                key={`${selectedItem.kind}:${selectedItem.repo_id}:${selectedItem.sha}`}
+                key={JSON.stringify([selectedItem.kind, selectedItem.repo_id, selectedItem.sha, selectedItem.linked_file])}
                 item={selectedItem}
                 hardware={hardware}
                 ready={ready}
                 pulling={pulling}
-                pulledEntry={selectedPulledEntry}
+                pulledEntries={indexed ? (selectedItem.kind === "model" ? pulledModels : pulledDatasets) : []}
                 onSelectBaseModel={onSelectBaseModel}
                 onPull={({ path }) => handlePull(
                   selectedItem.repo_id,
@@ -547,29 +584,41 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
         <section aria-label={labels.pulledLibrary} className="hf-subview-pane">
           <div className="hf-stack">
             <strong>{labels.pulledLibrary}</strong>
+            <LocalEngineCheck />
+            <button type="button" className="secondary-action" disabled={!ready || pulling}
+              onClick={() => void importLocalGguf()}>{labels.importGguf}</button>
             {totalLibraryCount === 0 && <p className="d5-subcopy">{labels.noPulledItems}</p>}
             {pulledModels.map((item) => {
-              const basePath = item.base_model_path === undefined ? item.local_dir : item.base_model_path;
-              const artifactPath = item.artifact_path === undefined ? item.local_dir : item.artifact_path;
+              const basePath = item.base_model_path;
               return (
                 <div key={item.local_dir} className="hf-card-row">
                   <div className="hf-card-copy">
                     <div className="d5-actions">
-                      <code>{item.repo_id}</code>
-                      <span className="d5-badge">{item.revision.slice(0, 10)}</span>
+                      <code>{hfPreview(item.repo_id || "GGUF")}</code>
+                      {item.revision && <span className="d5-badge">{item.revision.slice(0, 10)}</span>}
                       <span className="d5-badge">{formatBytesCompact(item.total_bytes)}</span>
                     </div>
+                    {item.gguf_origin && (
+                      <details className="d5-subcopy" style={{ overflowWrap: "anywhere" }}>
+                        <summary>{labels.provenance}</summary>
+                        {item.gguf_origin.source === "hub"
+                          ? <div>{hfPreview(item.gguf_origin.repo_id ?? "")} @ <code>{item.gguf_origin.revision}</code></div>
+                          : <div>{labels.unknownSource}</div>}
+                        {item.gguf_origin.base_models.length > 0 && (
+                          <div>{labels.parentHint}: {item.gguf_origin.base_models.map(hfPreview).join(", ")}</div>
+                        )}
+                        {item.gguf_origin.files.map(({ filename, sha256 }, index) => (
+                          <div key={index}><code>{hfPreview(filename)}</code> · SHA-256 <code>{sha256}</code></div>
+                        ))}
+                        {item.gguf_origin.files.length < item.gguf_origin.file_count && <div>{labels.moreFiles}</div>}
+                      </details>
+                    )}
                     {basePath?.toLowerCase().endsWith(".gguf") && (
-                      <div className="d5-subcopy hf-subtitle"><code>{basePath.split(/[\\/]/).at(-1)}</code></div>
+                      <div className="d5-subcopy hf-subtitle"><code>{hfPreview(basePath.split(/[\\/]/).at(-1) ?? "")}</code></div>
                     )}
                   </div>
                   <div className="d5-actions">
-                    {basePath && (
-                      <button type="button" className="secondary-action" onClick={() => onSelectBaseModel(basePath)}>
-                        {t("studio.hf.useAsBaseModel")}
-                      </button>
-                    )}
-                    {artifactPath && <HfImpactImportButton path={artifactPath} />}
+                    {indexed && <HfModelActions entry={item} hardware={hardware} onSelectBaseModel={onSelectBaseModel} />}
                   </div>
                 </div>
               );
@@ -577,8 +626,8 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
             {pulledDatasets.map((item) => (
               <div key={item.local_dir} className="hf-card-row">
                 <span className="d5-subcopy">
-                  {t("studio.hf.kindDataset")} <code>{item.repo_id}</code> @ <code>{item.revision.slice(0, 10)}</code> →{" "}
-                  <code>{item.local_dir}</code>
+                  {t("studio.hf.kindDataset")} <code>{hfPreview(item.repo_id)}</code> @ <code>{item.revision.slice(0, 10)}</code> →{" "}
+                  <code>{hfPreview(item.local_dir)}</code>
                 </span>
               </div>
             ))}
@@ -598,8 +647,8 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
                 <div key={download.download_id} className="hf-card-row">
                   <div className="hf-card-copy">
                     <div className="d5-actions">
-                      <code>{download.repo_id}</code>
-                      {download.file && <code className="d5-subcopy">{download.file}</code>}
+                      <code>{hfPreview(download.repo_id ?? "")}</code>
+                      {download.file && <code className="d5-subcopy">{hfPreview(download.file)}</code>}
                       <span className="d5-badge">{labels[download.status]}</span>
                     </div>
                     {download.downloaded_bytes != null && (

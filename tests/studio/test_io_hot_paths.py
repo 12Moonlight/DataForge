@@ -155,11 +155,14 @@ def test_run_changed_during_read_is_not_cached(run_service, monkeypatch):
     service._save_run(_run())
     path = service.runs_dir / "run-a.json"
     original = Path.read_text
+    updated = json.dumps(_run(status="failed").to_dict(), indent=2, ensure_ascii=False) + "\n"
 
     def changed_after_read(candidate, *args, **kwargs):
         text = original(candidate, *args, **kwargs)
         if candidate == path:
-            service._save_run(_run(status="failed"))
+            # The read has closed its file. Model an external publisher without
+            # re-entering the service's in-process run-record lock.
+            service_module.atomic_write_text(path, updated)
         return text
 
     monkeypatch.setattr(Path, "read_text", changed_after_read)

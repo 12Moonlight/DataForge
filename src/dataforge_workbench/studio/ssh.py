@@ -44,6 +44,7 @@ from .telemetry import (
     append_telemetry_event,
     consume_dataforge_event_lines,
     extract_emitted_artifact_targets,
+    iter_physical_jsonl_lines,
 )
 
 _REMOTE_PYTHON_RE = re.compile(r"^[A-Za-z0-9_.:/\\~+-]{1,512}$")
@@ -1307,7 +1308,8 @@ class SshComputeBackend:
                 )
                 if result.returncode != 0:
                     return status
-                record = json.loads((result.stdout or "").splitlines()[-1])
+                stdout_lines = list(iter_physical_jsonl_lines(result.stdout or ""))
+                record = json.loads(stdout_lines[-1])
             except (OSError, subprocess.SubprocessError, ValueError, IndexError):
                 return status
         if not isinstance(record, dict) or record.get("state") not in ("running", "completed", "failed", "unknown"):

@@ -732,7 +732,7 @@ def test_studio_ipc_weights_and_vector_inspect_edit(tmp_path: Path) -> None:
     tensor_b = struct.pack("<4f", 2.0, 0.0, 0.0, 2.0)
     header = {
         "__metadata__": {"format": "pt"},
-        "base_model.model.model.encoder.layers.0.self_attn.q_proj.lora_A.weight": {
+        "base_model.model.model.encoder.layers.0.self_attn.q_proj.lora_B.weight": {
             "dtype": "F32",
             "shape": [2, 2],
             "data_offsets": [0, len(tensor_a)],

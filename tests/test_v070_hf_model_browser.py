@@ -34,7 +34,9 @@ from dataforge_workbench.studio.service import StudioService
 SHA = "0123456789abcdef" * 2 + "01234567"
 DOWNLOAD_ID = "a" * 64
 GIB = 1024**3
-GGUF = b"GGUF" + struct.pack("<IQQ", 3, 0, 0)
+# One complete, aligned F32 tensor. A header with zero tensors is not a model.
+_HEADER = struct.pack("<4sIQQQ", b"GGUF", 3, 1, 0, 6) + b"weight" + struct.pack("<IQIQ", 1, 4, 0, 0)
+GGUF = _HEADER.ljust(64, b"\0") + bytes(16)
 
 
 class HttpResponse(io.BytesIO):
@@ -117,6 +119,25 @@ def test_catalog_classifies_files_and_uses_total_shard_size():
     dataset = build_model_file_catalog("org/data", SHA, [{"path": "train.parquet", "size": 32}], kind="dataset")
     assert dataset["dataset_files"][0]["path"] == "train.parquet"
     assert set(CURATED_STARTER_FILTERS) == {"all", "gguf", "safetensors", "vlm", "whisper_asr", "vietnamese"}
+
+
+def test_incomplete_gguf_shard_indices_are_not_estimated_or_pulled(tmp_path, monkeypatch):
+    first_shard = "nested/model-Q4_K_M-00001-of-00002.gguf"
+    tree = [
+        {"path": first_shard, "size": GIB},
+        {"path": "nested/model-Q4_K_M-00003-of-00002.gguf", "size": GIB},
+    ]
+    variants = build_model_file_catalog("org/model", SHA, tree, ram_bytes=8 * GIB)["gguf_variants"]
+    assert len(variants) == 2
+    assert [v["variant_size_bytes"] for v in variants] == [0, 0]
+    assert [v["hardware_fit"]["fit_tier"] for v in variants] == ["UNKNOWN", "UNKNOWN"]
+
+    opener = Mock(side_effect=AssertionError("partial shard group reached HTTP transport"))
+    client = HuggingFaceHubClient(opener=opener)
+    monkeypatch.setattr(client, "list_tree", Mock(return_value=tree))
+    with pytest.raises(StudioError, match="Incomplete Hugging Face GGUF shard group"):
+        client.pull("org/model", SHA, tmp_path, selected_files=[first_shard])
+    opener.assert_not_called()
 
 
 @pytest.mark.parametrize(("tags", "expected"), [(["IQ4_XS", "Q5_K_M"], "Q5_K_M"), (["Q8_0", "IQ4_XS"], "IQ4_XS")])
@@ -253,15 +274,16 @@ def test_gguf_pull_preserves_multiple_quants_and_rejects_bad_magic(tmp_path):
 
     def opener(request):
         if "/tree/" in request.full_url:
-            return HttpResponse([{"path": path, "size": 24} for path in paths])
+            return HttpResponse([{"path": path, "size": len(GGUF)} for path in paths])
         return HttpResponse(b"BAD!" + GGUF[4:] if request.full_url.endswith(paths[-1]) else GGUF)
 
     client = HuggingFaceHubClient(opener=opener)
     pulled = [client.pull("org/model", SHA, tmp_path, selected_files=[path]) for path in paths[:2]]
     assert pulled[0]["local_dir"] != pulled[1]["local_dir"]
     assert all((Path(item["local_dir"]) / path).read_bytes() == GGUF for item, path in zip(pulled, paths, strict=False))
-    with pytest.raises(StudioError, match="GGUF magic"):
+    with pytest.raises(StudioError, match="Incomplete or unsupported Hugging Face GGUF") as error:
         client.pull("org/model", SHA, tmp_path, selected_files=[paths[2]])
+    assert error.value.code == "DF618"
     assert not list((tmp_path / ".staging").iterdir())
     assert [entry["status"] for entry in list_downloads(tmp_path)].count("completed") == 2
     assert list_downloads(tmp_path)[0]["status"] == "failed"
@@ -271,23 +293,27 @@ def test_pull_expands_a_shard_selection_and_obeys_external_cancel(tmp_path):
     paths = [f"m-Q4_K_M-{index:05}-of-00002.gguf" for index in (1, 2)]
     tree = [{"path": path, "size": len(GGUF)} for path in paths]
     cancel = False
+    fresh = tmp_path / "fresh"
 
     def opener(request):
         if "/tree/" in request.full_url:
             return HttpResponse(tree)
         if cancel:
-            cancel_download(tmp_path, list_downloads(tmp_path)[0]["download_id"], cleanup_partial=True)
+            cancel_download(fresh, list_downloads(fresh)[0]["download_id"], cleanup_partial=True)
         return HttpResponse(GGUF)
 
     client = HuggingFaceHubClient(opener=opener)
     result = client.pull("org/model", SHA, tmp_path, selected_files=[paths[0]])
     assert [file["path"] for file in result["files"]] == paths
+    restored = client.pull("org/model", SHA, tmp_path, selected_files=[paths[1]])
+    assert restored["reused"] and restored["local_dir"] == result["local_dir"]
     cancel = True
-    with pytest.raises(StudioError, match="cancelled"):
-        client.pull("org/model", SHA, tmp_path, selected_files=[paths[1]])
-    assert list_downloads(tmp_path)[0]["status"] == "cancelled"
+    with pytest.raises(StudioError, match="cancelled") as error:
+        client.pull("org/model", SHA, fresh, selected_files=[paths[1]])
+    assert error.value.code == "DF618"
+    assert list_downloads(fresh)[0]["status"] == "cancelled"
     assert (Path(result["local_dir"]) / paths[0]).is_file()
-    assert not list((tmp_path / ".staging").iterdir())
+    assert not list((fresh / ".staging").iterdir())
 
 
 def test_download_ledger_is_redacted_bounded_and_cleanup_stays_inside_staging(tmp_path):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 from .models import require_text
@@ -48,10 +48,23 @@ def format_dataforge_event(stage: str, **fields: Any) -> str:
     return f"{DATAFORGE_EVENT_PREFIX}{json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}"
 
 
+def iter_physical_jsonl_lines(text: str) -> Iterator[str]:
+    """Yield non-empty lines split strictly on physical ``\\n`` (stripping trailing ``\\r``).
+
+    Unlike ``str.splitlines()``, Unicode line/paragraph separators (``U+2028``,
+    ``U+2029``), vertical tabs, form feeds, and standalone ``\\r`` inside JSON
+    string payloads are preserved intact.
+    """
+    for raw_line in text.split("\n"):
+        line = raw_line.removesuffix("\r")
+        if line.strip():
+            yield line
+
+
 def parse_dataforge_events(text: str) -> list[dict[str, Any]]:
     """Parse structured DATAFORGE_EVENT:{...} telemetry lines from runner output."""
     events: list[dict[str, Any]] = []
-    for raw_line in text.splitlines():
+    for raw_line in iter_physical_jsonl_lines(text):
         line = raw_line.strip()
         if not line.startswith(DATAFORGE_EVENT_PREFIX):
             continue

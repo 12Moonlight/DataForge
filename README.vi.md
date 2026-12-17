@@ -9,6 +9,15 @@
 
 **DataForge** giúp bạn chuẩn bị dữ liệu, tinh chỉnh mô hình trên máy cá nhân và kiểm tra kết quả trước khi xuất sang GGUF hoặc Hugging Face.
 
+### Có gì mới ở 1.1.0
+
+- **Local Serving đa nền tảng & Cổng HTTP Loopback:** `LocalServeController` và `localServingAdapter` kiểm tra toàn vẹn GGUF (`check_id`, header, SHA-256), quản lý worker `llama-server` kèm đo bộ nhớ idle/loaded/unloaded và chat streaming, đồng thời mở cổng OpenAI-compatible trên localhost (`127.0.0.1:0`) có khóa Bearer và sao chép hồ sơ an toàn.
+- **Eval Lab 17 quy tắc:** Bổ sung 4 quy tắc kiểm tra tool-call (JSON hợp lệ, khi nào cần từ chối gọi hàm, tên hàm và tham số) và hạch toán đủ mẫu rỗng/thiếu/chưa hoàn tất trong mẫu số.
+- **Forge Impact chống nhiễu A/A:** Kiểm tra tỷ lệ phủ, gom cụm theo `source_group_id` và đo dao động A/A cùng mô hình để trả về `INCONCLUSIVE` khi mức tăng nằm trong dải nhiễu.
+- **Model Studio VRAM DPO/ORPO & Khóa an toàn MLX:** Mở rộng ước lượng VRAM cho DPO/ORPO trên host hỗ trợ, cảnh báo `DF618` khi nhóm validation MLX nhỏ hơn batch size và chặn xuất adapter khi chưa có bước cập nhật optimizer nào.
+
+Xem [CHANGELOG.md](CHANGELOG.md) để biết chi tiết. Liên kết bộ cài bên dưới tạm giữ bản `v1.0.0` đã xác minh cho tới khi hoàn tất build bộ cài `v1.1.0`.
+
 ### Forge Impact · Mô hình trả lời đúng nhiều hơn, sao vẫn bị chặn?
 
 Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 câu**. Có 5 câu tiến bộ nhưng 2 câu từng đúng lại thành sai. Tỷ lệ này là **8,33%**, vượt ngưỡng 2% nên Forge Impact trả về **FAIL**. Bạn có thể xem kết quả mà không cần GPU hay tải mô hình.
@@ -38,12 +47,12 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 
 ## Tính năng chính
 
-Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.0.0`. Các giao diện CLI, Live IPC, MCP và schema `.v1` được khóa theo chính sách SemVer tại [`docs/STABILITY.md`](docs/STABILITY.md).
+Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.1.0`. Các giao diện CLI, Live IPC, MCP và schema `.v1` được khóa theo chính sách SemVer tại [`docs/STABILITY.md`](docs/STABILITY.md).
 
 | Mức | Phạm vi | Cách sử dụng |
 | --- | --- | --- |
 | Stable | Khởi tạo workspace, nhập văn bản, kiểm tra và xuất dữ liệu, chấm theo quy tắc ngoại tuyến | Có thể thử với dữ liệu mẫu mà không cần GPU. |
-| Beta | Desktop, CLI nâng cao, MCP, Hub, ước tính bộ nhớ, preset, LoRA cho văn bản (SFT/DPO/ORPO), MLX, CUDA, SSH, Colab, Forge Impact, xuất GGUF/HF | Kiểm tra trên máy đích và nạp lại đúng tệp đã xuất. |
+| Beta | Desktop, CLI nâng cao, MCP, Hub, Local Serving (GGUF / cổng HTTP loopback), ước tính bộ nhớ (SFT/DPO/ORPO), preset, LoRA cho văn bản, MLX, CUDA, SSH, Colab, Forge Impact, xuất GGUF/HF | Kiểm tra trên máy đích và nạp lại đúng tệp đã xuất. |
 | Experimental | VLM, Whisper LoRA, steering, chỉnh trọng số, quét hệ số LoRA | Dùng bản sao và kiểm tra độc lập trước khi sử dụng kết quả. |
 
 - **Chuẩn bị dữ liệu:** Nhập văn bản, Markdown, phụ đề, tài liệu hoặc tệp SFT (`.jsonl`, `.csv`, `.tsv`), kiểm tra chất lượng, duyệt thủ công và xuất tập huấn luyện sạch.

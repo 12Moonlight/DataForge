@@ -103,7 +103,7 @@ class ImpactStore:
             with self.state_repo.transaction() as connection:
                 yield connection
 
-    def register_artifact(self, artifact: ImpactArtifact) -> ImpactArtifact:
+    def register_artifact(self, artifact: ImpactArtifact, *, rebind_missing: bool = False) -> ImpactArtifact:
         with self.state_repo.transaction() as connection:
             registered = self.find_artifact_by_digest(artifact.content_digest)
             if registered is None:
@@ -126,6 +126,24 @@ class ImpactStore:
                     (_record_json(registered, "lora_scale", "adapter_enabled"), registered.artifact_id),
                 )
                 self.mark_eval_runs_stale(registered.artifact_id, "base_artifact_changed")
+
+            # Only a fresh import with an identical digest may rebind a moved
+            # source. Adding a second alias must not silently switch live files.
+            if rebind_missing and registered.source_path != artifact.source_path:
+                try:
+                    Path(registered.source_path).lstat()
+                except FileNotFoundError:
+                    # The former location no longer aliases these bytes. Reusing
+                    # it for a different model must not stale the moved source.
+                    connection.execute(
+                        "DELETE FROM impact_artifact_sources WHERE source_path = ? AND artifact_id = ?",
+                        (registered.source_path, registered.artifact_id),
+                    )
+                    registered = replace(registered, source_path=artifact.source_path)
+                    connection.execute(
+                        "UPDATE impact_artifacts SET record_json = ? WHERE artifact_id = ?",
+                        (_record_json(registered, "lora_scale", "adapter_enabled"), registered.artifact_id),
+                    )
 
             source = connection.execute(
                 "SELECT artifact_id FROM impact_artifact_sources WHERE source_path = ?", (artifact.source_path,),

@@ -373,6 +373,42 @@ pub(super) fn insert_pro_training_config(
     Ok(())
 }
 
+// Option<String> maps both a missing key and JSON null to None. Only
+// omission is the legacy SFT request, so inspect this field before dispatch.
+fn estimate_objective_arg(body: &Value) -> Result<Option<String>, DesktopDiagnostic> {
+    let fields = body.as_object().ok_or_else(|| DesktopDiagnostic::new("DF618"))?;
+    match fields.get("objective") {
+        None => Ok(None),
+        Some(Value::String(s)) if matches!(s.as_str(), "sft" | "dpo" | "orpo") => Ok(Some(s.clone())),
+        _ => Err(DesktopDiagnostic::new("DF618")),
+    }
+}
+
+#[cfg(test)]
+mod estimate_objective_tests {
+    use super::estimate_objective_arg;
+    use serde_json::json;
+
+    #[test]
+    fn omission_is_legacy_and_explicit_objectives_are_preserved() {
+        assert_eq!(estimate_objective_arg(&json!({"baseModel":"m"})).unwrap(), None);
+        for name in ["sft", "dpo", "orpo"] {
+            let body = json!({"baseModel":"m","objective":name});
+            assert_eq!(estimate_objective_arg(&body).unwrap().as_deref(), Some(name));
+        }
+    }
+
+    #[test]
+    fn explicit_null_or_invalid_objective_never_becomes_sft() {
+        for value in [json!(null), json!(""), json!("DPO"), json!(" dpo"), json!("other"),
+                      json!(false), json!(true), json!(0), json!([]), json!({})] {
+            let body = json!({"baseModel":"m","objective":value});
+            assert_eq!(estimate_objective_arg(&body).unwrap_err().code, "DF618");
+        }
+        assert_eq!(estimate_objective_arg(&json!(null)).unwrap_err().code, "DF618");
+    }
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn studio_estimate_vram(
@@ -380,6 +416,7 @@ pub(super) async fn studio_estimate_vram(
     state: State<'_, Arc<Mutex<Bridge>>>,
     base_model: String,
     target_family: Option<String>,
+    request: tauri::ipc::Request<'_>,
     quantization_mode: Option<String>,
     gradient_checkpointing: Option<String>,
     batch_size: Option<u64>,
@@ -390,9 +427,14 @@ pub(super) async fn studio_estimate_vram(
     known_model_params_b: Option<f64>,
     pro_config: Option<Value>,
 ) -> Result<Value, DesktopDiagnostic> {
+    let tauri::ipc::InvokeBody::Json(body) = request.body() else {
+        return Err(DesktopDiagnostic::new("DF618"));
+    };
+    let objective = estimate_objective_arg(body)?;
     let mut payload = studio_optional_payload([
         ("base_model", Some(base_model)),
         ("target_family", target_family),
+        ("objective", objective),
         ("quantization_mode", quantization_mode),
         ("gradient_checkpointing", gradient_checkpointing),
         ("batch_size", batch_size.map(|value| value.to_string())),

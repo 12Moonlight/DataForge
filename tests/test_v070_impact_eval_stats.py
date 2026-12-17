@@ -411,3 +411,80 @@ def test_compare_bounds_reported_sample_ids():
     result = compare_eval_runs(baseline, before, candidate, after, n_resamples=5)
     assert result["matrix"]["pass_to_fail"] == result["matrix"]["fail_to_pass"] == 110
     assert len(result["regression_sample_ids"]) == len(result["improvement_sample_ids"]) == 100
+
+
+@pytest.mark.parametrize("key", ["trial_metrics", "runs"])
+def test_impact_trial_means_override_selected_result(tmp_path, key):
+    baseline, candidate = _runs()
+    path = tmp_path / "trials.json"
+    path.write_text(json.dumps({"samples": [{
+        "sample_id": "a", "score": 0.503, "passed": True, "aggregation_mode": "best_of_n",
+        key: [{"score": 0.503, "decode_tok_per_s": 100.3}, {"score": 0.407, "decode_tok_per_s": 90.7},
+              {"valid": False, "score": 1, "decode_tok_per_s": 1000}],
+    }]}))
+    run = ingest_external_report(path)
+    assert run["summary"]["overall_score"] == pytest.approx(0.455)
+    assert run["summary"]["pass_rate"] == 0
+    before = [{"sample_id": "a", "passed": True, "score": 0.5, "decode_tok_per_s": 100}]
+    result = compare_eval_runs(baseline, before, candidate, run["samples"], min_samples=1)
+    assert result["aggregation_mode"] == "all_trials_mean"
+    assert result["candidate_metrics"]["decode_tok_per_s"] == pytest.approx(95.5)
+    assert result["bootstrap_score"]["mean_delta"] == pytest.approx(-0.045)
+    assert result["status"] == "INCONCLUSIVE"
+    assert "BEST_OF_N_DETECTED" in result["status_reasons"]
+    assert "speed_delta" not in result
+
+
+def test_impact_token_denominators_and_coverage():
+    baseline, candidate = _runs()
+    rows = [{"sample_id": str(i), "passed": True, "metrics": {
+        "output_tokens": i, "ttft_ms": 10 * i, "decode_tok_per_s": 100 - i, "prefill_tok_per_s": 50 + i,
+    }} for i in range(3)]
+    baseline.update(expected_samples=4, completed_samples=3)
+    candidate.update(expected_samples=3, completed_samples=3)
+    result = compare_eval_runs(baseline, rows, candidate, rows, min_samples=1, min_coverage_ratio=1)
+    assert result["status"] == "INCONCLUSIVE"
+    assert "INSUFFICIENT_COVERAGE" in result["status_reasons"]
+    assert "speed_delta" not in result
+    assert result["coverage_ratio"] == 0.75
+    side = result["candidate_metrics"]
+    assert side["zero_token_count"] == 1
+    assert side["ttft_ms"] == 15
+    assert side["decode_tok_per_s"] == 98
+    assert side["prefill_tok_per_s"] == 51
+    allowed = compare_eval_runs(baseline, rows, candidate, rows, min_samples=1, min_coverage_ratio=0.75)
+    assert allowed["speed_delta"]["decode_tok_per_s"] == 0
+
+
+def test_impact_source_variants_cast_one_vote_but_keep_regression_ids():
+    baseline, candidate = _runs()
+    before = _samples([False] * 10 + [True])
+    after = _samples([True] * 10 + [False])
+    for row in before[:10]:
+        row["metadata"] = {"source_group_id": "one"}
+    result = compare_eval_runs(baseline, before, candidate, after, min_samples=3)
+    assert result["status"] == "INCONCLUSIVE"
+    assert result["n_clusters"] == result["n_discordant"] == 2
+    assert result["baseline_pass_rate"] == result["candidate_pass_rate"] == 0.5
+    assert result["regression_rate"] == result["improvement_rate"] == 0.5
+    assert result["mcnemar"] == mcnemar_exact_test(1, 1)
+    assert result["bootstrap_pass_rate"]["mean_delta"] == result["bootstrap_score"]["mean_delta"] == 0
+    assert result["regression_sample_ids"] == ["sample-010"]
+    assert len(result["improvement_sample_ids"]) == 10
+    after[0]["source_group_id"] = "different"
+    with pytest.raises(ValueError, match="source_group_id"):
+        compare_eval_runs(baseline, before, candidate, after)
+
+
+def test_ingest_eval_lab_tool_breakdown(tmp_path):
+    path = tmp_path / "report.json"
+    rates = {"json_valid_rate": 1, "abstain_rate": 1, "name_match_rate": 1, "args_match_rate": 0}
+    report = {"eval_id": "test", "suite_name": "Tools", "rubric_id": "tool", "tool_call_breakdown": rates,
+              "samples": [{"sample_id": "tutor", "score": 75, "passed": False,
+                           "rule_scores": [{"kind": "tool_call_args_match", "reason": "wrong_value"}]}]}
+    path.write_text(json.dumps(report), encoding="utf-8")
+    run = ingest_external_report(path)
+    assert run["tool_call_breakdown"] == rates
+    assert run["samples"][0]["rule_scores"] == report["samples"][0]["rule_scores"]
+    with pytest.raises(ValueError, match="tool_call_breakdown"):
+        validate_eval_run_payload({**report, "tool_call_breakdown": {"args_match_rate": True}})

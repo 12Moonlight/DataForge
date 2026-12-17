@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvalLabV4Panel, type EvalLabV4PanelProps } from "./EvalLabV4Panel";
 import type { EvalResultsList, EvalSuiteResult, ExperimentDiffResult, StudioRun } from "./desktopIpc";
 import { evalV4Strings } from "./evalV4Strings";
-import { LanguageProvider, languageKey } from "./i18n";
+import { LanguageProvider, languageKey, useI18n } from "./i18n";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -53,7 +53,52 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function LanguageToggle() {
+  const { language, setLanguage, t } = useI18n();
+  return <button type="button" onClick={() => setLanguage(language === "en" ? "vi" : "en")}>
+    {t("statusbar.toggleLanguage")}
+  </button>;
+}
+
 describe("EvalLabV4Panel", () => {
+  it.each(["unsupported locale", "blocked storage"])("falls back to English with %s and keeps edits on language changes", async (scenario) => {
+    if (scenario === "blocked storage") {
+      const blocked = () => { throw new Error("Storage denied"); };
+      vi.stubGlobal("localStorage", { getItem: blocked, setItem: blocked });
+    } else {
+      window.localStorage.setItem(languageKey, "fr");
+    }
+    invokeMock.mockImplementation(async (command: string) => command === "studio_eval_run_rubric" ? suite : { results: [] });
+    render(<LanguageProvider><LanguageToggle /><EvalLabV4Panel runs={runs} /></LanguageProvider>);
+
+    await screen.findByText("No saved evaluations.");
+    expect(document.documentElement.lang).toBe("en");
+    fireEvent.change(screen.getByLabelText("Rule type"), { target: { value: "max_wer" } });
+    fireEvent.change(screen.getByLabelText("Maximum error rate (0–2)"), { target: { value: "0.3" } });
+    const profile = screen.getByLabelText("Text normalization profile");
+    expect(profile).toHaveDisplayValue("Legacy (legacy_v1)");
+    fireEvent.change(profile, { target: { value: "vi_asr_v1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
+
+    expect(document.documentElement.lang).toBe("vi");
+    if (scenario === "unsupported locale") expect(window.localStorage.getItem(languageKey)).toBe("vi");
+    expect(screen.getByLabelText("Cách chuẩn hóa văn bản")).toHaveDisplayValue("ASR tiếng Việt (vi_asr_v1)");
+    expect(screen.getByLabelText("Tỷ lệ lỗi tối đa (0–2)")).toHaveValue(0.3);
+    expect(screen.getByRole("option", { name: "Unicode nghiêm ngặt (strict_unicode_v1)" })).toHaveValue("strict_unicode_v1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Đổi ngôn ngữ" }));
+    expect(document.documentElement.lang).toBe("en");
+    expect(screen.getByLabelText("Text normalization profile")).toHaveDisplayValue("Vietnamese ASR (vi_asr_v1)");
+    fireEvent.click(screen.getByRole("button", { name: evalV4Strings("en").loadTemplate }));
+    confirmEvaluation();
+    await screen.findByText("Overall score");
+    expect(invokeMock).toHaveBeenCalledWith("studio_eval_run_rubric", expect.objectContaining({
+      rubric: expect.objectContaining({ rules: [expect.objectContaining({
+        kind: "max_wer", threshold: 0.3, normalization_profile: "vi_asr_v1",
+      })] }),
+    }));
+  });
+
   it("loads saved evaluations on mount and reveals the chosen result", async () => {
     invokeMock.mockResolvedValueOnce({ results: [suite] });
     render(panel());
@@ -420,5 +465,82 @@ describe("EvalLabV4Panel", () => {
     view.rerender(panel({ runs: observed }));
     expect(readModel).not.toHaveBeenCalled();
     expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders separated output_status counts, warnings, and accepts U+2028/U+2029 JSONL and missing output samples", async () => {
+    const copy = evalV4Strings("en");
+    const mixedSuite: EvalSuiteResult = {
+      ...suite,
+      overall_score: 60,
+      pass_rate: 0.6,
+      sample_count: 5,
+      expected_count: 5,
+      passed_count: 3,
+      completed_count: 2,
+      empty_output_count: 1,
+      missing_count: 1,
+      incomplete_count: 1,
+      duplicate_count: 1,
+      duplicate_sample_ids: ["ok-1"],
+      samples: [
+        { sample_id: "ok-1", prompt: "p1", output: "good", reference: "", score: 100, passed: true, output_status: "completed", rule_scores: [] },
+        { sample_id: "empty-1", prompt: "p2", output: "", reference: "", score: 100, passed: true, output_status: "empty_output", rule_scores: [] },
+        { sample_id: "miss-1", prompt: "p3", output: "", reference: "", score: 0, passed: false, output_status: "missing", rule_scores: [] },
+        { sample_id: "inc-1", prompt: "p4", output: "half", reference: "", score: 0, passed: false, output_status: "incomplete", rule_scores: [] },
+      ],
+    };
+    invokeMock.mockImplementation(async (command: string) => command === "studio_eval_run_rubric" ? mixedSuite : { results: [] });
+    render(panel());
+
+    const u2028Line = JSON.stringify({ sample_id: "ok-1", prompt: "Viết\u2028nhanh", output: "Tốt\u2029lắm" });
+    const missingLine = JSON.stringify({ sample_id: "miss-1", prompt: "Missing case", output_status: "missing" });
+    fireEvent.change(screen.getByLabelText(copy.samples), { target: { value: `${u2028Line}\n${missingLine}` } });
+    confirmEvaluation();
+
+    const summary = await screen.findByTestId("eval-output-status-summary");
+    expect(within(summary).getByText(copy.outputStatusCompleted)).toHaveTextContent("2");
+    expect(within(summary).getByText(copy.outputStatusEmpty)).toHaveTextContent("1");
+    expect(within(summary).getByText(copy.outputStatusMissing)).toHaveTextContent("1");
+    expect(within(summary).getByText(copy.outputStatusIncomplete)).toHaveTextContent("1");
+    expect(within(summary).getByText(copy.duplicates)).toHaveTextContent("1");
+    expect(screen.getByText(copy.incompleteRunWarning)).toBeVisible();
+    expect(screen.getByText(copy.duplicateWarning)).toBeVisible();
+    expect(within(screen.getByText(/miss-1 · 0/)).getByText(copy.outputStatusMissing)).toBeVisible();
+    expect(within(screen.getByText(/empty-1 · 100/)).getByText(copy.outputStatusEmpty)).toBeVisible();
+
+    expect(invokeMock).toHaveBeenCalledWith("studio_eval_run_rubric", expect.objectContaining({
+      samples: [
+        { sample_id: "ok-1", prompt: "Viết\u2028nhanh", output: "Tốt\u2029lắm" },
+        { sample_id: "miss-1", prompt: "Missing case", output_status: "missing" },
+      ],
+    }));
+  });
+});
+
+it("submits tool rules and displays layer rates and sample failures", async () => {
+  const copy = evalV4Strings("en");
+  const kinds = ["tool_call_json_valid", "tool_call_abstain_correct", "tool_call_name_match", "tool_call_args_match"] as const;
+  const result = { ...suite,
+    tool_call_breakdown: { json_valid_rate: 1, abstain_rate: 0.75, name_match_rate: 0.5, args_match_rate: 0 },
+    samples: [{ ...suite.samples[1], rule_scores: [{ kind: kinds[3], passed: false, reason: "wrong_value" }] }],
+  };
+  invokeMock.mockImplementation(async (command: string) => command === "studio_eval_run_rubric" ? result : { results: [] });
+  render(panel());
+  fireEvent.click(screen.getByRole("button", { name: copy.loadTemplate }));
+  kinds.forEach((value, i) => {
+    if (i) fireEvent.click(screen.getByRole("button", { name: copy.addRule }));
+    fireEvent.change(screen.getAllByLabelText(copy.ruleKind)[i], { target: { value } });
+  });
+  const defaults = { expected_args: { city: "Huế" } };
+  fireEvent.change(screen.getAllByLabelText(copy.toolDefaults)[3], { target: { value: JSON.stringify(defaults) } });
+  confirmEvaluation();
+  expect(await screen.findByText("wrong_value")).toBeVisible();
+  expect(invokeMock).toHaveBeenCalledWith("studio_eval_run_rubric", expect.objectContaining({
+    rubric: expect.objectContaining({ rules: kinds.map((kind, i) =>
+      expect.objectContaining({ kind, schema: i === 3 ? defaults : {} })) }),
+  }));
+  kinds.forEach((kind, i) => {
+    const card = screen.getAllByText(copy[kind]).find((element) => element.classList.contains("wvi-kpi-card"));
+    expect(card).toHaveTextContent(["100%", "75%", "50%", "0%"][i]);
   });
 });

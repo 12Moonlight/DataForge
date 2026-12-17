@@ -14,6 +14,8 @@ import {
   DesktopIpcError,
   desktopIpc,
   type BackendStatus,
+  type VramSession,
+  vramSessionFor,
   type DroppedFileEventPayload,
   type DroppedWeightsResult,
   type JobDetail,
@@ -281,6 +283,7 @@ function AppShell() {
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [backend, setBackend] = useState<BackendStatus>({ state: "starting", diagnostic: null });
   const [backendVersion, setBackendVersion] = useState("");
+  const [vramSession, setVramSession] = useState<VramSession>();
   const [workspace, setWorkspace] = useState<WorkspaceResult>({ state: "not_selected" });
   const workspaceRef = useRef(workspace);
   const workspaceGeneration = useRef(0);
@@ -422,11 +425,17 @@ function AppShell() {
     const update = (status: BackendStatus) => {
       if (!active) return;
       setBackend((current) => JSON.stringify(current) === JSON.stringify(status) ? current : status);
-      if (status.state !== "connected") setBackendVersion("");
+      if (status.state !== "connected") {
+        setBackendVersion("");
+        setVramSession(undefined);
+      }
     };
     const checkHealth = async () => {
       const health = await desktopIpc.healthPing();
-      if (active) setBackendVersion(health?.dataforgeVersion?.trim() ?? "");
+      if (!active) return;
+      const next = vramSessionFor(health);
+      setVramSession((prior) => prior?.id === next?.id && prior?.objective === next?.objective ? prior : next);
+      setBackendVersion(health?.dataforgeVersion?.trim() ?? "");
     };
     let initialized = false;
     const connect = async () => {
@@ -1468,6 +1477,7 @@ function AppShell() {
           ready={workspace.state === "valid" && backend.state === "connected"}
           workspace={workspace}
           backend={backend}
+          vramSession={vramSession}
           pairsRefreshNonce={sftImportNonce}
           pendingGpuAction={pendingGpuAction}
           onConsumePendingGpuAction={(id) =>

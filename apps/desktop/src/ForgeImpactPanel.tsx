@@ -44,7 +44,8 @@ function ImpactTable({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-function PairedMetrics({ copy, metrics, language }: {
+function PairedMetrics({ copy, metrics, language, noiseBand }: {
+  noiseBand?: number | null;
   copy: ImpactCopy; metrics: ImpactPairedMetrics; language: "en" | "vi";
 }) {
   const percent = new Intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 2 });
@@ -59,6 +60,20 @@ function PairedMetrics({ copy, metrics, language }: {
   const { matrix, bootstrap_pass_rate, bootstrap_score } = metrics;
   return (
     <>
+      <dl className="wvi-kpi-row">
+        {([
+          ["pass_to_fail", metrics.regression_sample_ids],
+          ["fail_to_pass", metrics.improvement_sample_ids],
+        ] as const).map(([direction, ids]) => (
+          <div className="wvi-kpi-card" key={direction}>
+            <dt><strong>{copy[direction]} {matrix[direction]}</strong></dt>
+            <dd style={{ overflowWrap: "anywhere" }}>
+              {ids?.length ? ids.join(", ") : matrix[direction] ? copy.unavailable : "—"}
+              {ids?.length > 0 && ids.length < matrix[direction] && " …"}
+            </dd>
+          </div>
+        ))}
+      </dl>
       <ImpactTable label={copy.pairedMatrix}>
         <thead><tr>
           <th scope="col">{copy.baseline} / {copy.candidate}</th>
@@ -77,6 +92,9 @@ function PairedMetrics({ copy, metrics, language }: {
       </ImpactTable>
       <dl className="wvi-kpi-row">
         <div className="wvi-kpi-card"><dt>{copy.pairedSamples}</dt><dd>{metrics.n_paired}</dd></div>
+        {metrics.n_clusters != null && <div className="wvi-kpi-card"><dt>{copy.sources}</dt><dd>{metrics.n_clusters}</dd></div>}
+        {metrics.coverage_ratio != null && <div className="wvi-kpi-card"><dt>{copy.coverage}</dt><dd>{percent.format(metrics.coverage_ratio)}</dd></div>}
+        {noiseBand != null && <div className="wvi-kpi-card"><dt>{copy.noiseBand}</dt><dd>{percent.format(noiseBand)}</dd></div>}
         <div className="wvi-kpi-card"><dt>{copy.mcnemar}</dt><dd>{decimal.format(metrics.mcnemar.p_value)}</dd></div>
         <div className="wvi-kpi-card">
           <dt>{confidence(copy.bootstrapPassRate, bootstrap_pass_rate)}</dt>
@@ -472,7 +490,9 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
           {metrics.status_reasons.length > 0 && <ul className="d5-subcopy">
             {metrics.status_reasons.map((reason, index) => <li key={index}>{reason}</li>)}
           </ul>}
-          <PairedMetrics copy={copy} metrics={metrics} language={language} />
+          {metrics.aggregation_mode === "all_trials_mean" && <p>{copy.allTrials}</p>}
+          <PairedMetrics copy={copy} metrics={metrics} language={language}
+            noiseBand={gate?.policy?.aa_noise_band ?? metrics.aa_noise_band} />
         </>}
 
         <h3>{copy.gateTitle}</h3>

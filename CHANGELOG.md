@@ -4,6 +4,28 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-17
+
+### Added
+
+- **Cross-platform Local Serving Owner & Loopback HTTP Gateway (PR #192, PR #193).** Added `LocalServeController` (`apps/desktop/src-tauri/src/local_serve_owner.rs`) and `localServingAdapter` (`apps/desktop/src/localServingAdapter.ts`) wired into `LocalServePanel`, `LocalChatShell`, and `HfModelBrowser`. Features include:
+  - Fail-closed single-file GGUF verification (`check_id`, GGUF header magic/version/tensors/KV, and full SHA-256 digest) and `llama-server` worker lifecycle (`local_serve_load`, `local_serve_unload`, `local_serve_quit`) with `env_clear()`, idle/loaded/unloaded PSS & RSS telemetry, and streaming Tauri `Channel` chat events (`local_serve_chat_send`, `local_serve_chat_cancel`).
+  - Shared loopback (`127.0.0.1:0`) OpenAI-compatible HTTP gateway (`local_serve_http_start`, `local_serve_http_stop`) with constant-time Bearer authentication, `256 KiB` request caps, incremental SSE relay, and harmless tool-call probe (`local_serve_probe_tools`).
+  - Fail-closed OS clipboard profile export (`local_serve_copy_profile`) and key revocation (`local_serve_revoke_profile`), never sending raw bearer credentials over Desktop IPC.
+- **Eval Lab tool-call grading (DF-076, PR #142).** Four new rules bring `EVAL_RUBRIC_RULE_KINDS` to 17 in [the schema manifest](contracts/schemas/manifests.json). Use `tool_call_json_valid`, `tool_call_abstain_correct`, `tool_call_name_match` and `tool_call_args_match` to check syntax, whether a call was appropriate, the selected tool and its arguments. Strict JSON parsing never uses `eval()`, and argument matching distinguishes booleans from integers. Desktop controls and CLI RPCs support the rules. Results include per-sample failure reasons and a `tool_call_breakdown` summary accepted by Forge Impact.
+- **Model Studio memory estimates (DF-002, PR #19).** The interactive VRAM estimator now covers DPO and ORPO for causal text models on hosts that advertise support for the training objective.
+
+### Changed
+
+- **Forge Impact comparison gates (DF-078, PR #138).** A/A calibration measures variation between runs of the same model. Gains inside that range can return `INCONCLUSIVE` with `WITHIN_AA_NOISE_BAND`. Comparisons check coverage, average all valid trials, flag `best_of_n` selection and separate prompt processing (prefill) from token generation (decode). McNemar tests and bootstrap intervals weight clusters by `source_group_id` so repeated examples from one source do not dominate. Reports identify improved and regressed samples by ID.
+- **MLX training and LoRA scaling (DF-079, PR #139).** Preflight raises `DF618` when `val_group_count < batch_size`. Model Studio explains how to adjust validation. Training tracks `micro_steps` separately from confirmed `optimizer_steps` and blocks empty adapter exports when no update occurred. Scaling distinguishes `mlx_lora_ab` from `peft_lora_ab` and changes only the B matrices.
+
+### Fixed
+
+- **Eval Lab output accounting (DF-075, PR #44).** Grading distinguishes `completed`, `empty_output`, `missing` and `incomplete` so failed or truncated answers stay in the denominator. JSONL readers in `telemetry.py` and `steering.py` preserve `U+2028` and `U+2029` inside records.
+- **Windows run records (PR #121).** Serialized run-record JSON reads and publication to avoid conflicts between readers and writers.
+- **Three-OS CI (PR #123).** Bounded jobs to 15 minutes and Python test steps to 10 minutes.
+
 ## [1.0.0] - 2026-12-13
 
 ### Added
@@ -185,3 +207,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 - **Local-Only Credentials & Stdlib Sidecar:** OAuth credentials remain isolated in `<workspace>/.secrets/` (`0600`) with automatic log redaction; packaged sidecar contains only Python 3.12 stdlib modules verified at build time.
+
+[1.1.0]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.1.0

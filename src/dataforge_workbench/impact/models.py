@@ -79,6 +79,7 @@ class ImpactEvalSample(_ImpactRecord):
     score: float | None = None
     metrics: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    source_group_id: str | None = None
 
 
 @dataclass(frozen=True)

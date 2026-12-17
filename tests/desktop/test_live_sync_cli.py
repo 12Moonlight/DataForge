@@ -652,3 +652,41 @@ def test_wait_reads_fragmented_terminal_rpc_reply(kind, monkeypatch):
     client = LiveClient({"host": "127.0.0.1", "port": 1, "token": "test"})
     wait = {"job": client.wait_job, "run": client.wait_run, "plugin_install": client.wait_plugin_install}[kind]
     assert wait("target", timeout_s=0.25) == item
+
+
+def test_live_batch_ndjson_preserves_u2028_u2029(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import argparse
+
+    from dataforge_workbench.cli import cmd_live, live_client
+
+    ndjson_file = tmp_path / "batch.ndjson"
+    ndjson_file.write_text(
+        json.dumps({"op": "live.notify", "text": "Xin\u2028chào\u2029nhé"}, ensure_ascii=False) + "\r\n"
+        + json.dumps({"op": "live.status"}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    captured: list[list[dict[str, object]]] = []
+
+    class DummyClient:
+        def batch(self, ops, **kwargs):
+            captured.append(ops)
+            return {"allOk": True, "count": len(ops), "results": [{"ok": True}] * len(ops)}
+
+    monkeypatch.setattr(live_client, "LiveClient", DummyClient)
+    rc = cmd_live._live_command(
+        argparse.Namespace(
+            live_command="batch",
+            file=ndjson_file,
+            ws=None,
+            stop_on_error=False,
+            dry_run=False,
+            yes=False,
+            actor=None,
+            compact=True,
+        )
+    )
+    assert rc == 0
+    assert captured == [[
+        {"op": "live.notify", "text": "Xin\u2028chào\u2029nhé"},
+        {"op": "live.status"},
+    ]]

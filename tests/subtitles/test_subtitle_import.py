@@ -612,6 +612,50 @@ def test_pre_publish_record_validation_is_fail_closed(
     assert error.value.code == code
 
 
+@pytest.mark.parametrize(("phase", "code"), [("parse", "DF260"), ("validation", "DF269")])
+def test_failed_import_discards_only_its_unpublished_output(tmp_path: Path, monkeypatch, phase, code):
+    payload = SRT + b"\n2\n00:00:03,000 --> 00:00:60,000\nBad clock\n" if phase == "parse" else SRT
+    store, source = _publish_source(tmp_path, payload)
+    if phase == "validation":
+        def fail_validation(*args):
+            raise OSError("validation interrupted after output was written")
+
+        monkeypatch.setattr(subtitle_stage, "_validate_published_records", fail_validation)
+
+    other = store.put_temp()
+    try:
+        other.write(b"unrelated")
+        before = set(store.list_temp_files())
+        with pytest.raises(SubtitleFailure) as error:
+            list(SubtitleImportStage(store).process([source], None))
+        assert error.value.code == code
+        assert set(store.list_temp_files()) == before
+        assert store.exists(source.ref)
+        other.write(b" writer")
+        other.close()
+        with other.open_for_read() as stream:
+            assert stream.read() == b"unrelated writer"
+    finally:
+        other.discard()
+
+
+def test_discard_error_preserves_the_subtitle_diagnostic(tmp_path: Path, monkeypatch):
+    store, source = _publish_source(tmp_path, SRT.replace(b"01,000", b"60,000"))
+    output = store.put_temp()
+    discard = output.discard
+
+    def interrupted_discard():
+        discard()
+        raise OSError("cleanup interrupted")
+
+    monkeypatch.setattr(output, "discard", interrupted_discard)
+    monkeypatch.setattr(store, "put_temp", lambda: output)
+    with pytest.raises(SubtitleFailure) as error:
+        list(SubtitleImportStage(store).process([source], None))
+    assert error.value.code == "DF260"
+    assert not store.list_temp_files()
+
+
 def test_pre_publish_record_validation_reports_count_mismatch(tmp_path: Path):
     store, source = _publish_source(tmp_path, SRT)
     output_temp = store.put_temp()
@@ -684,3 +728,53 @@ def test_subtitle_diagnostic_catalog_is_error_and_not_auto_fixable():
         spec = CATALOG[f"DF{number}"]
         assert spec.severity == DiagnosticSeverity.ERROR
         assert spec.auto_fixable is False
+
+
+@pytest.mark.parametrize(
+    ("suffix", "kind", "identifiers", "speakers"),
+    [
+        ("srt", "srt", ["1", "2"], [None, None]),
+        ("vtt", "webvtt", ["vi-1", "vi-2"], ["Hạnh", "Đạt"]),
+        ("ass", "ass", [None, None], ["Hạnh", "Đạt"]),
+    ],
+)
+@pytest.mark.parametrize("windows", [False, True], ids=["utf8-lf", "bom-crlf"])
+def test_vietnamese_multiline_import(tmp_path: Path, suffix, kind, identifiers, speakers, windows):
+    fixture = Path(__file__).with_name("fixtures") / f"vi-multiline.{suffix}"
+    # The first line is decomposed Vietnamese. Canonical records must be NFC.
+    text = fixture.read_text(encoding="utf-8")
+    assert "Tiếng Việt" not in text
+    if windows:
+        text = "\ufeff" + text.replace("\n\n\n", "\n \t\n\n").replace("\n", "\r\n").rstrip("\r\n")
+    store, _, result = _run(tmp_path, text.encode("utf-8"), locator=f"/missing/{fixture.name}")
+    records = _records(store, result)
+    assert result.record_count == len(records) == 2
+    assert [record.content for record in records] == [
+        "Tiếng Việt: Đà Nẵng\nHà Nội, Huế & Cần Thơ.",
+        "“Xin chào!” 👋\nHẹn gặp lại.",
+    ]
+    assert [(r.metadata["start_ms"], r.metadata["end_ms"]) for r in records] == [(1230, 3450), (5670, 7890)]
+    assert [r.metadata.get("speaker_id") for r in records] == speakers
+    cues = [r.extensions["subtitle"] for r in records]
+    assert [cue["format"] for cue in cues] == [kind, kind]
+    assert [cue["source_cue_ordinal"] for cue in cues] == [0, 1]
+    assert [cue.get("cue_identifier") for cue in cues] == identifiers
+
+
+@pytest.mark.parametrize("suffix", ["srt", "vtt", "ass"])
+@pytest.mark.parametrize(
+    ("end_seconds", "code"),
+    [("60", "DF260"), ("xx", "DF260"), ("04", "DF261"), ("07", "DF263")],
+    ids=["invalid-seconds", "malformed-clock", "end-before-start", "empty-text"],
+)
+def test_invalid_second_cue_publishes_no_partial_records(tmp_path: Path, suffix, end_seconds, code):
+    fixture = Path(__file__).with_name("fixtures") / f"vi-invalid-time.{suffix}"
+    text = fixture.read_text(encoding="utf-8").replace(":60", f":{end_seconds}")
+    if code == "DF263":
+        text = text.replace("Câu sau.", " \t")
+    store, source = _publish_source(tmp_path, text.encode("utf-8"), locator=f"/missing/{fixture.name}")
+    before = set(store.objects_dir.iterdir())
+    with pytest.raises(SubtitleFailure) as error:
+        list(SubtitleImportStage(store).process([source], None))
+    assert error.value.code == code
+    assert set(store.objects_dir.iterdir()) == before

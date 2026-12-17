@@ -1,15 +1,28 @@
 import { describe, expect, it } from "vitest";
+import { evalV4Strings } from "./evalV4Strings";
 import { translationCatalogs } from "./i18n";
 
+function placeholders(message: string) {
+  return (message.match(/\{\w+\}/g) ?? []).sort();
+}
+
+function checkCatalog(en: Record<string, string>, vi: Record<string, string>) {
+  expect(Object.keys(vi).sort()).toEqual(Object.keys(en).sort());
+  for (const [key, message] of Object.entries(en)) {
+    expect(message.trim(), `English: ${key}`).not.toBe("");
+    expect(vi[key].trim(), `Vietnamese: ${key}`).not.toBe("");
+    expect(placeholders(vi[key]), `Placeholders: ${key}`).toEqual(placeholders(message));
+  }
+}
+
 describe("desktop language catalogs", () => {
-  it("has a non-empty English and Vietnamese value for every shared UI key", () => {
+  it("keeps both shared UI catalogs complete, including placeholders", () => {
     const { en, vi } = translationCatalogs();
-    const englishKeys = Object.keys(en).sort();
-    const vietnameseKeys = Object.keys(vi).sort();
-    expect(vietnameseKeys).toEqual(englishKeys);
-    for (const key of englishKeys) {
-      expect(en[key as keyof typeof en].trim(), `English: ${key}`).not.toBe("");
-      expect(vi[key as keyof typeof vi].trim(), `Vietnamese: ${key}`).not.toBe("");
-    }
+    checkCatalog(en, vi);
+    expect(vi["import.openDropTitle"]).toBe("Mở");
+  });
+
+  it("keeps both Eval Lab catalogs complete, including placeholders", () => {
+    checkCatalog(evalV4Strings("en"), evalV4Strings("vi"));
   });
 });

@@ -173,6 +173,10 @@ impl Default for BackendStatus {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthResult {
+    #[serde(default)]
+    pub vram_session: String,
+    #[serde(default)]
+    pub vram_objective: bool,
     pub state: String,
     pub dataforge_version: String,
 }

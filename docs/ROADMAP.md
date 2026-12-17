@@ -133,6 +133,12 @@ Following architecture, security, and product strategy review, the path from `v0
 - Add **Find best settings** after collecting real measurements. Offer speed, memory and context trade-offs with a safe fallback. Validate first on an 8 GB NVIDIA GPU and a 16 GB Apple Silicon machine. Publish measured support per device and engine.
 - Evaluate native `mlx-lm` (MIT) and optional permissive-license (`MIT` / `Apache-2.0`) specialist runtimes separately. For mixture-of-experts models, compare fixed placement with adaptive expert caching across GPU, RAM and SSD. Measure transfer volume, cache hits, response quality and latency before recommending a policy. Keep experimental formats outside the GGUF support claim.
 
+#### Experimental: MoE active-expert calibration (post-1.0)
+
+- **Status:** Research only; opt-in inference experiment, not training, a GGUF compatibility promise, or a `v1.0.0` release gate. Start by importing results from a version-pinned SGLang experiment into Forge Impact; keep the original model and settings unchanged by default.
+- **Comparison:** On the same checkpoint, runtime build, hardware, and held-out prompts, compare the checkpoint's trained top-k, a changed top-k without rescaling, and the same changed top-k with per-token Eq. 4 calibration. Measure Vietnamese quality and strict JSON/tool-call validity alongside total output tokens, TTFT, end-to-end latency, and peak memory. Separate batch sizes and cold/warm runs.
+- **Gate for GGUF:** A metadata override alone is not Eq. 4. Consider an experimental `llama.cpp` path only after confirming checkpoint compatibility, verifying per-token calibration numerically against a reference, and measuring target-device results. Keep the stock path as fallback. [Original expert-reduction paper](https://aclanthology.org/2026.emnlp-main.2389/) · [SGLang proposal and reported expansion experiment](https://github.com/sgl-project/sglang/issues/57122).
+
 ---
 
 ## How to Get Involved
@@ -141,3 +147,5 @@ Following architecture, security, and product strategy review, the path from `v0
 - **Propose a feature or RFC:** Start a thread in [GitHub Discussions → Ideas](https://github.com/rikkurea-boop/DataForge/discussions/categories/ideas).
 - **Share your hardware results:** Log your OS/GPU setup in the [Hardware Compatibility Discussion](https://github.com/rikkurea-boop/DataForge/discussions).
 - **Start coding in 5 minutes:** Follow the independent dev tracks in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
+
+## Kế hoạch 28 tuần đến giữa 2027

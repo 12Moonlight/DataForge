@@ -183,6 +183,14 @@ fn verify_minisign_bytes(
         .map_err(|_| DesktopDiagnostic::new("DF632"))
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(super) fn verify_installed_inventory_signature(
+    payload: &[u8], detached_signature: &str,
+) -> Result<(), DesktopDiagnostic> {
+    let public_key = required_update_public_key(DATAFORGE_MINISIGN_PUBKEY)?;
+    verify_minisign_bytes(public_key, payload, detached_signature)
+}
+
 fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<(), DesktopDiagnostic> {
     use sha2::{Digest, Sha256};
     let mut input = fs::File::open(path).map_err(|_| DesktopDiagnostic::new("DF632"))?;

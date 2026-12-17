@@ -7,7 +7,9 @@ import json
 import posixpath
 import re
 import sys
+import threading
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -738,6 +740,14 @@ class StudioRunRecord:
             events=tuple(dict(item) for item in raw.get("events", ())),
             error=str(raw["error"]) if raw.get("error") is not None else None,
         )
+
+
+_WINDOWS_RUN_RECORD_LOCK = threading.Lock()
+
+
+def _run_record_io() -> AbstractContextManager[object]:
+    """Keep this process's Windows run readers out of atomic replacement."""
+    return _WINDOWS_RUN_RECORD_LOCK if sys.platform == "win32" else nullcontext()
 
 
 def atomic_write_text(path: Any, text: str) -> None:

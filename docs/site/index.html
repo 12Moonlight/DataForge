@@ -58,6 +58,12 @@ dforge impact --help</code></pre>
         </li>
       </ol>
     </section>
+    <section class="architecture" aria-labelledby="preview-title">
+      <h2 id="preview-title">New in DataForge 1.1.0</h2>
+      <p>Cross-platform Local Serving verifies GGUF artifacts, tracks process memory across load and unload, and exposes an authenticated OpenAI-compatible loopback gateway for desktop chat and local agent clients such as Hermes.</p>
+      <p>Eval Lab now has 17 rubric rules. Four check tool-call JSON, when to abstain, the tool name and its arguments. Forge Impact checks coverage and uses repeat runs of the same model to separate small gains from normal variation.</p>
+      <p>For MLX LoRA training, Model Studio checks that validation groups fill a batch and expands VRAM estimation to SFT, DPO and ORPO on compatible hosts. Export requires at least one confirmed update to the model weights.</p>
+    </section>
     <section class="architecture" aria-labelledby="architecture-title">
       <h2 id="architecture-title">One local workspace</h2>
       <p>Desktop and the <code>dforge</code> CLI share SQLite history and files identified by content hash. The desktop sidecar uses the Python standard library. Training runs in a separate machine learning environment.</p>

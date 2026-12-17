@@ -1,0 +1,11 @@
+{
+  "rubric_id": "weather-tools",
+  "name": "Weather tool calls",
+  "pass_threshold": 100,
+  "rules": [
+    {"rule_id": "format", "kind": "tool_call_json_valid"},
+    {"rule_id": "decision", "kind": "tool_call_abstain_correct"},
+    {"rule_id": "name", "kind": "tool_call_name_match"},
+    {"rule_id": "arguments", "kind": "tool_call_args_match"}
+  ]
+}

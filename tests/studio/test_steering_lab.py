@@ -224,3 +224,29 @@ def test_steering_scripts_reject_seq2seq_and_include_colab_prelude(tmp_path: Pat
     assert nb_batch.is_file()
     assert "Prompt B" in nb_batch.read_text(encoding="utf-8")
 
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_steering_extract_script_preserves_u2028_u2029_in_pairs_jsonl(tmp_path: Path, newline: str) -> None:
+    pairs_path = tmp_path / "pairs.jsonl"
+    extract_code = render_steering_extract_script(
+        base_model="Qwen/Qwen3-0.6B",
+        pairs_jsonl_path=str(pairs_path),
+        trait="vietnamese_format",
+    )
+    assert '.read_text(encoding="utf-8").split("\\n")' in extract_code
+    assert '.read_text(encoding="utf-8").splitlines()' not in extract_code
+
+    rows = [
+        {"prompt": "Viết đoạn văn\u2028có tách dòng", "positive": "Chuẩn\u2029xác", "negative": "Sai"},
+        {"prompt": "Câu hai", "positive": "Đúng", "negative": "Không"},
+    ]
+    with pairs_path.open("w", encoding="utf-8", newline="") as handle:
+        handle.write(newline.join(json.dumps(r, ensure_ascii=False) for r in rows) + newline)
+
+    loaded = [
+        json.loads(raw_line.removesuffix("\r"))
+        for raw_line in pairs_path.read_text(encoding="utf-8").split("\n")
+        if raw_line.strip()
+    ]
+    assert loaded == rows
+

@@ -23,6 +23,8 @@ from dataforge_workbench.impact.lm_eval_adapter import (
     _result_paths,
 )
 
+from .paired_stats import _run_metrics, _trial_score
+
 
 def _report_sample(row, metric_name: str | None, threshold: float) -> dict:
     sample_id = row.get("sample_id", row.get("id")) if isinstance(row, dict) else None
@@ -31,7 +33,12 @@ def _report_sample(row, metric_name: str | None, threshold: float) -> dict:
     passed = row.get("passed")
     if "passed" in row and type(passed) is not bool:
         raise ValueError("sample passed must be a boolean")
-    if "score" in row:
+    trial_score = _trial_score(row, metric_name)
+    if trial_score is not None:
+        score = trial_score
+        passed = score >= threshold
+        row = {**row, "trial_pass_threshold": threshold, "trial_metric_name": metric_name}
+    elif "score" in row:
         score = _finite_score(row["score"])
     elif metric_name is not None and metric_name in row:
         score = _finite_score(row[metric_name], "sample metric")
@@ -64,6 +71,7 @@ def _generic_report(path: Path, root, *, split: str, metric_name: str | None, th
         if len(samples) == MAX_SAMPLES:
             raise ValueError(f"Report exceeds {MAX_SAMPLES} samples")
         samples.append(_report_sample(row, metric_name, threshold))
+    summary = {**_summarize(samples), **_run_metrics(metadata, samples, ingest=True)}
     params = {"metric_name": metric_name, "pass_threshold": threshold}
     suite = {
         "suite_name": metadata.get("suite_name"),
@@ -78,7 +86,8 @@ def _generic_report(path: Path, root, *, split: str, metric_name: str | None, th
         "eval_params": params,
         "split": split,
         "samples": samples,
-        "summary": _summarize(samples),
+        "summary": summary,
+        **({"tool_call_breakdown": metadata["tool_call_breakdown"]} if "tool_call_breakdown" in metadata else {}),
         "provenance": {
             "report_format": report_format,
             "report_path": str(path),

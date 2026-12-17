@@ -584,19 +584,17 @@ def export_unsloth_sft_jsonl(
                 for row in source_rows:
                     if row.get("split") not in (None, "", "train"):
                         continue
-                    prompt_val = row.get("input") or row.get("prompt") or row.get("instruction")
-                    output_val = row.get("output") or row.get("target") or row.get("response")
-                    if not isinstance(prompt_val, str) or not prompt_val.strip():
+                    example = _normalize_sft_example(row, direct=True)
+                    if example is None:
                         continue
-                    if not isinstance(output_val, str) or not output_val.strip():
-                        continue
-                    messages = []
+                    prompt, output, messages = example
                     if system_prompt.strip():
-                        messages.append({"role": "system", "content": system_prompt.strip()})
-                    messages.append({"role": "user", "content": prompt_val.strip()})
-                    messages.append({"role": "assistant", "content": output_val.strip()})
+                        if messages[0]["role"] == "system":
+                            messages[0]["content"] = system_prompt.strip() + "\n\n" + messages[0]["content"]
+                        else:
+                            messages.insert(0, {"role": "system", "content": system_prompt.strip()})
                     encoded = (json.dumps({
-                        "instruction": prompt_val.strip(), "output": output_val.strip(),
+                        "instruction": prompt, "output": output,
                         "messages": messages,
                         "source_record_id": row.get("record_id") or row.get("source_record_id"),
                     }, ensure_ascii=False) + "\n").encode("utf-8")
@@ -628,44 +626,84 @@ _INPUT_PAIR_KEYS = ("input", "instruction", "prompt", "source", "ja", "jp", "que
 _OUTPUT_PAIR_KEYS = ("output", "response", "target", "completion", "vi", "vn", "answer", "tgt")
 
 
-def _extract_sft_pair(row: Mapping[str, Any]) -> tuple[str, str] | None:
+def _normalize_sft_chat(messages: list[Any]) -> tuple[str, str, list[dict[str, str]]] | None:
+    """Keep one example per source row so related turns cannot land in different splits.
+
+    The target is the last completed assistant response. M11 needs a text prompt;
+    label the previous turns there, while direct chat export keeps native roles.
+    Never splice across a missing, malformed or unsupported intermediate turn.
+    """
+    systems: list[str] = []
+    turns: list[dict[str, str]] = []
+    for index, msg in enumerate(messages):
+        if not isinstance(msg, Mapping):
+            return None
+        role = str(msg.get("role") or "").strip().lower()
+        content = msg.get("content")
+        if not isinstance(content, str) or not content.strip():
+            if index == len(messages) - 1 and role in {"user", "assistant"}:
+                break  # Unfinished final message, not a training target.
+            return None
+        if role == "system" and not turns:
+            systems.append(content.strip())
+            continue
+        expected = "assistant" if len(turns) % 2 else "user"
+        if role != expected:
+            return None
+        turns.append({"role": role, "content": content.strip()})
+
+    if len(turns) % 2:
+        turns.pop()  # A trailing user request has no matching answer.
+    if not turns:
+        return None
+    answer = turns[-1]["content"]
+    if len(turns) == 2:
+        dialogue = turns[0]["content"]
+    else:
+        dialogue = "\n\n".join(f"{turn['role'].title()}: {turn['content']}" for turn in turns[:-1])
+    if systems:
+        turns.insert(0, {"role": "system", "content": "\n\n".join(systems)})
+    return "\n\n".join([*systems, dialogue]), answer, turns
+
+
+def _normalize_sft_example(
+    row: Mapping[str, Any], *, direct: bool = False,
+) -> tuple[str, str, list[dict[str, str]]] | None:
     messages = row.get("messages")
     if isinstance(messages, list) and messages:
-        system_parts: list[str] = []
-        user_parts: list[str] = []
-        assistant_parts: list[str] = []
-        for msg in messages:
-            if not isinstance(msg, Mapping):
-                continue
-            role = str(msg.get("role") or "").strip().lower()
-            content = msg.get("content")
-            if not isinstance(content, str) or not content.strip():
-                continue
-            if role == "system":
-                system_parts.append(content.strip())
-            elif role == "user":
-                user_parts.append(content.strip())
-            elif role == "assistant":
-                assistant_parts.append(content.strip())
-        if user_parts and assistant_parts:
-            prompt_text = "\n\n".join([*system_parts, "\n\n".join(user_parts)])
-            return prompt_text, assistant_parts[-1]
+        return _normalize_sft_chat(messages)
 
-    lower_map = {
-        str(k).strip().lower(): v
-        for k, v in row.items()
-        if isinstance(k, str)
-    }
-    inp_val = next((lower_map[k] for k in _INPUT_PAIR_KEYS if isinstance(lower_map.get(k), str) and lower_map[k].strip()), None)
-    out_val = next((lower_map[k] for k in _OUTPUT_PAIR_KEYS if isinstance(lower_map.get(k), str) and lower_map[k].strip()), None)
-    if inp_val is None or out_val is None:
+    # Keep the existing alias precedence of each entry point for ambiguous flat rows.
+    fields = row if direct else {k.strip().lower(): v for k, v in row.items() if isinstance(k, str)}
+    input_keys = ("input", "prompt", "instruction") if direct else _INPUT_PAIR_KEYS
+    output_keys = ("output", "target", "response") if direct else _OUTPUT_PAIR_KEYS
+
+    def first_text(keys: tuple[str, ...]) -> str:
+        for key in keys:
+            value = fields.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return ""
+
+    prompt = first_text(input_keys)
+    output = first_text(output_keys)
+    if not prompt or not output:
         return None
-    context_val = lower_map.get("context")
-    if isinstance(context_val, str) and context_val.strip():
-        inp_text = f"{inp_val.strip()}\n\n{context_val.strip()}"
-    else:
-        inp_text = inp_val.strip()
-    return inp_text, out_val.strip()
+    instruction = first_text(("instruction",))
+    if instruction and first_text(("input",)):
+        prompt = f"{instruction}\n\n{prompt}"
+    context = first_text(("context",))
+    if context:
+        prompt = f"{prompt}\n\n{context}"
+    return prompt, output, [
+        {"role": "user", "content": prompt},
+        {"role": "assistant", "content": output},
+    ]
+
+
+def _extract_sft_pair(row: Mapping[str, Any]) -> tuple[str, str] | None:
+    example = _normalize_sft_example(row)
+    return None if example is None else (example[0], example[1])
 
 
 def _sanitize_dataset_display_name(raw_name: str) -> str:
@@ -776,14 +814,8 @@ def _compute_sft_qa_warnings(
     return warnings
 
 
-def import_sft_pairs_file(
-    workspace: str | Path,
-    source_path: str | Path,
-    *,
-    display_name: str | None = None,
-) -> dict[str, Any]:
-    """Import a .jsonl, .csv, or .tsv SFT pairs file directly into a verified M11 dataset."""
-    ws = Path(workspace)
+def _read_sft_pairs(source_path: str | Path) -> tuple[list[tuple[str, str]], int]:
+    """Read and deduplicate complete examples before creating any workspace artifacts."""
     target = Path(source_path)
     try:
         st = target.lstat()
@@ -800,10 +832,19 @@ def import_sft_pairs_file(
     pairs: list[tuple[str, str]] = []
     seen_pairs: set[tuple[str, str]] = set()
     skipped_count = 0
+    line_number = 0
+
+    def physical_lines(stream: Iterable[str]) -> Iterator[str]:
+        # DictReader.line_num can lag after blank lines or a failed multiline record.
+        nonlocal line_number
+        for line_number, text in enumerate(stream, 1):
+            yield text
+
     try:
         with target.open("r", encoding="utf-8-sig", errors="strict", newline="") as handle:
+            lines = physical_lines(handle)
             if suffix == ".jsonl":
-                for raw_line in handle:
+                for raw_line in lines:
                     line = raw_line.strip()
                     if not line:
                         continue
@@ -823,7 +864,7 @@ def import_sft_pairs_file(
                     seen_pairs.add(pair)
                     pairs.append(pair)
             else:
-                reader = csv.DictReader(handle, delimiter="\t" if suffix == ".tsv" else ",", strict=True)
+                reader = csv.DictReader(lines, delimiter="\t" if suffix == ".tsv" else ",", strict=True)
                 for row in reader:
                     if len(pairs) + skipped_count >= _MAX_SFT_IMPORT_ROWS:
                         raise StudioError("DF616", "SFT source file exceeds maximum row limit")
@@ -836,7 +877,10 @@ def import_sft_pairs_file(
                         continue
                     seen_pairs.add(pair)
                     pairs.append(pair)
-    except (UnicodeDecodeError, json.JSONDecodeError, csv.Error) as exc:
+    except (json.JSONDecodeError, csv.Error) as exc:
+        reason = exc.msg if isinstance(exc, json.JSONDecodeError) else str(exc)
+        raise StudioError("DF617", f"Malformed SFT input file at line {line_number}: {reason}") from None
+    except UnicodeDecodeError as exc:
         raise StudioError("DF617", f"Malformed SFT input file: {exc}") from None
 
     if not pairs:
@@ -844,6 +888,21 @@ def import_sft_pairs_file(
             "DF812",
             "No valid (input, output) pairs found in source file",
         )
+
+    return pairs, skipped_count
+
+
+def import_sft_pairs_file(
+    workspace: str | Path,
+    source_path: str | Path,
+    *,
+    display_name: str | None = None,
+) -> dict[str, Any]:
+    """Import a .jsonl, .csv, or .tsv SFT pairs file directly into a verified M11 dataset."""
+    ws = Path(workspace)
+    target = Path(source_path)
+    pairs, skipped_count = _read_sft_pairs(target)
+    suffix = target.suffix.lower()
 
     from dataforge_workbench.artifacts.local import LocalArtifactStore
     from dataforge_workbench.artifacts.record_ndjson import RecordNDJSONWriter

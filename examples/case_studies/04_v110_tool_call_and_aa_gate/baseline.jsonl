@@ -1,0 +1,7 @@
+{"sample_id":"correct","source_group_id":"oslo","prompt":"Weather in Oslo?","expected_tool_name":"weather","expected_args":{"city":"Oslo"},"output":"{\"name\":\"weather\",\"arguments\":{\"city\":\"Oslo\"}}"}
+{"sample_id":"variant-1","source_group_id":"hue","prompt":"Weather in Huế?","expected_tool_name":"weather","expected_args":{"city":"Huế"},"output":"{\"name\":\"weather\",\"arguments\":{\"city\":\"Hanoi\"}}"}
+{"sample_id":"variant-2","source_group_id":"hue","prompt":"How hot is it in Huế?","expected_tool_name":"weather","expected_args":{"city":"Huế"},"output":"{\"name\":\"weather\",\"arguments\":{\"city\":\"Hanoi\"}}"}
+{"sample_id":"wrong-name","source_group_id":"rome","prompt":"Weather in Rome?","expected_tool_name":"weather","expected_args":{"city":"Rome"},"output":"{\"name\":\"time\",\"arguments\":{\"city\":\"Rome\"}}"}
+{"sample_id":"greeting","source_group_id":"hello","prompt":"Hello!","expect_tool_call":false,"output":"Hello!"}
+{"sample_id":"blank","source_group_id":"lima","prompt":"Weather in Lima?","expected_tool_name":"weather","expected_args":{"city":"Lima"},"output":""}
+{"sample_id":"cut","source_group_id":"paris","prompt":"Weather in Paris?","expected_tool_name":"weather","expected_args":{"city":"Paris"},"output":"{\"name\":\"weather\"","output_status":"incomplete"}

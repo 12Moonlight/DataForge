@@ -310,7 +310,7 @@ def test_eval_legacy_rules_ignore_speech_expectation_metadata(head_eval_id, head
     metadata_row = {**row, "expected_wer": "baseline metric metadata", "expected_cer": {"source": "legacy"}}
     for sample, eval_id in ((row, head_eval_id), (metadata_row, head_metadata_id)):
         result = _grade(rules, sample)
-        # HEAD 736d399 output with the generated timestamp supplied by this run.
+        # HEAD 736d399 output (plus additive DF-075 status counts) with the generated timestamp supplied by this run.
         expected = {
             "eval_id": eval_id,
             "suite_name": "Speech suite",
@@ -331,9 +331,17 @@ def test_eval_legacy_rules_ignore_speech_expectation_metadata(head_eval_id, head
                 "rule_scores": [{
                     "rule_id": "legacy", "kind": kind, "passed": True, "score": 1.0, "weight": 1.0, "reason": reason,
                 }],
+                "output_status": "completed",
             }],
             "created_at": result.created_at,
             "artifact_path": "",
+            "expected_count": 1,
+            "completed_count": 1,
+            "empty_output_count": 0,
+            "missing_count": 0,
+            "incomplete_count": 0,
+            "duplicate_count": 0,
+            "duplicate_sample_ids": [],
         }
         assert json.dumps(result.to_dict()).encode("utf-8") == json.dumps(expected).encode("utf-8")
     assert "lowercase" not in EvalRubricRule.from_dict(rules[0]).to_dict()

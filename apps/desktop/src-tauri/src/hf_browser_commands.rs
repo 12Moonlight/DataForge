@@ -129,11 +129,83 @@ pub(super) async fn hf_model_tree(
     workbench_cli_request(app, preferences, move |workspace| command.args(workspace)).await
 }
 
+enum LibraryTask {
+    Import(std::path::PathBuf),
+    Verify(String),
+}
+
+impl LibraryTask {
+    fn args(self, workspace: &Path) -> Result<[String; 4], DesktopDiagnostic> {
+        let (mode, value) = match self {
+            Self::Import(path) if path.is_absolute() => (
+                "import",
+                path.into_os_string()
+                    .into_string()
+                    .map_err(|_| DesktopDiagnostic::new("DF618"))?,
+            ),
+            Self::Verify(id) => {
+                validate_hex(&id, 64)?;
+                ("verify", id)
+            }
+            _ => return Err(DesktopDiagnostic::new("DF618")),
+        };
+        let root = workspace
+            .to_str()
+            .ok_or_else(|| DesktopDiagnostic::new("DF618"))?;
+        validate_cli_value(root)?;
+        validate_cli_value(&value)?;
+        Ok(["--gguf-library".into(), mode.into(), root.into(), value])
+    }
+}
+
+// No public CLI change or PATH fallback. Only the app's own sidecar may handle the picker.
+async fn library_request(
+    app: tauri::AppHandle,
+    preferences: Preferences<'_>,
+    task: LibraryTask,
+) -> Result<Value, DesktopDiagnostic> {
+    let snapshot = preferences
+        .inner()
+        .lock()
+        .map_err(|_| DesktopDiagnostic::new("DF629"))?
+        .clone();
+    let sidecar = super::resource_sidecar_path(&app)?;
+    super::spawn_ipc(move || {
+        let workspace = super::workspace_prefs::workspace_identity(&snapshot)?.path;
+        let mut command = std::process::Command::new(sidecar);
+        command.env_clear().args(task.args(&workspace)?);
+        for name in [
+            "SYSTEMROOT",
+            "WINDIR",
+            "HOME",
+            "USERPROFILE",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "LANG",
+        ] {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        super::impact_commands::run_workbench_cli_with_timeout(
+            command,
+            "",
+            std::time::Duration::from_secs(120),
+        )
+    })
+    .await
+}
+
 #[tauri::command]
 pub(super) async fn hf_downloads_list(
     app: tauri::AppHandle,
     preferences: Preferences<'_>,
+    verify_gguf: Option<String>,
 ) -> Result<Value, DesktopDiagnostic> {
+    if let Some(id) = verify_gguf {
+        return library_request(app, preferences, LibraryTask::Verify(id)).await;
+    }
     workbench_cli_request(app, preferences, move |workspace| {
         HfCommand::Downloads.args(workspace)
     })
@@ -152,6 +224,35 @@ pub(super) async fn hf_download_cancel(
         cleanup_partial,
     };
     workbench_cli_request(app, preferences, move |workspace| command.args(workspace)).await
+}
+
+/// Paths originate in the native picker, never from arbitrary WebView parameters.
+#[tauri::command]
+pub(super) async fn hf_import_gguf(
+    app: tauri::AppHandle,
+    preferences: Preferences<'_>,
+) -> Result<Option<Value>, DesktopDiagnostic> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    app.dialog()
+        .file()
+        .set_title("Import a local GGUF")
+        .add_filter("GGUF", &["gguf"])
+        .pick_file(move |selection| {
+            let _ = sender.blocking_send(selection);
+        });
+    let choice = receiver
+        .recv()
+        .await
+        .ok_or_else(|| DesktopDiagnostic::new("DF103"))?;
+    let Some(file) = choice else { return Ok(None) };
+    let path = file
+        .into_path()
+        .map_err(|_| DesktopDiagnostic::new("DF618"))?;
+    library_request(app, preferences, LibraryTask::Import(path))
+        .await
+        .map(Some)
 }
 
 #[cfg(test)]
@@ -196,6 +297,22 @@ mod tests {
             };
             assert_eq!(command.args(&workspace).unwrap_err().code, "DF618");
         }
+    }
+
+    #[test]
+    fn library_worker_rejects_path_instead_of_id_and_relative_import() {
+        let root = std::env::temp_dir();
+        let id = "b".repeat(64);
+        assert!(LibraryTask::Import("model.gguf".into())
+            .args(&root)
+            .is_err());
+        assert!(LibraryTask::Verify("../model.gguf".into())
+            .args(&root)
+            .is_err());
+        assert_eq!(
+            LibraryTask::Verify(id.clone()).args(&root).unwrap(),
+            ["--gguf-library", "verify", root.to_str().unwrap(), &id]
+        );
     }
 
     #[test]

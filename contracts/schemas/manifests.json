@@ -41,6 +41,10 @@
       "not_contains",
       "regex",
       "token_overlap",
+      "tool_call_abstain_correct",
+      "tool_call_args_match",
+      "tool_call_json_valid",
+      "tool_call_name_match",
       "word_count"
     ],
     "gate_exit_codes": {

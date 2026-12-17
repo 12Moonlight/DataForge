@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
@@ -39,7 +40,21 @@ from .speech_normalization import SPEECH_NORMALIZATION_PROFILES
 
 _SPEECH_RULE_METRICS: dict[str, _SpeechMetric] = {"max_wer": "wer", "max_cer": "cer"}
 _SPEECH_MAX_UNITS = {"wer": _MAX_WORDS, "cer": _MAX_TEXT_CHARS}
+EvalOutputStatus = Literal["completed", "empty_output", "missing", "incomplete"]
+EVAL_OUTPUT_STATUSES = frozenset({"completed", "empty_output", "missing", "incomplete"})
+_INCOMPLETE_OUTPUT_STATUSES = frozenset({"missing", "incomplete"})
+_TOOL_RATES = {
+    "tool_call_json_valid": "json_valid_rate",
+    "tool_call_abstain_correct": "abstain_rate",
+    "tool_call_name_match": "name_match_rate",
+    "tool_call_args_match": "args_match_rate",
+}
+TOOL_EXPECTATION_FIELDS = (
+    "expect_tool_call", "expected_tool_name", "tool_name", "aliases", "expected_args",
+    "allowed_values", "conditions", "tool_call_expectation",
+)
 EVAL_RUBRIC_RULE_KINDS = frozenset({
+    *_TOOL_RATES,
     "exact_match", "contains", "not_contains", "regex", "json_valid",
     "json_keys_present", "json_schema", "min_length", "max_length", "token_overlap", "word_count", *_SPEECH_RULE_METRICS,
 })
@@ -317,6 +332,7 @@ class EvalSampleScore(_EvalContract):
     rule_scores: tuple[dict[str, Any], ...] = ()
     speech_expectations: dict[str, Any] | None = None
     reference_missing: bool | None = None
+    output_status: EvalOutputStatus | None = None
 
     def __post_init__(self) -> None:
         require_text(self.sample_id, "sample_id", max_chars=128)
@@ -325,8 +341,15 @@ class EvalSampleScore(_EvalContract):
         _text(self.reference, "reference", optional=True)
         if self.reference_missing is not None and (self.reference_missing is not True or self.reference != ""):
             raise _invalid("reference_missing")
+        if self.output_status is not None:
+            if not isinstance(self.output_status, str) or self.output_status not in EVAL_OUTPUT_STATUSES:
+                raise _invalid("output_status")
+            if self.output_status == "empty_output" and self.output != "":
+                raise _invalid("output_status")
         _number(self.score, "score", 0, 100)
         if not isinstance(self.passed, bool):
+            raise _invalid("passed")
+        if self.output_status in _INCOMPLETE_OUTPUT_STATUSES and self.passed:
             raise _invalid("passed")
         _items(self.rule_scores, "rule_scores", dict, maximum=MAX_RULES)
         for detail in self.rule_scores:
@@ -345,7 +368,7 @@ class EvalSampleScore(_EvalContract):
 
     def to_dict(self) -> dict[str, Any]:
         data = super().to_dict()
-        for name in ("speech_expectations", "reference_missing"):
+        for name in ("speech_expectations", "reference_missing", "output_status"):
             if data[name] is None:
                 del data[name]
         return data
@@ -364,6 +387,7 @@ class EvalSuiteRequest(_EvalContract):
     samples: tuple[dict[str, Any], ...] = ()
     execution_mode: str | None = None
     runtime_spec: str | None = None
+    expected_sample_ids: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         require_text(self.suite_name, "suite_name", max_chars=256)
@@ -374,6 +398,12 @@ class EvalSuiteRequest(_EvalContract):
         if self.adapter_path is not None:
             validate_eval_adapter_path(self.adapter_path)
         _items(self.samples, "samples", dict, maximum=MAX_SAMPLES)
+        if self.expected_sample_ids is not None:
+            _items(self.expected_sample_ids, "expected_sample_ids", str, minimum=1, maximum=MAX_SAMPLES)
+            for sample_id in self.expected_sample_ids:
+                require_text(sample_id, "expected_sample_ids", max_chars=128)
+            if len({sample_id.strip() for sample_id in self.expected_sample_ids}) != len(self.expected_sample_ids):
+                raise _invalid("expected_sample_ids")
         if not (self.samples or self.run_id or self.adapter_path):
             raise _invalid("samples, run_id or adapter_path")
         if self.execution_mode is not None and self.execution_mode not in VALID_EXECUTION_MODES:
@@ -382,7 +412,10 @@ class EvalSuiteRequest(_EvalContract):
             require_text(self.runtime_spec, "runtime_spec", max_chars=128)
 
     def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "rubric": self.rubric.to_dict()}
+        data = {**super().to_dict(), "rubric": self.rubric.to_dict()}
+        if data.get("expected_sample_ids") is None:
+            data.pop("expected_sample_ids", None)
+        return data
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> Self:
@@ -391,7 +424,7 @@ class EvalSuiteRequest(_EvalContract):
         rubric = raw.get("rubric")
         if not isinstance(rubric, EvalRubricSpec):
             rubric = EvalRubricSpec.from_dict(rubric)
-        return cls._from_dict({**raw, "rubric": rubric}, samples=None)
+        return cls._from_dict({**raw, "rubric": rubric}, samples=None, expected_sample_ids=None)
 
 
 @dataclass(frozen=True)
@@ -411,8 +444,23 @@ class EvalSuiteResult(_EvalContract):
     speech_metrics: dict[str, Any] | None = None
     rubric_digest: str | None = None
     provenance: dict[str, Any] | None = None
+    expected_count: int | None = None
+    completed_count: int | None = None
+    empty_output_count: int | None = None
+    missing_count: int | None = None
+    incomplete_count: int | None = None
+    duplicate_count: int | None = None
+    duplicate_sample_ids: tuple[str, ...] | None = None
+    tool_call_breakdown: dict[str, float] | None = None
 
     def __post_init__(self) -> None:
+        if self.tool_call_breakdown is not None:
+            if not isinstance(self.tool_call_breakdown, dict):
+                raise _invalid("tool_call_breakdown")
+            for key, value in self.tool_call_breakdown.items():
+                if key not in _TOOL_RATES.values():
+                    raise _invalid("tool_call_breakdown")
+                _number(value, key, 0, 1)
         for name in ("eval_id", "suite_name", "rubric_id", "created_at"):
             require_text(getattr(self, name), name, max_chars=256)
         if self.run_id is not None:
@@ -429,6 +477,34 @@ class EvalSuiteResult(_EvalContract):
             or self.passed_count != sum(sample.passed for sample in self.samples)
         ):
             raise _invalid("sample_count or passed_count")
+        for count_name in (
+            "expected_count",
+            "completed_count",
+            "empty_output_count",
+            "missing_count",
+            "incomplete_count",
+            "duplicate_count",
+        ):
+            count_val = getattr(self, count_name)
+            if count_val is not None and (type(count_val) is not int or count_val < 0):
+                raise _invalid(count_name)
+        if self.expected_count is not None and self.expected_count < self.sample_count:
+            raise _invalid("expected_count")
+        status_counts = (
+            self.completed_count,
+            self.empty_output_count,
+            self.missing_count,
+            self.incomplete_count,
+        )
+        if (
+            all(val is not None for val in status_counts)
+            and sum(val for val in status_counts if val is not None) != self.sample_count
+        ):
+            raise _invalid("output_status counts")
+        if self.duplicate_sample_ids is not None:
+            _items(self.duplicate_sample_ids, "duplicate_sample_ids", str, maximum=MAX_SAMPLES)
+            for sample_id in self.duplicate_sample_ids:
+                require_text(sample_id, "duplicate_sample_ids", max_chars=128)
         _text(self.artifact_path, "artifact_path", optional=True)
         if self.speech_metrics is not None:
             _validate_speech_metrics(self.speech_metrics, sample_count=self.sample_count)
@@ -444,14 +520,26 @@ class EvalSuiteResult(_EvalContract):
 
     def to_dict(self) -> dict[str, Any]:
         data = {**super().to_dict(), "samples": [sample.to_dict() for sample in self.samples]}
-        for optional_key in ("speech_metrics", "rubric_digest", "provenance"):
+        for optional_key in (
+            "speech_metrics",
+            "tool_call_breakdown",
+            "rubric_digest",
+            "provenance",
+            "expected_count",
+            "completed_count",
+            "empty_output_count",
+            "missing_count",
+            "incomplete_count",
+            "duplicate_count",
+            "duplicate_sample_ids",
+        ):
             if getattr(self, optional_key) is None:
                 del data[optional_key]
         return data
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> Self:
-        return cls._from_dict(raw, samples=EvalSampleScore)
+        return cls._from_dict(raw, samples=EvalSampleScore, duplicate_sample_ids=None)
 
 
 @dataclass(frozen=True)
@@ -725,7 +813,7 @@ def _matches_schema(value: Any, schema: dict[str, Any], budget: SchemaWorkBudget
     """The supported JSON Schema constraints are binary and apply by value type."""
     if budget is not None:
         budget.charge(1)
-    numeric = type(value) in (int, Decimal)
+    numeric = type(value) in (int, float, Decimal)
     kind = schema.get("type")
     matches_type = {
         "object": isinstance(value, dict),
@@ -811,6 +899,168 @@ def _word_count_range(rule: EvalRubricRule) -> tuple[int, int]:
     return minimum, maximum
 
 
+def _finite_json_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("Non-finite JSON number")
+    return value
+
+
+def decode_eval_json(value: str | bytes | bytearray) -> Any:
+    """Decode strict JSON with native numeric types for saved runs, CLI inputs and tool calls."""
+    return json.loads(
+        value, parse_constant=_reject_json_constant, object_pairs_hook=_unique_json_object,
+        parse_float=_finite_json_float,
+    )
+
+
+@dataclass(frozen=True)
+class _ToolOutput:
+    emitted: bool
+    calls: tuple[tuple[str, dict[str, Any]], ...] = ()
+
+
+def _parse_tools(text: str) -> _ToolOutput:
+    try:
+        root = decode_eval_json(text)
+    except (ValueError, RecursionError):
+        return _ToolOutput(False)
+    wrapped = isinstance(root, dict) and "tool_calls" in root
+    payload = root["tool_calls"] if wrapped else root
+    if payload is None or payload == []:
+        return _ToolOutput(False)
+    items = payload if isinstance(payload, list) else [payload]
+    # A malformed attempted call must not earn abstention credit.
+    emitted = wrapped or any(
+        isinstance(item, dict) and ("function" in item or "tool" in item or "tool_name" in item
+                                    or ("name" in item and ("arguments" in item or "args" in item)))
+        for item in items
+    )
+    calls = []
+    for item in items:
+        if not isinstance(item, dict):
+            return _ToolOutput(emitted)
+        fn = item["function"] if isinstance(item.get("function"), dict) else item
+        name_keys = [key for key in ("name", "tool", "tool_name", "function") if key in fn]
+        arg_keys = [key for key in ("arguments", "args") if key in fn]
+        if len(name_keys) != 1 or len(arg_keys) != 1:
+            return _ToolOutput(emitted)
+        name = fn[name_keys[0]]
+        args = fn[arg_keys[0]]
+        if isinstance(args, str):
+            try:
+                args = decode_eval_json(args)
+            except (ValueError, RecursionError):
+                return _ToolOutput(emitted)
+        if not isinstance(name, str) or not name.strip() or not isinstance(args, dict):
+            return _ToolOutput(emitted)
+        calls.append((name, args))
+    return _ToolOutput(True, tuple(calls))
+
+
+def _value_failure(actual: Any, expected: Any, budget: SchemaWorkBudget) -> str:
+    budget.charge()
+    if type(actual) is not type(expected):
+        return "type_mismatch"
+    if isinstance(actual, dict):
+        if expected.keys() - actual.keys():
+            return "missing_arg"
+        if actual.keys() - expected.keys():
+            return "unexpected_arg"
+        pairs = ((actual[key], value) for key, value in expected.items())
+    elif isinstance(actual, list):
+        if len(actual) != len(expected):
+            return "wrong_value"
+        pairs = zip(actual, expected)
+    else:
+        if isinstance(actual, str):
+            actual = unicodedata.normalize("NFC", actual.strip())
+            expected = unicodedata.normalize("NFC", expected.strip())
+        return "" if actual == expected else "wrong_value"
+    for left, right in pairs:
+        failure = _value_failure(left, right, budget)
+        if failure:
+            return failure
+    return ""
+
+
+def _args_failure(args: dict[str, Any], spec: dict[str, Any], budget: SchemaWorkBudget) -> str:
+    expected = spec.get("expected_args", {})
+    allowed = spec.get("allowed_values", {})
+    conditions = spec.get("conditions", {})
+    if not all(isinstance(field, dict) for field in (expected, allowed, conditions)):
+        raise _invalid("tool argument expectations")
+    keys = expected.keys() | allowed.keys() | conditions.keys()
+    if not keys and "expected_args" not in spec:
+        return "missing_expectation"
+    if keys - args.keys():
+        return "missing_arg"
+    if args.keys() - keys:
+        return "unexpected_arg"
+    for key, value in args.items():
+        if key in expected and type(value) is not type(expected[key]):
+            return "type_mismatch"
+        if key in allowed:
+            choices = allowed[key]
+            if not isinstance(choices, list) or not choices:
+                raise _invalid("allowed_values")
+            failures = {_value_failure(value, choice, budget) for choice in choices}
+            if "" not in failures:
+                return "type_mismatch" if failures == {"type_mismatch"} else "wrong_value"
+        elif key in expected:
+            failure = _value_failure(value, expected[key], budget)
+            if failure:
+                return failure
+        if key in conditions:
+            condition = conditions[key]
+            _check_schema(condition)
+            if not _matches_schema(value, condition, budget):
+                return "type_mismatch" if not _matches_schema(value, {"type": condition.get("type")}) else "wrong_value"
+    return ""
+
+
+def _tool_spec(rule: EvalRubricRule, row: dict[str, Any]) -> dict[str, Any]:
+    # Rule schema supplies defaults. Per-sample expectations take precedence.
+    nested = row.get("tool_call_expectation", {})
+    if not isinstance(nested, dict):
+        raise _invalid("tool_call_expectation")
+    spec = dict(rule.schema or {})
+    for source in (row, nested):
+        spec.update({k: source[k] for k in TOOL_EXPECTATION_FIELDS if k in source})
+        if "tool_name" in source and "expected_tool_name" not in source:
+            spec["expected_tool_name"] = source["tool_name"]
+    expected = spec.get("expect_tool_call", True)
+    if type(expected) is not bool:
+        raise _invalid("expect_tool_call")
+    return spec
+
+
+def _tool_failure(rule: EvalRubricRule, output: _ToolOutput, spec: dict[str, Any], budget: SchemaWorkBudget) -> str:
+    if rule.kind == "tool_call_abstain_correct":
+        expected = spec.get("expect_tool_call", True)
+        if output.emitted == expected:
+            return ""
+        return "missing_tool_call" if expected else "unexpected_tool_call"
+    if not output.calls:
+        return "invalid_tool_call"
+    if rule.kind == "tool_call_json_valid":
+        return ""
+    if rule.kind == "tool_call_name_match":
+        name = spec.get("expected_tool_name", spec.get("tool_name", rule.target))
+        aliases = spec.get("aliases", [])
+        if not isinstance(name, str) or not name.strip():
+            return "missing_expectation"
+        if not isinstance(aliases, list) or not all(isinstance(alias, str) for alias in aliases):
+            raise _invalid("aliases")
+        names = {name, *aliases}
+        return "" if all(actual in names for actual, _ in output.calls) else "wrong_tool_name"
+    for _, args in output.calls:
+        failure = _args_failure(args, spec, budget)
+        if failure:
+            return failure
+    return ""
+
+
 def _grade_rule(
     rule: EvalRubricRule,
     sample: EvalSampleScore,
@@ -872,8 +1122,30 @@ def _grade_rule(
 
 
 def _sample_from_input(sample: dict[str, Any], index: int, *, speech: bool) -> EvalSampleScore:
-    if not isinstance(sample.get("output"), str):
-        raise _invalid("sample output")
+    raw_status = sample.get("output_status")
+    if raw_status is not None and (not isinstance(raw_status, str) or raw_status not in EVAL_OUTPUT_STATUSES):
+        raise _invalid("output_status")
+    raw_output = sample.get("output")
+    if raw_status in _INCOMPLETE_OUTPUT_STATUSES:
+        if raw_output is None:
+            output_text = ""
+        elif isinstance(raw_output, str):
+            output_text = raw_output
+        else:
+            raise _invalid("sample output")
+    else:
+        if not isinstance(raw_output, str):
+            raise _invalid("sample output")
+        output_text = raw_output
+    if raw_status == "empty_output" and output_text != "":
+        raise _invalid("output_status")
+    output_status: EvalOutputStatus
+    if raw_status is None:
+        output_status = "empty_output" if output_text == "" else "completed"
+    elif raw_status == "completed" and output_text == "":
+        output_status = "empty_output"
+    else:
+        output_status = raw_status  # type: ignore[assignment]
     fallback = f"sample-{index}"
     prompt = ""
     for field_name in ("prompt", "input"):
@@ -889,9 +1161,10 @@ def _sample_from_input(sample: dict[str, Any], index: int, *, speech: bool) -> E
     return EvalSampleScore(
         sample_id=sample.get("sample_id", fallback),
         prompt=prompt or fallback,
-        output=sample["output"],
+        output=output_text,
         reference="" if reference_missing else reference,
         reference_missing=reference_missing,
+        output_status=output_status,
     )
 
 
@@ -923,6 +1196,8 @@ def _speech_suite(
     expected: dict[int, dict[_SpeechMetric, float]] = {}
     enabled_metrics = tuple(dict.fromkeys(rule_metrics.values()))
     for index, row in enumerate(rows):
+        if samples[index].output_status in _INCOMPLETE_OUTPUT_STATUSES:
+            continue
         for metric in enabled_metrics:
             name = f"expected_{metric}"
             if name in row:
@@ -944,6 +1219,8 @@ def _speech_suite(
         report_metrics = group_metrics.copy()
         measured = {}
         for index, sample in enumerate(samples):
+            if sample.output_status in _INCOMPLETE_OUTPUT_STATUSES:
+                continue
             if target is None and sample.reference_missing:
                 continue
             reference = sample.reference if target is None else target
@@ -996,12 +1273,57 @@ def grade_rubric_suite(
     agree. Otherwise each group reports its own corpus and rule IDs. Inline
     expected_wer/expected_cer values for enabled metrics are per-sample maximums
     reported separately from the weighted rubric score.
+
+    Tool rules read expect_tool_call (default true), expected_tool_name, aliases,
+    expected_args, allowed_values and conditions from rule.schema or the sample.
+    Allowed lists replace exact values for their keys. Conditions are per-key
+    JSON Schema constraints. Every call in an array must satisfy the same rule.
+    Rates count applicable checks, including missing and incomplete responses.
     """
     rules = request.rubric.rules
     rule_metrics = {rule.rule_id: _SPEECH_RULE_METRICS[rule.kind] for rule in rules if rule.kind in _SPEECH_RULE_METRICS}
-    samples = tuple(
-        _sample_from_input(sample, index, speech=bool(rule_metrics)) for index, sample in enumerate(request.samples, 1)
+    submitted_rows = request.samples
+    submitted_samples = tuple(
+        _sample_from_input(sample, index, speech=bool(rule_metrics)) for index, sample in enumerate(submitted_rows, 1)
     )
+    seen_ids: set[str] = set()
+    duplicate_ids: list[str] = []
+    duplicate_count = 0
+    deduped_rows: list[dict[str, Any]] = []
+    deduped_samples: list[EvalSampleScore] = []
+    for row, sample in zip(submitted_rows, submitted_samples):
+        if sample.sample_id in seen_ids:
+            duplicate_count += 1
+            if sample.sample_id not in duplicate_ids:
+                duplicate_ids.append(sample.sample_id)
+            if request.expected_sample_ids is not None:
+                continue
+        else:
+            seen_ids.add(sample.sample_id)
+        deduped_rows.append(row)
+        deduped_samples.append(sample)
+    if request.expected_sample_ids is not None:
+        for expected_id in request.expected_sample_ids:
+            if expected_id not in seen_ids:
+                seen_ids.add(expected_id)
+                deduped_rows.append({
+                    "sample_id": expected_id,
+                    "prompt": expected_id,
+                    "output": "",
+                    "output_status": "missing",
+                })
+                deduped_samples.append(EvalSampleScore(
+                    sample_id=expected_id,
+                    prompt=expected_id,
+                    output="",
+                    reference="",
+                    reference_missing=True if rule_metrics else None,
+                    output_status="missing",
+                ))
+        if len(deduped_samples) > MAX_SAMPLES:
+            raise _invalid("samples")
+    active_rows = tuple(deduped_rows)
+    samples = tuple(deduped_samples)
     longest_output = max((len(sample.output) for sample in samples), default=0)
     regex_rule_count = sum(rule.kind == "regex" for rule in rules)
     per_eval_cap = max(25_000, _MAX_SUITE_REGEX_WORK // max(1, len(samples) * regex_rule_count))
@@ -1026,21 +1348,58 @@ def grade_rubric_suite(
         eval_id = stable_digest("eval", request.to_dict())
     except (TypeError, ValueError, RecursionError):
         raise _invalid("request JSON") from None
-    speech_scores, expectation_results, speech_metrics = _speech_suite(request.samples, samples, rules, rule_metrics)
+    speech_scores, expectation_results, speech_metrics = _speech_suite(active_rows, samples, rules, rule_metrics)
+    tool_kinds = {rule.kind for rule in rules if rule.kind in _TOOL_RATES}
     need_json = any(rule.kind in {"json_valid", "json_schema", "json_keys_present"} for rule in rules)
     active_schema_budget = schema_budget if schema_budget is not None else SchemaWorkBudget()
     scale = max(rule.weight for rule in rules) or 1.0
     weights = [rule.weight / scale for rule in rules]
-    total_weight = math.fsum(weights)
     scored = []
     for index, sample in enumerate(samples):
+        if sample.output_status in _INCOMPLETE_OUTPUT_STATUSES:
+            incomplete_reason = (
+                "Output missing: sample did not produce a completion"
+                if sample.output_status == "missing"
+                else "Output incomplete: response was truncated before completion"
+            )
+            details = [
+                {
+                    "rule_id": rule.rule_id, "kind": rule.kind, "passed": False,
+                    "score": 0.0, "weight": rule.weight, "reason": incomplete_reason,
+                }
+                for rule in rules
+            ]
+            scored.append(EvalSampleScore(
+                sample_id=sample.sample_id, prompt=sample.prompt, output=sample.output,
+                reference=sample.reference, score=0.0, passed=False,
+                rule_scores=tuple(details),
+                speech_expectations=None,
+                reference_missing=sample.reference_missing,
+                output_status=sample.output_status,
+            ))
+            continue
         active_schema_budget.begin_sample()
+        tools = _parse_tools(sample.output) if tool_kinds else None
         parsed_json = _strict_json(sample.output) if need_json else (False, None)
         details = []
-        for rule in rules:
+        specs = {rule.rule_id: _tool_spec(rule, active_rows[index]) for rule in rules if rule.kind in tool_kinds}
+        # In a mixed suite only the decision layer applies to expected abstentions.
+        # Missing and truncated samples above still fail every configured layer.
+        abstain = any(rule.kind == "tool_call_abstain_correct" and not specs[rule.rule_id].get("expect_tool_call", True)
+                      for rule in rules)
+        active_weights = []
+        for rule, weight in zip(rules, weights):
+            if abstain and rule.kind in tool_kinds and rule.kind != "tool_call_abstain_correct":
+                continue
+            active_weights.append(weight)
             metric = rule_metrics.get(rule.rule_id)
             observed = {}
-            if metric is None:
+            if rule.kind in tool_kinds:
+                assert tools is not None
+                failure = _tool_failure(rule, tools, specs[rule.rule_id], active_schema_budget)
+                passed = not failure
+                score, reason = float(passed), failure or "passed"
+            elif metric is None:
                 score, passed, reason = _grade_rule(
                     rule, sample, operands.get(rule.rule_id), parsed_json, active_schema_budget,
                 )
@@ -1057,20 +1416,37 @@ def grade_rubric_suite(
                 "rule_id": rule.rule_id, "kind": rule.kind, "passed": passed,
                 "score": score, "weight": rule.weight, "reason": reason, **observed,
             })
-        weighted_score = math.fsum(item["score"] * weight for item, weight in zip(details, weights))
-        score = 100 * (weighted_score / total_weight) if total_weight else 0.0
+        weighted_score = math.fsum(item["score"] * weight for item, weight in zip(details, active_weights))
+        denominator = math.fsum(active_weights)
+        score = 100 * (weighted_score / denominator) if denominator else 0.0
         scored.append(EvalSampleScore(
             sample_id=sample.sample_id, prompt=sample.prompt, output=sample.output,
             reference=sample.reference, score=score, passed=score >= request.rubric.pass_threshold,
             rule_scores=tuple(details),
             speech_expectations=expectation_results.get(index),
             reference_missing=sample.reference_missing,
+            output_status=sample.output_status,
         ))
+    breakdown = {}
+    for kind, rate in _TOOL_RATES.items():
+        if kind in tool_kinds:
+            checks = [item["passed"] for sample in scored for item in sample.rule_scores if item["kind"] == kind]
+            if checks:
+                breakdown[rate] = round(sum(checks) / len(checks), 4)
     passed_count = sum(sample.passed for sample in scored)
+    expected_count = max(len(request.expected_sample_ids), len(scored)) if request.expected_sample_ids is not None else len(scored)
+    completed_count = sum(sample.output_status == "completed" for sample in scored)
+    empty_output_count = sum(sample.output_status == "empty_output" for sample in scored)
+    missing_count = sum(sample.output_status == "missing" for sample in scored)
+    incomplete_count = sum(sample.output_status == "incomplete" for sample in scored)
     rubric_digest_val: str | None = None
     provenance_val: dict[str, Any] | None = None
     if include_provenance:
-        provenance_val = compute_eval_provenance(request.rubric.to_dict(), request.samples, speech_metrics)
+        provenance_rows = tuple(
+            {**row, "output_status": sample.output_status} if sample.output_status in _INCOMPLETE_OUTPUT_STATUSES else row
+            for row, sample in zip(active_rows, scored)
+        )
+        provenance_val = compute_eval_provenance(request.rubric.to_dict(), provenance_rows, speech_metrics)
         rubric_digest_val = compute_rubric_digest(request.rubric.to_dict())
     return EvalSuiteResult(
         eval_id=eval_id,
@@ -1078,14 +1454,22 @@ def grade_rubric_suite(
         rubric_id=request.rubric.rubric_id,
         run_id=request.run_id,
         adapter_path=request.adapter_path,
-        overall_score=round(math.fsum(sample.score for sample in scored) / len(scored), 2) if scored else 0.0,
-        pass_rate=round(passed_count / len(scored), 4) if scored else 0.0,
+        overall_score=round(math.fsum(sample.score for sample in scored) / expected_count, 2) if expected_count else 0.0,
+        pass_rate=round(passed_count / expected_count, 4) if expected_count else 0.0,
         sample_count=len(scored),
         passed_count=passed_count,
         samples=tuple(scored),
         speech_metrics=speech_metrics,
+        tool_call_breakdown=breakdown or None,
         rubric_digest=rubric_digest_val,
         provenance=provenance_val,
+        expected_count=expected_count,
+        completed_count=completed_count,
+        empty_output_count=empty_output_count,
+        missing_count=missing_count,
+        incomplete_count=incomplete_count,
+        duplicate_count=duplicate_count,
+        duplicate_sample_ids=tuple(duplicate_ids),
     )
 
 

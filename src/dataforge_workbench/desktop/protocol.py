@@ -266,7 +266,7 @@ _OPTIONAL_PAYLOAD_KEYS: dict[str, frozenset[str]] = {
     "studio.eval.results.list": frozenset({"limit", "run_id"}),
     "studio.recipes.list": frozenset(),
     "studio.estimate_vram": frozenset({
-        "target_family", "batch_size", "max_seq_length", "lora_r", "quantization_mode",
+        "objective", "target_family", "batch_size", "max_seq_length", "lora_r", "quantization_mode",
         "gradient_checkpointing", "available_vram_gb", "pro_config", "max_pixels", "known_model_params_b",
     }),
     "studio.export_training_preset": frozenset({
@@ -861,6 +861,8 @@ def parse_request(payload: bytes) -> DesktopRequest:
         if key == "confirmation" and method == "plugin.trust_revision" and item != "TRUST_EXACT_PLUGIN_REVISION":
             raise ProtocolFault("DF618")
         if key == "confirmation" and method == "plugin.remove" and item != "REMOVE_PLUGIN_RUNTIME_ONLY":
+            raise ProtocolFault("DF618")
+        if method == "studio.estimate_vram" and key == "objective" and item not in ("sft", "dpo", "orpo"):
             raise ProtocolFault("DF618")
         if method.startswith("studio."):
             if key == "execution_mode" and item and item not in {"colab_api", "notebook_fallback", "local", "local_mlx", "ssh_remote"}:

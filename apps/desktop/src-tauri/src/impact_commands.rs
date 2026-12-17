@@ -229,7 +229,7 @@ pub(super) fn run_workbench_cli(
     run_workbench_cli_with_timeout(command, output_mode, WORKBENCH_CLI_TIMEOUT)
 }
 
-fn run_workbench_cli_with_timeout(
+pub(super) fn run_workbench_cli_with_timeout(
     mut command: Command,
     output_mode: &str,
     timeout: Duration,

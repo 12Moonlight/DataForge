@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -1107,6 +1108,37 @@ def test_steering_fallback_diagnostics_and_failed_run_persistence(tmp_path: Path
     assert "ya29.secret-test-fallback" not in json.dumps(failed_runs[0])
 
 
+def _stage2_async_failure_hint(error: str | None, events: tuple[dict[str, Any], ...]) -> str:
+    """Summarize a persisted error without logging any error or event payload."""
+    code = "not-recorded" if not error else "unclassified"
+    if error:
+        os_match = re.match(r"\A\[(WinError|Errno) ([0-9]{1,5})\](?=\s|$)", error)
+        studio_match = re.match(r"\A(DF[0-9]{3})(?=[:\s]|$)", error)
+        if os_match:
+            code = f"{os_match[1].lower()}={int(os_match[2])}"
+        elif studio_match:
+            code = studio_match[1]
+    stages = ("train_step", "training_completed")
+    last = next((name for ev in reversed(events) for name in stages if ev.get("stage") == name), "none")
+    return f"async finetune error hint: {code}; last training stage: {last}"
+
+
+def test_stage2_async_failure_hint_reports_only_safe_codes_and_stages() -> None:
+    text = "path-and-secret-must-not-be-printed"
+    events = ({"stage": "train_step", "message": text}, {"stage": text})
+    cases = (
+        (f"[WinError 32] {text}", "winerror=32"),
+        (f"[Errno 13] {text}", "errno=13"),
+        (f"DF618: {text}", "DF618"),
+        (f"{text} [WinError 32]", "unclassified"),
+        (None, "not-recorded"),
+    )
+    for error, code in cases:
+        assert _stage2_async_failure_hint(error, events) == (
+            f"async finetune error hint: {code}; last training stage: train_step"
+        )
+
+
 def test_stage2_model_export_batch_eval_telemetry_and_protocol(tmp_path: Path) -> None:
     import time
     import zipfile
@@ -1139,7 +1171,7 @@ def test_stage2_model_export_batch_eval_telemetry_and_protocol(tmp_path: Path) -
     }
     small_gguf = b"GGUF_BYTES"
     small_gguf_sha = hashlib.sha256(small_gguf).hexdigest()
-    large_gguf = (b"\xab\xcd\xef\x01" * 2_400_000) + b"END"
+    large_gguf = b"GGUF" + (b"\xab\xcd\xef\x01" * 2_399_999) + b"END"
     large_gguf_sha = hashlib.sha256(large_gguf).hexdigest()
 
     def factory(token: str) -> ColabApiClient:
@@ -1465,7 +1497,10 @@ def test_stage2_model_export_batch_eval_telemetry_and_protocol(tmp_path: Path) -
             break
         time.sleep(0.05)
     final_async = svc._load_run(ft_async_id)
-    assert final_async.status == "completed"
+    if final_async.status != "completed":
+        outcome = "failed" if final_async.status == "failed" else "not-completed"
+        hint = _stage2_async_failure_hint(final_async.error, final_async.events)
+        pytest.fail(f"async finetune outcome: {outcome}; {hint}", pytrace=False)
     assert any(ev.get("stage") == "train_step" for ev in final_async.events)
 
     # 5. Desktop protocol + DesktopAdapter dispatch for studio.model.export & batch prompts
@@ -1585,7 +1620,11 @@ def test_studio_service_local_compute_and_streaming_surgery_dispatch(tmp_path: P
         elif "model_exported" in script:
             assert download_dir is not None
             exp_file = download_dir / "local-hf.hf.zip"
-            exp_file.write_bytes(b"HF_ZIP")
+            # The exporter now verifies the presence of an actual weights entry.
+            header = b'{"weight":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}'
+            header += b" " * (-len(header) % 8)
+            with zipfile.ZipFile(exp_file, "w") as archive:
+                archive.writestr("model.safetensors", struct.pack("<Q", len(header)) + header + struct.pack("<f", 1.0))
             downloaded["exported_model_path"] = str(exp_file)
             ev = {"stage": "model_exported", "artifact_path": str(exp_file)}
             events.append(ev)

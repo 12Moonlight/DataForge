@@ -81,6 +81,10 @@ def validate_eval_run_payload(payload: dict) -> dict:
     except (ValueError, TypeError, RecursionError):
         raise ValueError("Eval run must contain finite JSON data") from None
 
+    if "tool_call_breakdown" in payload:
+        rates = payload["tool_call_breakdown"]
+        if not isinstance(rates, dict) or any(not 0 <= _finite_score(v, "tool_call_breakdown") <= 1 for v in rates.values()):
+            raise ValueError("tool_call_breakdown must contain rates between 0 and 1")
     inputs = {}
     for sample in samples:
         sample_id = sample.get("sample_id") if isinstance(sample, dict) else None

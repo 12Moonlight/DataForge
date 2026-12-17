@@ -13,7 +13,7 @@ from dataforge_workbench.studio.models import _workspace_dir
 
 from .eval_contract import redact_provenance
 from .gate import ImpactGatePolicy, evaluate_impact_gate
-from .importer import import_external_artifact
+from .importer import artifact_content_issue, import_external_artifact
 from .lm_eval_adapter import run_lm_eval_harness
 from .lora_sweep import run_lora_scale_sweep
 from .models import (
@@ -90,6 +90,13 @@ def _verify_lm_eval_artifact_binding(
                     "DF702",
                     "lm_eval model_args 'pretrained' must match the linked base artifact path",
                 )
+        # The stock launcher binds files but cannot apply registry-only tuning.
+        if not artifact.adapter_enabled or artifact.lora_scale != 1.0:
+            raise ImpactError(
+                "DF704",
+                "lm_eval cannot apply this LoRA state. Evaluate the base artifact without peft "
+                "for OFF, or enable the adapter at scale 1.0 before evaluating it.",
+            )
         return
 
     target_key = "pretrained" if "pretrained" in parsed else ("model_path" if "model_path" in parsed else "")
@@ -101,8 +108,23 @@ def _verify_lm_eval_artifact_binding(
         )
 
 
+def _legacy_unapplied_lora(run: ImpactEvalRun, artifact: ImpactArtifact) -> bool:
+    """Do not promote old HF results whose labels came from the registry, not inference."""
+    meta = run.metadata
+    if (artifact.artifact_kind != "peft_lora_adapter" or run.verification_tier != "VERIFIED_HARNESS"
+            or run.harness != "lm_eval" or meta.get("source_kind") != "lm_eval_harness"):
+        return False
+    provenance = meta.get("provenance")
+    config = provenance.get("config") if isinstance(provenance, Mapping) else None
+    if not isinstance(config, Mapping) or config.get("model") not in ("hf", "hf-auto", "huggingface"):
+        return False
+    scale = meta.get("lora_scale")
+    return meta.get("adapter_enabled") is False or (type(scale) in (int, float) and scale != 1.0)
+
+
 def _paired_run(run: ImpactEvalRun) -> dict[str, Any]:
     return {
+        "metrics": run.metrics,
         "eval_id": run.eval_id, "split": run.split, "verification_tier": run.verification_tier, "stale": run.stale,
         "artifact_digest": run.metadata.get("artifact_digest"),
         "suite_digest": run.metadata.get("suite_digest", run.dataset_digest),
@@ -176,14 +198,60 @@ class ImpactService:
             return inspect_model_xray(path, chunk_bytes=chunk_bytes)
         return diff_model_xray(self._xray_path(baseline_id_or_path), path, chunk_bytes=chunk_bytes)
 
+    def _source_issues(self, *roles: tuple[str, ImpactArtifact | None]) -> list[str]:
+        # A release often IS the candidate, and an adapter can share its
+        # baseline. Cache only within this operation, never between gates.
+        checked: dict[str, str | None] = {}
+        issues = []
+
+        def check(role: str, artifact: ImpactArtifact) -> None:
+            if artifact.artifact_id not in checked:
+                checked[artifact.artifact_id] = artifact_content_issue(artifact)
+            if issue := checked[artifact.artifact_id]:
+                issues.append(f"{role} artifact {issue}")
+
+        for role, artifact in roles:
+            if artifact is None:
+                continue
+            check(role, artifact)
+            if artifact.base_artifact_id:
+                base = self.store.get_artifact(artifact.base_artifact_id)
+                if base is None:
+                    issues.append(f"{role} base artifact is unavailable")
+                else:
+                    check(f"{role} base", base)
+        return issues
+
+    def _require_current(self, artifact: ImpactArtifact) -> None:
+        if issues := self._source_issues(("Evaluation", artifact)):
+            raise ImpactError("DF701", f"{issues[0]}; re-import before evaluation")
+
+    def _checked_metrics(
+        self, metrics: dict[str, Any], before: ImpactEvalRun, after: ImpactEvalRun,
+        baseline: ImpactArtifact, candidate: ImpactArtifact, release: ImpactArtifact | None,
+    ) -> dict[str, Any]:
+        stale = self._stale_reasons(before, baseline, "Baseline") + self._stale_reasons(after, candidate, "Candidate")
+        issues = self._source_issues(("Baseline", baseline), ("Candidate", candidate), ("Release", release))
+        if not stale and not issues:
+            return metrics
+        updated = dict(metrics)
+        if metrics["status"] not in {"NOT_COMPARABLE", "CONTAMINATED"}:
+            updated["status"] = "STALE"
+        updated["status_reasons"] = list(dict.fromkeys([*metrics.get("status_reasons", []), *stale, *issues]))
+        if issues:
+            updated["artifact_issues"] = issues
+        return updated
+
     def _save_eval(self, artifact: ImpactArtifact, payload: dict[str, Any]) -> dict[str, Any]:
+        self._require_current(artifact)
         samples = [ImpactEvalSample(
             sample_id=row["sample_id"], passed=row["passed"], score=row["score"],
+            source_group_id=redact_provenance(row.get("source_group_id")),
             metrics=redact_provenance(row["metrics"]) if isinstance(row.get("metrics"), dict) else {},
             metadata=redact_provenance({
                 **(row["metadata"] if isinstance(row.get("metadata"), dict) else {}),
                 **{key: value for key, value in row.items()
-                   if key not in {"sample_id", "passed", "score", "metrics", "metadata"}},
+                   if key not in {"sample_id", "passed", "score", "metrics", "metadata", "source_group_id"}},
             }),
         ) for row in payload["samples"]]
         provenance = payload.get("provenance", {})
@@ -223,6 +291,7 @@ class ImpactService:
         artifact = self._artifact(artifact_id)
         base_artifact = self.store.get_artifact(artifact.base_artifact_id) if artifact.base_artifact_id else None
         _verify_lm_eval_artifact_binding(artifact, model_args, base_artifact=base_artifact)
+        self._require_current(artifact)
         return self._save_eval(artifact, run_lm_eval_harness(
             model=model, model_args=model_args, tasks=tasks, output_path=output_path, limit=limit,
             batch_size=batch_size, split=split, metric_key=metric_key, pass_threshold=pass_threshold, runner=runner,
@@ -236,15 +305,20 @@ class ImpactService:
         if run.stale:
             return [f"{role} evaluation is marked stale"]
         reasons = []
+        if not run.metadata.get("artifact_digest"):
+            reasons.append(f"{role} artifact digest unavailable")
         for field, value in (("artifact_digest", artifact.content_digest), ("lora_scale", artifact.lora_scale),
                              ("adapter_enabled", artifact.adapter_enabled)):
             if field in run.metadata and run.metadata[field] != value:
                 reasons.append(f"{role} {field} changed after evaluation")
+        if _legacy_unapplied_lora(run, artifact):
+            reasons.append(f"{role} HF evaluation did not verify the recorded LoRA state")
         return reasons
 
     def compare_evals(
         self, baseline_eval_id: str, candidate_eval_id: str, *, release_artifact_id: str | None = None,
         min_samples: int = 20, min_discordant: int = 5, alpha: float = 0.05, n_resamples: int = 2000,
+        aa_noise_band: float | None = None, min_coverage_ratio: float | None = None,
     ) -> dict[str, Any]:
         before, after = self._eval(baseline_eval_id), self._eval(candidate_eval_id)
         baseline, candidate = _paired_run(before), _paired_run(after)
@@ -255,11 +329,9 @@ class ImpactService:
             current_candidate_digest=current.content_digest, current_lora_scale=current.lora_scale,
             release_artifact=release.content_digest if release else None, min_samples=min_samples,
             min_discordant=min_discordant, alpha=alpha, n_resamples=n_resamples,
+            aa_noise_band=aa_noise_band, min_coverage_ratio=min_coverage_ratio,
         )
-        stale = self._stale_reasons(before, self._artifact(before.artifact_id), "Baseline")
-        stale.extend(self._stale_reasons(after, current, "Candidate"))
-        if stale and metrics["status"] not in {"NOT_COMPARABLE", "STALE"}:
-            metrics.update(status="STALE", status_reasons=stale)
+        metrics = self._checked_metrics(metrics, before, after, self._artifact(before.artifact_id), current, release)
         contamination = _contamination_status(baseline, candidate)
         comparison = self.store.save_comparison(ImpactComparison(
             comparison_id=f"imp_cmp_{uuid4().hex}", baseline_eval_id=baseline_eval_id,
@@ -278,14 +350,13 @@ class ImpactService:
         after = self._eval(comparison.candidate_eval_id)
         baseline = self._artifact(before.artifact_id)
         candidate = self._artifact(after.artifact_id)
-        stale = self._stale_reasons(before, baseline, "Baseline") + self._stale_reasons(after, candidate, "Candidate")
-        if stale and comparison.status not in {"NOT_COMPARABLE", "CONTAMINATED", "STALE"}:
-            comparison = replace(comparison, status="STALE", metrics={
-                **comparison.metrics, "status": "STALE", "status_reasons": stale,
-            })
         if release_artifact_id is None:
             release_artifact_id = comparison.metadata.get("release_artifact_id")
         release = self._artifact(release_artifact_id) if release_artifact_id is not None else None
+        metrics = self._checked_metrics(
+            {**comparison.metrics, "status": comparison.status}, before, after, baseline, candidate, release,
+        )
+        comparison = replace(comparison, status=metrics["status"], metrics=metrics)
         return comparison, before, after, baseline, candidate, release
 
     def run_gate(

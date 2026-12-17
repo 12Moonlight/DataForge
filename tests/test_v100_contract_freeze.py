@@ -67,7 +67,10 @@ def test_schemas_contract_freezes_protocols_manifests_and_enums():
         "impact_lora_sweep": "dataforge.impact.lora_sweep.v1",
     }
     enums = doc["enums"]
-    assert len(enums["eval_rubric_rule_kinds"]) == 13
+    assert len(enums["eval_rubric_rule_kinds"]) == 17
+    assert {
+        "tool_call_json_valid", "tool_call_abstain_correct", "tool_call_name_match", "tool_call_args_match",
+    } <= set(enums["eval_rubric_rule_kinds"])
     assert "json_keys_present" in enums["eval_rubric_rule_kinds"]
     assert enums["gate_exit_codes"] == {"FAIL": 1, "INCONCLUSIVE": 2, "PASS": 0}
     assert enums["model_families"] == ["text_llm", "vlm", "whisper_asr"]

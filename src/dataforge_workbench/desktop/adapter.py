@@ -328,7 +328,7 @@ class DesktopAdapter:
 
     def _dispatch_untracked(self, request: DesktopRequest) -> dict[str, Any]:
         if request.method == "health.ping":
-            return {"state": "healthy", "dataforge_version": DATAFORGE_VERSION}
+            return {"state": "healthy", "dataforge_version": DATAFORGE_VERSION, "vram_objective": True}
         if request.method == "workspace.check":
             value = request.payload["workspace"]
             if value is None:
@@ -860,6 +860,7 @@ class DesktopAdapter:
                 }
                 return estimate_training_vram(
                     base_model=str(payload["base_model"]),
+                    objective=str(payload.get("objective", "sft")),
                     target_family=str(payload.get("target_family", "text_causal")),
                     quantization_mode=str(payload["quantization_mode"]) if "quantization_mode" in payload else None,
                     gradient_checkpointing=(

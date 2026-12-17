@@ -7,6 +7,7 @@ import re
 import sys
 from typing import Any
 
+from .finetune_templates import is_seq2seq_translation_model
 from .huggingface import validate_hf_repo_id
 from .models import StudioError, require_text
 from .training_config import TARGET_FAMILIES, ProTrainingConfig
@@ -75,6 +76,8 @@ def estimate_training_vram(
 ) -> dict[str, Any]:
     """Estimate a range in GiB using explicit runtime settings, without probing hardware."""
     model = require_text(base_model, "base_model", max_chars=256)
+    if objective in ("dpo", "orpo") and (target_family != "text_causal" or is_seq2seq_translation_model(model)):
+        raise StudioError("DF618", "Preference estimates require a causal text training target.")
     params_b = None
     if known_model_params_b is None:
         params_b = _model_params_b(model, target_family)

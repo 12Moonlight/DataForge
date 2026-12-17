@@ -63,7 +63,7 @@ def test_real_module_process_keeps_stdout_protocol_only() -> None:
         "dataforge_version": "1.0.0",
     }
     assert health["type"] == "response" and health["id"] == request_id
-    assert health["result"] == {"state": "healthy", "dataforge_version": "1.0.0"}
+    assert health["result"] == {"state": "healthy", "dataforge_version": "1.0.0", "vram_objective": True}
     assert shutdown["id"] == shutdown_id
     assert shutdown["result"] == {"state": "stopping"}
 

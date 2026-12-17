@@ -11,7 +11,6 @@ import json
 import math
 import os
 import posixpath
-import re
 import stat
 import struct
 import sys
@@ -35,6 +34,8 @@ from dataforge_workbench.security.paths import (
 from dataforge_workbench.security.supply_chain import safe_zip_members
 from dataforge_workbench.studio.weights_codec import parse_tensor_location
 
+from .lora_sweep import detect_adapter_layout, lora_factor
+
 _SCHEMA_VERSION = "dataforge.impact.xray.v1"
 _CHUNK_BYTES = 4 * 1024 * 1024
 _MAX_HEADER_BYTES = 100 * 1024 * 1024
@@ -48,7 +49,6 @@ _METADATA_NAMES = (
     "adapter_config.json", "config.json", "tokenizer_config.json",
     "tokenizer.json", "special_tokens_map.json",
 )
-_LORA_NAME = re.compile(r"(.+)\.lora_([AB])(?:\.(?!weight$)([^.]+))?(?:\.weight)?")
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -487,10 +487,9 @@ def _statistics(tensor: _Tensor, values: Iterator[int | float]) -> dict[str, Any
 def _lora_modules(tensors: dict[str, _Tensor]) -> dict[tuple[str, str], dict[str, _Tensor]]:
     modules: dict[tuple[str, str], dict[str, _Tensor]] = {}
     for name, tensor in tensors.items():
-        match = _LORA_NAME.fullmatch(name)
-        if match:
-            module, side, adapter = match.groups()
-            modules.setdefault((module, adapter or ""), {})[side] = tensor
+        if factor := lora_factor(name):
+            _, module, adapter, side = factor
+            modules.setdefault((module, adapter), {})[side] = tensor
     return modules
 
 
@@ -498,8 +497,15 @@ def _lora_dimensions(pair: dict[str, _Tensor]) -> tuple[int, int, int] | None:
     a, b = pair.get("A"), pair.get("B")
     if a is None or b is None or len(a.shape) != 2 or len(b.shape) != 2:
         return None
-    rank, in_features = a.shape
-    out_features, b_rank = b.shape
+    layout = detect_adapter_layout((a.name, b.name))
+    if layout == "unknown":
+        return None
+    if layout == "mlx_lora_ab":
+        in_features, rank = a.shape
+        b_rank, out_features = b.shape
+    else:
+        rank, in_features = a.shape
+        out_features, b_rank = b.shape
     if rank <= 0 or b_rank != rank:
         return None
     return rank, in_features, out_features
@@ -507,13 +513,20 @@ def _lora_dimensions(pair: dict[str, _Tensor]) -> tuple[int, int, int] | None:
 
 def _lora_summary(
     config: dict[str, Any] | None, modules: dict[tuple[str, str], dict[str, _Tensor]],
-    norms: dict[str, float | None],
+    norms: dict[str, float | None], layout: str,
 ) -> dict[str, Any] | None:
     if config is None and not modules:
         return None
     config = config or {}
-    rank = config.get("r")
-    alpha = config.get("lora_alpha")
+    mlx = layout == "mlx_lora_ab"
+    params = config.get("lora_parameters", {}) if mlx else {}
+    if not isinstance(params, dict):
+        raise ValueError("Invalid MLX lora_parameters")  # noqa: TRY004 - malformed checkpoint metadata
+    rank = params.get("rank") if mlx else config.get("r")
+    alpha = None if mlx else config.get("lora_alpha")
+    scale = params.get("scale", 1.0)
+    if type(scale) not in {int, float} or not 0 <= scale <= sys.float_info.max:
+        raise ValueError("Invalid MLX LoRA scale")
     if rank is not None and (type(rank) is not int or not 0 < rank < 2**64):
         raise ValueError("Invalid adapter rank")
     if alpha is not None and (type(alpha) not in {int, float} or not 0 <= alpha <= sys.float_info.max):
@@ -529,7 +542,7 @@ def _lora_summary(
         pair_rank, inputs, outputs = dims
         ranks.add(pair_rank)
         norm_a, norm_b = norms[pair["A"].name], norms[pair["B"].name]
-        scaling = alpha / (rank or pair_rank) if alpha is not None else 1.0
+        scaling = alpha / (rank or pair_rank) if alpha is not None else scale
         bound = None if norm_a is None or norm_b is None else norm_b * norm_a * scaling
         if bound is not None and not math.isfinite(bound):
             bound = None
@@ -548,9 +561,10 @@ def _lora_summary(
     if rank is None and len(ranks) == 1:
         rank = ranks.pop()
     return {
-        "peft_type": config.get("peft_type", "LORA" if modules else None),
+        "adapter_layout": layout,
+        "peft_type": None if mlx else config.get("peft_type", "LORA" if modules else None),
         "r": rank, "lora_alpha": alpha,
-        "scaling": 1.0 if alpha is None else alpha / rank if rank else None,
+        "scaling": scale if alpha is None else alpha / rank if rank else None,
         "paired_modules": pairs, "layer_group_totals": group_totals,
     }
 
@@ -647,7 +661,9 @@ def inspect_model_xray(path: str | Path, *, chunk_bytes: int = _CHUNK_BYTES) -> 
             "dtype_histogram": dict(sorted(histogram.items())), "nan_tensor_count": nan_tensors,
             "inf_tensor_count": inf_tensors, "zero_tensor_count": zero_tensors,
             "tensors": [rows[name] for name in sorted(rows)],
-            "lora_summary": _lora_summary(checkpoint.metadata.get("adapter_config.json"), modules, norms),
+            "lora_summary": _lora_summary(
+                checkpoint.metadata.get("adapter_config.json"), modules, norms, detect_adapter_layout(checkpoint.tensors),
+            ),
             "config_summary": checkpoint.metadata.get("config.json"),
             "tokenizer_summary": _tokenizer_summary(checkpoint.metadata),
         }
@@ -747,7 +763,8 @@ def _adapter_compatibility(baseline: _Checkpoint, candidate: _Checkpoint) -> dic
             matched.append(label)
 
     return {
-        "compatible": bool(matched) and not (missing or mismatches or unpaired),
+        "compatible": bool(matched) and not (missing or mismatches or unpaired)
+        and detect_adapter_layout(candidate.tensors) != "unknown",
         "matched_modules": matched, "missing_modules": missing,
         "dimension_mismatches": mismatches, "unpaired_modules": unpaired,
     }

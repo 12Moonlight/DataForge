@@ -178,6 +178,7 @@ describe("Eval Lab multimodal rubric", () => {
     expect(Array.from(select.options, ({ value }) => value)).toEqual([
       "exact_match", "contains", "not_contains", "regex", "json_valid", "json_schema", "json_keys_present",
       "min_length", "max_length", "token_overlap", "word_count", "max_wer", "max_cer",
+      "tool_call_json_valid", "tool_call_abstain_correct", "tool_call_name_match", "tool_call_args_match",
     ]);
     fireEvent.change(select, { target: { value: "word_count" } });
     fireEvent.change(screen.getByRole("spinbutton", { name: "Minimum words" }), { target: { value: "2" } });

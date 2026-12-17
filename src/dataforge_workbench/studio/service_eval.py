@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import re
 import stat
@@ -36,11 +35,11 @@ from .eval_lab import (
     MAX_RULES,
     MAX_SAMPLE_CHARS,
     MAX_SAMPLES,
+    TOOL_EXPECTATION_FIELDS,
     EvalRubricSpec,
     EvalSuiteRequest,
     EvalSuiteResult,
-    _reject_json_constant,
-    _unique_json_object,
+    decode_eval_json,
     diff_experiment_runs,
     grade_rubric_suite,
     validate_eval_adapter_path,
@@ -49,6 +48,7 @@ from .eval_provenance import extract_speech_profiles
 from .models import (
     StudioError,
     StudioRunRecord,
+    _run_record_io,
     has_parent_traversal,
     require_text,
     stable_digest,
@@ -105,27 +105,13 @@ def _run_id(value: str) -> str:
     return clean_id
 
 
-def _finite_json_float(text: str) -> float:
-    value = float(text)
-    if not math.isfinite(value):
-        raise ValueError("Non-finite JSON number")
-    return value
-
-
-def _decode_json(value: str | bytes | bytearray) -> Any:
-    return json.loads(
-        value, parse_constant=_reject_json_constant, object_pairs_hook=_unique_json_object,
-        parse_float=_finite_json_float,
-    )
-
-
 def _read_json(source: BinaryIO, size: int) -> Any:
     if not 0 <= size <= _MAX_JSON_BYTES:
         raise ValueError("Eval Lab JSON exceeds its byte limit")
     encoded = source.read(size + 1)
     if len(encoded) > size:
         raise ValueError("Eval Lab artifact grew while reading")
-    return _decode_json(encoded)
+    return decode_eval_json(encoded)
 
 
 def _read_json_file(path: Path) -> Any:
@@ -144,7 +130,8 @@ def _open_anchored_file(path: Path, parent_fd: int | None) -> BinaryIO:
 
 def _load_run(workspace: Path, clean_id: str) -> tuple[StudioRunRecord, dict[str, Any]]:
     try:
-        raw = _read_json_file(workspace / "studio" / "runs" / f"{clean_id}.json")
+        with _run_record_io():
+            raw = _read_json_file(workspace / "studio" / "runs" / f"{clean_id}.json")
         if not isinstance(raw, dict) or raw.get("run_id") != clean_id:
             raise ValueError("Invalid run record")
         return StudioRunRecord.from_dict(raw), raw
@@ -196,11 +183,23 @@ def _sample_rows(value: Any, *, depth: int = 0) -> tuple[dict[str, Any], ...]:
         if not isinstance(item, Mapping):
             raise TypeError("Saved evaluation samples must contain outputs")
         output = next((item[key] for key in _OUTPUT_FIELDS if key in item), None)
+        raw_status = item.get("output_status")
         if output is None:
+            if raw_status in {"missing", "incomplete"}:
+                row = {
+                    key: item[key]
+                    for key in ("sample_id", "prompt", "input", "reference", "output_status", *TOOL_EXPECTATION_FIELDS)
+                    if key in item
+                }
+                rows.append({**row, "output": ""})
             continue
         if not isinstance(output, str):
             raise TypeError("Saved evaluation samples must contain text outputs")
-        row = {key: item[key] for key in ("sample_id", "prompt", "input", "reference") if key in item}
+        row = {
+            key: item[key]
+            for key in ("sample_id", "prompt", "input", "reference", "output_status", *TOOL_EXPECTATION_FIELDS)
+            if key in item
+        }
         rows.append({**row, "output": output})
     return tuple(rows)
 
@@ -217,7 +216,7 @@ def _saved_run_outputs(workspace: Path, record: StudioRunRecord, raw: dict[str, 
             value = entry.get(f"{key}_path") or entry.get(f"{key}_json") or entry.get(key)
             if isinstance(value, str) and value.strip():
                 if value.lstrip().startswith(("[", "{")):
-                    rows = _sample_rows(_decode_json(value))
+                    rows = _sample_rows(decode_eval_json(value))
                 else:
                     try:
                         rows = _sample_rows(_read_json_file(_artifact_path(workspace, value)))
@@ -246,7 +245,7 @@ def _zip_output_json(archive: ZipFile, item: zipfile.ZipInfo) -> Any:
                 raise ValueError("Eval Lab JSON exceeds its byte limit")
     if len(encoded) != item.file_size:
         raise ValueError("Incorrect size for saved outputs in adapter archive")
-    return _decode_json(encoded)
+    return decode_eval_json(encoded)
 
 
 def _zip_adapter_outputs(source: BinaryIO) -> tuple[dict[str, Any], ...]:
@@ -522,6 +521,7 @@ def eval_run_rubric(
     samples: Sequence[Mapping[str, Any]] | None = None,
     execution_mode: str | None = None,
     runtime_spec: str | None = None,
+    expected_sample_ids: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     if not isinstance(rubric, Mapping):
         raise StudioError("DF618", "rubric must be an object")
@@ -573,6 +573,12 @@ def eval_run_rubric(
         raise
     except (OSError, ValueError, TypeError, BadZipFile, RuntimeError, zlib.error):
         raise StudioError("DF618", "Could not safely load saved evaluation outputs or adapter") from None
+    if expected_sample_ids is not None and (
+        not isinstance(expected_sample_ids, Sequence)
+        or isinstance(expected_sample_ids, (str, bytes))
+        or len(expected_sample_ids) > MAX_SAMPLES
+    ):
+        raise StudioError("DF618", f"expected_sample_ids must be an array of at most {MAX_SAMPLES} IDs")
     if not rows:
         raise StudioError("DF618", _NO_OUTPUTS)
     request = EvalSuiteRequest(
@@ -583,6 +589,7 @@ def eval_run_rubric(
         samples=rows,
         execution_mode=execution_mode,
         runtime_spec=runtime_spec,
+        expected_sample_ids=tuple(expected_sample_ids) if expected_sample_ids is not None else None,
     )
     result = grade_rubric_suite(request, include_provenance=True)
     payload = _persist_result(workspace, replace(result, created_at=datetime.now(UTC).isoformat()))

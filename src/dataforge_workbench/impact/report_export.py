@@ -160,7 +160,10 @@ table {{ border-collapse: collapse; }} th, td {{ border: 1px solid #8793a3; padd
 <p>Comparison Status <strong class="badge">{_display(comparison.get("status"))}</strong></p>
 <pre>{_display(gate.get("reasons") or comparison.get("status_reasons") or [])}</pre>
 <h2>Paired 2×2 Matrix</h2>
-<p>Paired samples {_display(comparison.get("n_paired"))}</p>
+<p>Paired samples {_display(comparison.get("n_paired"))} · Sources {_display(comparison.get("n_clusters"))}</p>
+<p><strong>pass→fail {_display(matrix.get("pass_to_fail"))}</strong> {_display(comparison.get("regression_sample_ids"))}</p>
+<p><strong>fail→pass {_display(matrix.get("fail_to_pass"))}</strong> {_display(comparison.get("improvement_sample_ids"))}</p>
+<p>Coverage {_display(comparison.get("coverage_ratio"))} · A/A noise band {_display(report.get("aa_noise_band"))}</p>
 <table>
 <thead><tr><th scope="col">Baseline</th><th scope="col">Candidate pass</th>
 <th scope="col">Candidate fail</th></tr></thead>
@@ -195,6 +198,16 @@ def export_impact_report(
         "baseline_artifact": _sanitize_artifact_payload(baseline_artifact),
         "candidate_artifact": _sanitize_artifact_payload(candidate_artifact),
     })))
+    stored = report["comparison"]
+    metrics = stored.get("metrics", stored)
+    gate = report["gate"] or {}
+    if "INSUFFICIENT_COVERAGE" in gate.get("reasons", []):
+        metrics.pop("speed_delta", None)
+    band = (gate.get("policy") or {}).get("aa_noise_band")
+    report["aa_noise_band"] = metrics.get("aa_noise_band") if band is None else band
+    matrix = metrics.get("matrix") or {}
+    for direction, ids in (("pass_to_fail", "regression_sample_ids"), ("fail_to_pass", "improvement_sample_ids")):
+        report[direction] = {"count": matrix.get(direction), "sample_ids": metrics.get(ids, [])}
     json_text = json.dumps(report, indent=2, allow_nan=False) + "\n"
     html_text = _render_html(report).encode("utf-8", errors="backslashreplace").decode("utf-8")
     output = Path(output_dir)

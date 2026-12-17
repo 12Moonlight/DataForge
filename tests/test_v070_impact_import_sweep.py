@@ -406,3 +406,16 @@ def test_canonical_sha256_json_is_sorted_ascii_compact_and_rejects_nan():
     assert canonical_sha256_json({"z": "é", "a": 1}) == expected
     with pytest.raises(ValueError):
         canonical_sha256_json({"score": float("nan")})
+
+
+@pytest.mark.parametrize("layout", ["unknown", "mlx_lora_ab"])
+def test_peft_sweep_rejects_incompatible_layout_before_evaluation(store, tmp_path, layout):
+    artifact = ImpactArtifact(
+        "adapter", "a" * 64, str(tmp_path), "peft_lora_adapter",
+        lora_r=4, lora_alpha=8, metadata={"adapter_layout": layout},
+    )
+    store.register_artifact(artifact)
+    with pytest.raises(ImpactError, match="layout"):
+        run_lora_scale_sweep(store, artifact.artifact_id, scales=[0.5], evaluator=lambda *_: pytest.fail("evaluated"))
+    assert store.list_lora_sweeps() == []
+    assert store.get_artifact(artifact.artifact_id) == artifact

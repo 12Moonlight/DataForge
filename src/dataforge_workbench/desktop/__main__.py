@@ -234,6 +234,10 @@ def _serve_requests(
 
 def main() -> int:
     multiprocessing.freeze_support()
+    if len(sys.argv) == 5 and sys.argv[1] == "--gguf-library":
+        from dataforge_workbench.cli.cmd_hf import _gguf_worker
+
+        return _gguf_worker(sys.argv[2], sys.argv[3], sys.argv[4])
     if sys.argv[1:] == ["--capability-worker"]:
         from dataforge_workbench.desktop.capability_worker import run
 

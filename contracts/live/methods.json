@@ -728,6 +728,7 @@
         "lora_r",
         "max_pixels",
         "max_seq_length",
+        "objective",
         "pro_config",
         "quantization_mode",
         "target_family"

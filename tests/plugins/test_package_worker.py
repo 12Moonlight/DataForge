@@ -4,7 +4,7 @@ import json
 import sys
 from io import BytesIO
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -258,3 +258,35 @@ def test_installer_routes_pinned_packages_to_isolated_worker(
     assert all(timeout is not None and 0 < timeout <= installer_module._PIP_TIMEOUT for timeout in wait_timeouts)
     assert all(item["kwargs"]["shell"] is False for item in captured)
     assert phases == ["DOWNLOADING", "INSTALLING"]
+
+
+@pytest.mark.parametrize("elapsed", [1.0, installer_module._PIP_TIMEOUT])
+def test_pip_workers_share_one_bounded_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, elapsed: float
+) -> None:
+    # At 248.3 s, adding 1800 and subtracting 248.3 rounds above the limit.
+    now = 248.3
+    environment = tmp_path / "runtime"
+    environment.mkdir()
+    target = installer_module._plugin_site_packages(environment)
+    waits: list[tuple[str, float]] = []
+
+    def worker(operation: str, *args, timeout: float, **kwargs) -> None:
+        nonlocal now
+        waits.append((operation, timeout))
+        now += elapsed
+
+    monkeypatch.setattr(installer_module, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(installer_module, "_run_package_worker", worker)
+    if elapsed == installer_module._PIP_TIMEOUT:
+        with pytest.raises(installer_module.PluginError) as error:
+            installer_module._run_pip(target, ["docling==2.129.0"])
+        assert error.value.kind == "operation_failed"
+        assert waits == [("download", installer_module._PIP_TIMEOUT)]
+    else:
+        installer_module._run_pip(target, ["docling==2.129.0"])
+        assert waits == [
+            ("download", installer_module._PIP_TIMEOUT),
+            ("install", installer_module._PIP_TIMEOUT - elapsed),
+        ]
+    assert not (environment / ".wheelhouse").exists()

@@ -5,6 +5,7 @@ import json
 import tempfile
 import uuid
 from collections.abc import Iterable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import asdict
 from itertools import chain
 from typing import Any
@@ -333,6 +334,7 @@ class SubtitleImportStage(ProcessingStage):
         signature = self.signature(value)
         spool = tempfile.TemporaryFile(mode="w+b")  # noqa: SIM115 - spool spans parsing and sorted emission
         output_temp = self.store.put_temp()
+        unpublished = True
         try:
             with transient_sqlite() as index:
                 index.execute(
@@ -412,6 +414,7 @@ class SubtitleImportStage(ProcessingStage):
                 output_temp,
                 artifact_id=f"record-artifact:subtitle:{uuid.uuid4().hex}",
             )
+            unpublished = False
             artifact = Artifact(
                 artifact_id=ref.artifact_id,
                 content_hash=ref.content_hash,
@@ -440,17 +443,11 @@ class SubtitleImportStage(ProcessingStage):
             from dataforge_workbench.media.models import RecordArtifact
 
             yield RecordArtifact(value.asset.id, artifact, ref, writer.count)
-        except SubtitleFailure:
-            try:
-                output_temp.close()
-            except (OSError, ValueError):
-                pass
-            raise
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
-            try:
-                output_temp.close()
-            except (OSError, ValueError):
-                pass
             raise SubtitleFailure("DF269", {}) from exc
         finally:
+            if unpublished:
+                # Discard our writer only; never prune another in-flight import.
+                with suppress(OSError, ValueError):
+                    output_temp.discard()
             spool.close()

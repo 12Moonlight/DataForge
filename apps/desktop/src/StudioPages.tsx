@@ -29,7 +29,7 @@ import {
   type TrainingPresetHyperparameters,
   type TrainingPresetImportResult,
   type TrainingTargetFamily,
-  type VramEstimateResult,
+  type VramSession,
   type WhisperFinetuneLaunchPayload,
   type WorkspaceResult,
 } from "./desktopIpc";
@@ -52,6 +52,7 @@ import {
   PRO_SELECT_FIELDS,
   TARGET_MODULE_PRESETS,
 } from "./studio/modelStudioConstants";
+import { useVramEstimate } from "./studio/useVramEstimate";
 import { LocalConfig } from "./studio/LocalConfig";
 import { ColabConfig } from "./studio/ColabConfig";
 import { SshConfig } from "./studio/SshConfig";
@@ -67,6 +68,7 @@ export interface StudioPageProps {
   ready: boolean;
   workspace?: WorkspaceResult;
   backend?: BackendStatus;
+  vramSession?: VramSession;
   droppedWeights?: DroppedWeightsResult | null;
   pairsRefreshNonce?: number;
   pendingGpuAction?: { id: string; power?: "on" | "off" | "toggle"; target?: string } | null;
@@ -84,6 +86,7 @@ function ModelStudioContent({
   ready,
   workspace,
   backend,
+  vramSession,
   pairsRefreshNonce,
   pendingGpuAction,
   onConsumePendingGpuAction,
@@ -129,8 +132,6 @@ function ModelStudioContent({
   const [targetModules, setTargetModules] = useState("");
   const [estimatorContextLength, setEstimatorContextLength] = useState("");
   const [availableVram, setAvailableVram] = useState("");
-  const [vramEstimate, setVramEstimate] = useState<{ key: string; result?: VramEstimateResult }>();
-  const [estimatingVram, setEstimatingVram] = useState(false);
   const [proPresetDraft, setProPresetDraft] = useState<string | null>(null);
   const [importedPresetMeta, setImportedPresetMeta] = useState<Pick<TrainingPresetImportResult, "name" | "notes" | "hyperparameters">>();
   const [proPresetError, setProPresetError] = useState<string | null>(null);
@@ -583,6 +584,29 @@ function ModelStudioContent({
     probeSshHardware();
   }, [ready, executionMode, isSshReady, sshConfigKey, savedSshConfigKey, sshProbe, probingSsh, probeSshHardware]);
 
+  // Keep the estimator hook mounted when workspace readiness changes.
+  const seq2seq = isSeq2SeqModelName(baseModel);
+  const effectiveTrainingObjective = seq2seq ? "sft" : trainingObjective ?? "sft";
+  const validLoraRank = isPositiveInteger(Number(loraR));
+  const mlxTraining = executionMode === "local_mlx";
+  const proPayload = Object.keys(proOverrides).length ? { pro_config: proOverrides } : {};
+  const targetFamily: TrainingTargetFamily = mlxTraining ? "text_mlx" : seq2seq ? "text_seq2seq" : "text_causal";
+  const estimatePayload = {
+    baseModel: baseModel.trim(),
+    objective: effectiveTrainingObjective,
+    targetFamily,
+    ...(validLoraRank ? { loraR: Number(loraR) } : {}),
+    ...(estimatorContextLength ? { maxSeqLength: Number(estimatorContextLength) } : {}),
+    ...(availableVram ? { availableVramGb: Number(availableVram) } : {}),
+    ...proPayload,
+  };
+  const validEstimate = ready && Boolean(baseModel.trim()) && validLoraRank
+    && (!estimatorContextLength || isPositiveInteger(Number(estimatorContextLength)))
+    && (!availableVram || (Number.isFinite(Number(availableVram)) && Number(availableVram) > 0));
+  const { estimate, estimatingVram, estimateVram, canEstimate, supported } = useVramEstimate(
+    estimatePayload, validEstimate, !backend || backend.state === "connected" ? vramSession : undefined,
+  );
+
   if (!ready) {
     return (
       <ColabCell index={1} status="idle">
@@ -769,8 +793,6 @@ function ModelStudioContent({
     void handleToggleGpuPower(nextOn, action.target);
   };
 
-  const seq2seq = isSeq2SeqModelName(baseModel);
-  const effectiveTrainingObjective = seq2seq ? "sft" : trainingObjective ?? "sft";
   const isPreferenceTraining = effectiveTrainingObjective !== "sft";
   const usesPreferencePairs = isPreferenceTraining && preferenceSource === "pairs";
   const preferenceTrait = pairTraitFilter.trim();
@@ -781,9 +803,7 @@ function ModelStudioContent({
   const parsedBeta = Number(beta);
   const validBeta = isPreferenceBeta(parsedBeta);
   const validEpochs = isPositiveInteger(Number(epochs));
-  const validLoraRank = isPositiveInteger(Number(loraR));
   const checkpointPath = resumeFromCheckpoint.trim();
-  const mlxTraining = executionMode === "local_mlx";
   const fineTuneTargetKey = mlxTraining ? "studio.modeLocalMlx"
     : executionMode === "local" ? "studio.ft.tabLocal"
     : executionMode === "ssh_remote" ? "studio.ft.tabSsh"
@@ -809,21 +829,6 @@ function ModelStudioContent({
     ...(checkpointPath ? { resumeFromCheckpoint: checkpointPath } : {}),
     ...(colabGpuFallbackOrder ? { colabGpuFallbackOrder } : {}),
   };
-  const proPayload = Object.keys(proOverrides).length ? { pro_config: proOverrides } : {};
-  const targetFamily: TrainingTargetFamily = mlxTraining ? "text_mlx" : seq2seq ? "text_seq2seq" : "text_causal";
-  const estimatePayload = {
-    baseModel: baseModel.trim(),
-    targetFamily,
-    ...(validLoraRank ? { loraR: Number(loraR) } : {}),
-    ...(estimatorContextLength ? { maxSeqLength: Number(estimatorContextLength) } : {}),
-    ...(availableVram ? { availableVramGb: Number(availableVram) } : {}),
-    ...proPayload,
-  };
-  const estimateKey = JSON.stringify(estimatePayload);
-  const estimate = vramEstimate?.key === estimateKey ? vramEstimate.result : undefined;
-  const canEstimate = Boolean(baseModel.trim()) && validLoraRank
-    && (!estimatorContextLength || isPositiveInteger(Number(estimatorContextLength)))
-    && (!availableVram || (Number.isFinite(Number(availableVram)) && Number(availableVram) > 0));
   const whisperLaunchDisabled = busy || !gpuPowerOn || mlxTraining || !whisperBundle.trim() || !whisperModel.trim()
     || !isPositiveInteger(Number(whisperDuration));
 
@@ -841,19 +846,6 @@ function ModelStudioContent({
     const modules = value.trim();
     const preset = TARGET_MODULE_PRESETS.find((choice) => choice === modules);
     setProValue("target_modules", modules ? preset ?? modules.split(",").map((item) => item.trim()) : undefined);
-  }
-
-  async function estimateVram() {
-    if (!canEstimate || estimatingVram) return;
-    setEstimatingVram(true);
-    try {
-      const result = await desktopIpc.studioEstimateVram(estimatePayload);
-      if (mounted.current) setVramEstimate({ key: estimateKey, result });
-    } catch {
-      if (mounted.current) setVramEstimate({ key: estimateKey });
-    } finally {
-      if (mounted.current) setEstimatingVram(false);
-    }
   }
 
   async function exportProTrainingPreset() {
@@ -1505,6 +1497,9 @@ function ModelStudioContent({
                 <input value={t("studio.pro.runtimeDefault")} readOnly />
               </label>
             </div>
+            {mlxTraining && proOverrides.eval_split_ratio !== 0 && (
+              <p className="d5-subcopy">{t("studio.mlxValidationBatch")}</p>
+            )}
             {mlxTraining && <p className="d5-subcopy" role={unsupportedMlxTraining ? "alert" : undefined}>{t("studio.mlxTrainingLimits")}</p>}
             {(!validEpochs || !validLoraRank) && <p className="d5-subcopy" role="alert">{t("studio.trainingIntegerInputs")}</p>}
             {usesPreferencePairs && (
@@ -1596,11 +1591,13 @@ function ModelStudioContent({
                       {estimatingVram ? t("common.loading") : t("studio.pro.estimateVram")}
                     </button>
                     <span className="d5-badge" role="status">
-                      {t("studio.pro.vramStatus", { status: t(`studio.pro.vram.${estimate?.status ?? "unknown"}`) })}
+                      {supported
+                        ? t("studio.pro.vramStatus", { status: t(`studio.pro.vram.${estimate?.status ?? "unknown"}`) })
+                        : t("studio.pro.vramUnavailable", { objective: effectiveTrainingObjective.toUpperCase() })}
                       {estimate?.min_gb != null && estimate.max_gb != null && ` · ${estimate.min_gb}–${estimate.max_gb} GiB`}
                     </span>
                   </div>
-                  <small className="d5-subcopy">{t("studio.pro.vramHint")}</small>
+                  {supported && <small className="d5-subcopy">{t("studio.pro.vramHint")}</small>}
                 </div>
                 <div className="d5-actions">
                   <button type="button" className="secondary-action" disabled={busy || workingOnPreset}

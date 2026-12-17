@@ -967,8 +967,8 @@ describe("DataForge desktop D3 product journey", () => {
     window.location.hash = "#/export";
     const drawer = within(await screen.findByTestId("dataset-inline-export-drawer"));
     expect(exportToggle).toHaveAttribute("aria-expanded", "true");
-    expect(invokeMock).toHaveBeenCalledWith("export_prepare", manifestArgs);
-    expect(drawer.getByText("train.jsonl, validation.jsonl, test.jsonl, manifest.json")).toBeVisible();
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("export_prepare", manifestArgs));
+    expect(await drawer.findByText("train.jsonl, validation.jsonl, test.jsonl, manifest.json")).toBeVisible();
     const exportButton = drawer.getByRole("button", { name: "Export dataset" });
     expect(exportButton).toBeDisabled();
     const chooseDestination = drawer.getByRole("button", { name: "Choose destination folder" });

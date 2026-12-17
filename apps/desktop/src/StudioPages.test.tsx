@@ -2912,7 +2912,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
               updated_at: "2026-12-02T00:00:05Z",
               config_summary: {},
               artifacts: { adapter_zip_path: "/tmp/ft_mlx_adapter.zip" },
-              events: [],
+              events: [{ stage: "training_completed", micro_steps: 6, optimizer_steps: 2 }],
               error: null,
             },
           ],
@@ -2936,6 +2936,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     const strip = await screen.findByTestId("colab-resource-strip");
     const gpuSelect = within(strip).getByRole("combobox", { name: "GPU to enable" });
     expect(gpuSelect).toHaveValue("local_mlx:mlx");
+    expect(screen.getByText(/full batch of distinct validation records/)).toBeInTheDocument();
     expect(within(gpuSelect).getAllByRole("option").map((option) => (option as HTMLOptionElement).value))
       .toEqual(["local:mps", "local_mlx:mlx"]);
     const localTabPanel = screen.getByRole("tabpanel", { name: "Fine-Tune Local" });
@@ -2953,6 +2954,8 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         expect.objectContaining({ executionMode: "local_mlx" }),
       ),
     );
+    fireEvent.click(await screen.findByRole("tab", { name: "Runs" }));
+    expect(screen.getByText(/Optimizer updates/)).toHaveTextContent("Optimizer updates: 2");
     studioView.unmount();
 
     render(

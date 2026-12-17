@@ -3,7 +3,7 @@
 ## Product & Support Scope
 
 - **Application:** `DataForge` (`com.dataforge.desktop`)
-- **Current version:** `1.0.0` (defined in `apps/desktop/src-tauri/tauri.conf.json`)
+- **Current version:** `1.1.0` (defined in `apps/desktop/src-tauri/tauri.conf.json`)
 - **Published release installers (`.github/workflows/desktop-release.yml`):**
   - **macOS (`arm64`, minimum macOS `11.0`):** `.app` & `.dmg`
   - **Windows (`x64`):** NSIS `.exe` setup & `.msi` installer (WebView2 bootstrapper configured)

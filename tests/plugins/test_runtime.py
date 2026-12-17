@@ -753,6 +753,7 @@ def test_health_hang_is_bounded_keeps_disabled_plugin_and_host_usable(
     host = _host_with_mode_sequence(
         tmp_path, monkeypatch, ["health_hang", "exit_after_response"], children
     )
+    host.timeout = 1.0
     host.registry.set_enabled("sample-test-plugin", False)
     started = time.monotonic()
 

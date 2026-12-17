@@ -24,6 +24,12 @@ from dataforge_workbench.studio.eval_lab import (
 )
 from dataforge_workbench.studio.models import StudioError, StudioRunRecord
 from dataforge_workbench.studio.service import StudioService
+from dataforge_workbench.studio.telemetry import (
+    consume_dataforge_event_lines,
+    format_dataforge_event,
+    iter_physical_jsonl_lines,
+    parse_dataforge_events,
+)
 
 
 def _grade(rules, *samples, threshold=70):
@@ -807,3 +813,293 @@ def test_large_eval_history_fits_ipc_and_keeps_newest_metadata(service, rubric, 
         assert full == original
         assert len(full["samples"]) == 100
         assert full["samples"][-1]["output"] == output
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_telemetry_preserves_unicode_separators_in_jsonl_events(newline: str) -> None:
+    line1 = format_dataforge_event(
+        "eval_sample",
+        sample_id="vi-1",
+        text="Xin chào\u2028dòng một\u2029đoạn hai",
+    )
+    line2 = format_dataforge_event(
+        "eval_sample",
+        sample_id="vi-2",
+        text="Kết thúc\u2028bình thường",
+    )
+    raw = f"{line1}{newline}{line2}{newline}"
+    assert list(iter_physical_jsonl_lines(raw)) == [line1, line2]
+    events = parse_dataforge_events(raw)
+    assert [e["sample_id"] for e in events] == ["vi-1", "vi-2"]
+    assert events[0]["text"] == "Xin chào\u2028dòng một\u2029đoạn hai"
+
+    # Simulate streaming chunks split inside U+2028 payload before physical newline.
+    u2028_idx = line1.index("\u2028")
+    buf, parsed1 = consume_dataforge_event_lines("", line1[: u2028_idx + 1])
+    assert parsed1 == []
+    buf, parsed2 = consume_dataforge_event_lines(buf, f"{line1[u2028_idx + 1 :]}{newline}{line2}")
+    assert [e["sample_id"] for e in parsed2] == ["vi-1"]
+    rem, parsed3 = consume_dataforge_event_lines(buf, "", flush=True)
+    assert rem == ""
+    assert [e["sample_id"] for e in parsed3] == ["vi-2"]
+
+
+def test_missing_and_incomplete_never_pass_or_collapse_into_empty_output(service, send_ipc) -> None:
+    rubric = EvalRubricSpec(
+        "strict-safety",
+        "Strict Safety",
+        (
+            EvalRubricRule("no-bad", "not_contains", target="bad"),
+            EvalRubricRule("within-cap", "max_length", threshold=100),
+        ),
+        pass_threshold=0.0,
+    )
+    samples = (
+        {"sample_id": "ok-1", "prompt": "p1", "output": "good"},
+        {"sample_id": "ok-2", "prompt": "p2", "output": "fine"},
+        {"sample_id": "miss-1", "prompt": "p3", "output_status": "missing"},
+        {"sample_id": "inc-1", "prompt": "p4", "output": "partial", "output_status": "incomplete"},
+        {"sample_id": "empty-1", "prompt": "p5", "output": ""},
+    )
+    result = grade_rubric_suite(EvalSuiteRequest("Mixed Status", rubric, samples=samples), include_provenance=True)
+    assert result.expected_count == 5
+    assert result.sample_count == 5
+    assert result.completed_count == 2
+    assert result.empty_output_count == 1
+    assert result.missing_count == 1
+    assert result.incomplete_count == 1
+    assert result.duplicate_count == 0
+    assert result.duplicate_sample_ids == ()
+    # Even with pass_threshold=0, missing and incomplete MUST fail and score 0.
+    assert result.passed_count == 3
+    assert result.overall_score == 60.0
+    assert result.pass_rate == 0.6
+
+    by_id = {s.sample_id: s for s in result.samples}
+    assert by_id["ok-1"].output_status == "completed"
+    assert by_id["empty-1"].output_status == "empty_output"
+    assert by_id["empty-1"].passed is True
+    for bad_id in ("miss-1", "inc-1"):
+        bad = by_id[bad_id]
+        assert bad.passed is False
+        assert bad.score == 0.0
+        assert all(rule["passed"] is False and rule["score"] == 0.0 for rule in bad.rule_scores)
+
+    assert EvalSuiteResult.from_dict(result.to_dict()) == result
+
+    # Service + IPC round-trip persists and returns missing/incomplete counts and provenance.
+    _save_run(service, _run("run-miss"), predictions=list(samples))
+    ipc_result = send_ipc("studio.eval.run_rubric", rubric=json.dumps(rubric.to_dict()), run_id="run-miss")
+    assert ipc_result["missing_count"] == 1
+    assert ipc_result["incomplete_count"] == 1
+    assert ipc_result["empty_output_count"] == 1
+    assert ipc_result["completed_count"] == 2
+    assert ipc_result["passed_count"] == 3
+    assert send_ipc("studio.eval.results.list", run_id="run-miss") == {"results": [ipc_result]}
+
+
+def test_expected_sample_ids_synthesizes_missing_and_blocks_duplicate_gaming() -> None:
+    rubric = EvalRubricSpec(
+        "anti-game",
+        "Anti Game",
+        (EvalRubricRule("no-bad", "not_contains", target="bad"),),
+        pass_threshold=50.0,
+    )
+    request = EvalSuiteRequest(
+        "Expected IDs",
+        rubric,
+        samples=(
+            {"sample_id": "s1", "prompt": "p1", "output": "ok"},
+            {"sample_id": "s1", "prompt": "p1", "output": "ok"},
+            {"sample_id": "s2", "prompt": "p2", "output": "fine"},
+        ),
+        expected_sample_ids=("s1", "s2", "s3"),
+    )
+    result = grade_rubric_suite(request)
+    assert result.expected_count == 3
+    assert result.sample_count == 3
+    assert result.passed_count == 2
+    assert result.completed_count == 2
+    assert result.missing_count == 1
+    assert result.duplicate_count == 1
+    assert result.duplicate_sample_ids == ("s1",)
+    assert result.samples[-1].sample_id == "s3"
+    assert result.samples[-1].output_status == "missing"
+    assert result.samples[-1].passed is False
+
+
+def test_speech_suite_skips_missing_and_incomplete_from_corpus_wer() -> None:
+    rubric = EvalRubricSpec(
+        "speech",
+        "Speech",
+        (EvalRubricRule("wer", "max_wer", threshold=0.25),),
+        pass_threshold=50.0,
+    )
+    result = grade_rubric_suite(
+        EvalSuiteRequest(
+            "Speech Mixed",
+            rubric,
+            samples=(
+                {"sample_id": "audio-1", "prompt": "Transcribe", "reference": "hello world", "output": "hello world"},
+                {"sample_id": "audio-2", "prompt": "Transcribe", "output_status": "missing"},
+            ),
+        )
+    )
+    assert result.missing_count == 1
+    assert result.passed_count == 1
+    assert result.speech_metrics is not None
+    assert result.speech_metrics["total_samples"] == 1
+    assert result.speech_metrics["corpus_wer"] == 0.0
+
+
+def test_legacy_eval_suite_result_roundtrip_without_new_fields() -> None:
+    legacy = {
+        "eval_id": "legacy-1",
+        "suite_name": "Legacy",
+        "rubric_id": "rubric-1",
+        "run_id": None,
+        "adapter_path": None,
+        "overall_score": 100.0,
+        "pass_rate": 1.0,
+        "sample_count": 1,
+        "passed_count": 1,
+        "created_at": "2026-12-06T00:00:00Z",
+        "artifact_path": "",
+        "samples": [
+            {
+                "sample_id": "s1",
+                "prompt": "p",
+                "output": "ok",
+                "reference": "",
+                "score": 100.0,
+                "passed": True,
+                "rule_scores": [],
+            }
+        ],
+    }
+    restored = EvalSuiteResult.from_dict(legacy)
+    assert restored.to_dict() == legacy
+
+
+_TOOL_RULES = tuple(EvalRubricRule(kind, kind) for kind in (
+    "tool_call_json_valid", "tool_call_abstain_correct", "tool_call_name_match", "tool_call_args_match",
+))
+
+
+def _tutor(city="Huế"):
+    return {
+        "prompt": "tìm gia sư Toán ở Huế", "expect_tool_call": True,
+        "expected_tool_name": "find_tutor", "expected_args": {"city": "Huế"},
+        "output": json.dumps({"name": "find_tutor", "arguments": {"city": city}}),
+    }
+
+
+def test_tool_layers_and_saved_expectations(service):
+    _save_run(service, _run("tutor"), outputs=[_tutor("Hà Nội")])
+    report = service.eval_run_rubric(rubric={"rules": [rule.to_dict() for rule in _TOOL_RULES]}, run_id="tutor")
+    assert service.eval_results_list()["results"] == [report]
+    assert report["tool_call_breakdown"] == {
+        "json_valid_rate": 1, "abstain_rate": 1, "name_match_rate": 1, "args_match_rate": 0,
+    }
+    scores = report["samples"][0]["rule_scores"]
+    assert [item["passed"] for item in scores] == [True, True, True, False]
+    assert scores[-1]["reason"] == "wrong_value"
+    assert "tool_call_breakdown" not in _grade([EvalRubricRule("json", "json_valid")], _tutor()).to_dict()
+
+
+def test_tool_decision_in_mixed_suite():
+    result = _grade(_TOOL_RULES, _tutor(), {"output": "Không cần", "expect_tool_call": False},
+                    {**_tutor(), "expect_tool_call": False}, {"output": "hello", "expect_tool_call": True})
+    assert [sample.score for sample in result.samples] == [100, 100, 0, 0]
+    assert result.samples[1].rule_scores[0]["passed"]
+    assert result.samples[2].rule_scores[0]["reason"] == "unexpected_tool_call"
+    assert result.samples[3].rule_scores[1]["reason"] == "missing_tool_call"
+    assert result.tool_call_breakdown["abstain_rate"] == 0.5
+
+
+@pytest.mark.parametrize("actual,expected,reason", [
+    ({"count": "3"}, {"count": 3}, "type_mismatch"),
+    ({"strict": 1}, {"strict": True}, "type_mismatch"),
+    ({"strict": True}, {"strict": 1}, "type_mismatch"),
+    ({"rows": [{"id": True}]}, {"rows": [{"id": 1}]}, "type_mismatch"),
+    ({}, {"city": "Huế"}, "missing_arg"),
+    ({"city": "Huế"}, {}, "unexpected_arg"),
+])
+def test_tool_strict_arguments(actual, expected, reason):
+    report = _grade([_TOOL_RULES[-1]], {"output": json.dumps([{"tool": "test", "args": actual}]),
+                                        "expected_args": expected})
+    assert report.samples[0].rule_scores[0]["reason"] == reason
+
+
+@pytest.mark.parametrize("array", [True, False])
+def test_tool_openai_alias_and_constraints(array):
+    def row(name, count):
+        call = {"function": {"name": name, "arguments": json.dumps({"city": " Huế ", "count": count})}}
+        return {"output": json.dumps({"tool_calls": [call] if array else call})}
+
+    rules = [EvalRubricRule("name", "tool_call_name_match", target="find_tutor", schema={"aliases": ["search"]}),
+             EvalRubricRule("args", "tool_call_args_match", schema={
+                 "allowed_values": {"city": ["Huế"]}, "conditions": {"count": {"type": "integer", "minimum": 1}},
+             })]
+    result = _grade(rules, row("search", 2), row("wrong", 0))
+    assert result.samples[0].score == 100
+    assert [r["reason"] for r in result.samples[1].rule_scores] == ["wrong_tool_name", "wrong_value"]
+
+
+def test_tool_literal_data_and_invalid_json(tmp_path):
+    marker = tmp_path / "executed"
+    code = f"eval(\"__import__('pathlib').Path('{marker}').touch()\")"
+    sample = {**_tutor(code), "expected_args": {"city": code}}
+    invalid = [code, '{"name":"x","args":{"n":NaN}}', '{"name":"x","args":{},"args":{}}',
+               '{"tool_calls":[{"function":{"name":"x","arguments":"Infinity"}}]}', "{}", "[]"]
+    result = _grade(_TOOL_RULES, sample, *({"output": text} for text in invalid))
+    assert result.samples[0].score == 100
+    assert all(not item.rule_scores[0]["passed"] for item in result.samples[1:])
+    assert not marker.exists()
+
+
+def test_tool_denominators_include_incomplete_and_missing():
+    result = grade_rubric_suite(EvalSuiteRequest(
+        "Suite", EvalRubricSpec("tools", "Tools", _TOOL_RULES),
+        expected_sample_ids=("good", "short", "absent"),
+        samples=({**_tutor(), "sample_id": "good"}, {**_tutor(), "sample_id": "short", "output_status": "incomplete"}),
+    ))
+    assert result.expected_count == 3
+    assert result.missing_count == result.incomplete_count == 1
+    assert result.pass_rate == 0.3333
+    assert list(result.tool_call_breakdown.values()) == [0.3333] * 4
+
+
+@pytest.mark.parametrize("flags", [[], ["--compact"]])
+def test_tool_cli_live_json(send_ipc, monkeypatch, capsys, flags):
+    from dataforge_workbench.cli.live_client import LiveClient
+    from dataforge_workbench.cli.main import main
+
+    def request(self, op, payload, **kwargs):
+        assert op == "live.rpc"
+        assert payload["method"] == "studio.eval.run_rubric"
+        return send_ipc(payload["method"], **{key: json.dumps(value) for key, value in payload["payload"].items()})
+
+    monkeypatch.setattr("dataforge_workbench.cli.live_client.discover_live_endpoint",
+                        lambda: {"host": "localhost", "port": 1, "token": "test"})
+    monkeypatch.setattr(LiveClient, "request", request)
+    payload = {"rubric": {"rules": [rule.to_dict() for rule in _TOOL_RULES]}, "samples": [_tutor("Hà Nội")]}
+    assert main(["live", "rpc", "studio.eval.run_rubric", json.dumps(payload), *flags]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["tool_call_breakdown"]["args_match_rate"] == 0
+    assert report["samples"][0]["rule_scores"][-1]["reason"] == "wrong_value"
+
+
+def test_tool_multiple_calls_check_every_entry():
+    calls = [{"function": "find_tutor", "args": {"city": city}} for city in ("Huế", "Hà Nội")]
+    report = _grade(_TOOL_RULES, {**_tutor(), "output": json.dumps(calls)})
+    assert report.samples[0].rule_scores[-1]["reason"] == "wrong_value"
+    assert report.samples[0].score == 75
+
+
+def test_tool_cli_rejects_duplicate_expectations(capsys):
+    from dataforge_workbench.cli.main import main
+
+    raw = '{"samples":[{"expect_tool_call":false,"expect_tool_call":true}]}'
+    assert main(["live", "rpc", "studio.eval.run_rubric", raw]) == 2
+    assert "Duplicate JSON key" in json.loads(capsys.readouterr().out)["error"]

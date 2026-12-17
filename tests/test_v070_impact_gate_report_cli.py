@@ -30,6 +30,8 @@ def _metrics(**changes):
 
 
 @pytest.mark.parametrize(("name", "value"), [
+    ("aa_noise_band", -0.1), ("aa_noise_band", float("nan")), ("min_coverage_ratio", 1.1),
+    ("min_coverage_ratio", -0.1), ("min_coverage_ratio", True),
     ("max_regression_rate", float("nan")), ("max_regression_rate", -0.1), ("max_pass_to_fail", -1),
     ("min_pass_rate", float("inf")), ("min_samples", -1), ("min_samples", 1.5),
     ("alpha", 0), ("alpha", 1), ("alpha", float("nan")), ("max_relative_weight_delta", -1),
@@ -324,3 +326,65 @@ def test_all_impact_subcommands_require_workspace_and_accept_json(args):
     with pytest.raises(SystemExit) as exc:
         parser.parse_args(["impact", *args, "--json"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("delta", [0.015, 0.02, -0.02, 0])
+def test_impact_aa_noise_band_includes_boundary(delta):
+    policy = ImpactGatePolicy(aa_noise_band=0.02, require_stat_sig_improvement=True)
+    result = evaluate_impact_gate(_metrics(pass_rate_delta=delta), policy=policy)
+    assert (result["verdict"], result["exit_code"]) == ("INCONCLUSIVE", 2)
+    assert "WITHIN_AA_NOISE_BAND" in result["reasons"]
+    assert evaluate_impact_gate(_metrics(pass_rate_delta=delta), policy=replace(
+        policy, require_stat_sig_improvement=False,
+    ))["verdict"] == "PASS"
+    assert evaluate_impact_gate(_metrics(), policy=policy)["verdict"] == "PASS"
+
+
+def test_impact_gate_rejects_selected_trial_and_requires_coverage():
+    trials = [{"pass_rate_delta": 0.003}, {"pass_rate_delta": -0.093}]
+    result = evaluate_impact_gate(_metrics(trial_metrics=trials, aggregation_mode="best_of_n"),
+                                  policy=ImpactGatePolicy(require_stat_sig_improvement=True))
+    assert result["verdict"] != "PASS"
+    assert "BEST_OF_N_DETECTED" in result["reasons"]
+    policy = ImpactGatePolicy(min_coverage_ratio=1)
+    for metrics in (_metrics(), _metrics(expected_samples=10, completed_samples=9)):
+        result = evaluate_impact_gate(metrics, policy=policy)
+        assert result["verdict"] == "INCONCLUSIVE"
+        assert "INSUFFICIENT_COVERAGE" in result["reasons"]
+    assert evaluate_impact_gate(_metrics(expected_samples=10, completed_samples=10), policy=policy)["verdict"] == "PASS"
+
+
+def test_impact_saved_trial_evidence_and_export(tmp_path):
+    report = tmp_path / "input.json"
+    with ImpactService(tmp_path / "workspace") as svc:
+        ids = []
+        for name, outcomes in (("before", [True, False]), ("after", [False, True])):
+            model = tmp_path / f"{name}.gguf"
+            model.write_bytes(b"GGUF" + name.encode())
+            artifact = svc.import_artifact(model)["artifact"]
+            report.write_text(json.dumps({"expected_samples": 3, "samples": [
+                {"sample_id": str(i), "source_group_id": "same", "runs": [
+                    {"score": int(value), "output_tokens": 2, "decode_tok_per_s": 50},
+                ]} for i, value in enumerate(outcomes)
+            ]}))
+            run = svc.ingest_eval(artifact["artifact_id"], report, split="held_out", train_sample_digests=[])
+            ids.append(run["eval_run"]["eval_id"])
+        comparison = svc.compare_evals(*ids, min_samples=1, aa_noise_band=0.02)
+        assert comparison["speed_delta"]["decode_tok_per_s"] == 0
+        assert comparison["n_clusters"] == 1
+        assert comparison["coverage_ratio"] == 2 / 3
+        assert comparison["aggregation_mode"] == "all_trials_mean"
+        policy = ImpactGatePolicy(min_samples=1, max_regression_rate=1, allow_report_only=True, min_coverage_ratio=1)
+        calibrated = svc.run_gate(comparison["comparison_id"], policy=replace(
+            policy, min_coverage_ratio=None, require_stat_sig_improvement=True,
+        ))
+        assert calibrated["verdict"] == "INCONCLUSIVE"
+        assert "WITHIN_AA_NOISE_BAND" in calibrated["reasons"]
+        exported = svc.export_report(comparison["comparison_id"], policy=policy)
+        saved = json.loads(Path(exported["json_path"]).read_text())
+        assert saved["aa_noise_band"] == 0.02
+        assert "INSUFFICIENT_COVERAGE" in saved["gate"]["reasons"]
+        assert saved["gate"]["verdict"] == "INCONCLUSIVE"
+        assert "speed_delta" not in saved["comparison"]["metrics"]
+        assert saved["pass_to_fail"] == {"count": 1, "sample_ids": ["0"]}
+        assert saved["fail_to_pass"] == {"count": 1, "sample_ids": ["1"]}

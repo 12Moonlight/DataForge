@@ -9,6 +9,15 @@
 
 **DataForge** helps you prepare training data, fine-tune a model on your own machine and check the result before exporting to GGUF or Hugging Face.
 
+### What's new in 1.1.0
+
+- **Cross-platform Local Serving & Loopback HTTP Gateway:** `LocalServeController` and `localServingAdapter` verify single-file GGUF digests (`check_id`, header validation, SHA-256), run `llama-server` workers with idle/loaded/unloaded memory telemetry and streaming desktop chat, and expose an authenticated localhost OpenAI-compatible gateway (`127.0.0.1:0`) with fail-closed clipboard profile export.
+- **Eval Lab** now has 17 rubric rules. Four check whether a tool call is valid JSON, whether the model should abstain, which tool it chose and what arguments it supplied, while keeping empty/missing/incomplete outputs in the denominator.
+- **Forge Impact** checks coverage, weights clusters by `source_group_id`, and compares the same model twice (A/A calibration) to flag gains inside the noise band as `INCONCLUSIVE`.
+- **Model Studio** covers SFT, DPO, and ORPO desktop VRAM estimates on compatible causal text hosts, warns when MLX validation has too few groups for one batch (`DF618`), and blocks adapter export if training made no optimizer update.
+
+See the [changelog](CHANGELOG.md) for details. Published installer links below remain on verified `v1.0.0` assets until `v1.1.0` installers finish building.
+
 ### Forge Impact · Why block a model that got more answers right?
 
 In this synthetic example the score rose from **16 to 19 out of 24**. Five answers improved, but two previously correct answers failed. That is **8.33%** of all pairs, above the 2% limit, so Forge Impact returned **FAIL**. Explore the results without a GPU or model download.
@@ -38,12 +47,12 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 
 ## Features
 
-These readiness labels apply to DataForge `1.0.0`. Public CLI, Live IPC, MCP, and `.v1` manifest contracts follow [`docs/STABILITY.md`](docs/STABILITY.md).
+These readiness labels apply to DataForge `1.1.0`. Public CLI, Live IPC, MCP, and `.v1` manifest contracts follow [`docs/STABILITY.md`](docs/STABILITY.md).
 
 | Maturity | Scope | What to expect |
 | --- | --- | --- |
 | Stable | Workspace initialization, text ingest, dataset checks and export, offline rubric scoring | Try these with the sample files without a GPU. |
-| Beta | Desktop, advanced CLI, MCP, Hub, memory estimates, presets, text LoRA (SFT/DPO/ORPO), MLX, CUDA, SSH, Colab, Forge Impact, GGUF/HF export | Check your target environment and reload the exact exported file. |
+| Beta | Desktop, advanced CLI, MCP, Hub, Local Serving (GGUF / loopback HTTP gateway), memory estimates (SFT/DPO/ORPO), presets, text LoRA, MLX, CUDA, SSH, Colab, Forge Impact, GGUF/HF export | Check your target environment and reload the exact exported file. |
 | Experimental | VLM, Whisper LoRA, steering, weight edits, LoRA scale sweeps | Work on copies and validate results independently. |
 
 - **Dataset preparation:** Ingest text, Markdown, subtitles, documents, or SFT files (`.jsonl`, `.csv`, `.tsv`), run quality checks and human review, and export clean training sets.
@@ -51,7 +60,7 @@ These readiness labels apply to DataForge `1.0.0`. Public CLI, Live IPC, MCP, an
 - **Pro Training Engine & steering:** Configure **18 Pro hyperparameters** (`ProTrainingConfig`), estimate memory beforehand with the read-only **Pre-flight VRAM Estimator**, export/import inert versioned JSON presets (`dataforge.training_preset.v1`), and train **SFT, DPO, and ORPO** LoRA/QLoRA adapters through a **2-tier Quick/Pro Desktop UI** with unified deterministic plan digests across CausalLM, Seq2Seq, **Apple Silicon MLX** (`mlx-lm>=0.32.0`), and **Google Colab** (with checkpoint resume and configurable GPU fallback order) — alongside contrastive steering extraction and neuron inspection.
 - **Hugging Face Hub & security hardening:** Search, commit-SHA-pin, supply-chain-scan, pull, and push Hub models backed by OS Keychain credential storage and kernel subprocess sandboxing.
 - **Low-memory weight surgery:** Edit sharded `.safetensors` checkpoints shard by shard without loading full models into RAM.
-- **Evaluation & export:** Run **12-rule deterministic Eval Lab rubrics** (including `word_count` ranges and pure-stdlib **WER / CER** speech metrics `max_wer` and `max_cer`), compare multi-run metric & regression diffs, evaluate base/steered/fine-tuned batch prompts, and export standalone **GGUF** (Ollama, `llama.cpp`) or **HuggingFace Merged** (MLX, CTranslate2) models.
+- **Evaluation & export:** Run **deterministic Eval Lab rubrics** (including `word_count` ranges and pure-stdlib **WER / CER** speech metrics `max_wer` and `max_cer`), compare multi-run metric & regression diffs, evaluate base/steered/fine-tuned batch prompts, and export standalone **GGUF** (Ollama, `llama.cpp`) or **HuggingFace Merged** (MLX, CTranslate2) models.
 - **Zero-bloat core:** Pure Python standard-library core and desktop sidecar; heavy ML dependencies remain in your external Python environment or Colab.
 - **Multimodal VLM, Whisper LoRA & Native MCP Server:** Content-addressed multimodal and container-validated `audio_stt` bundle manifests (`studio/bundles.py`), hardened Apache-2.0 `vlm.trl_sft.v1` and **`audio.whisper_lora.v1` (Whisper LoRA CUDA Preview)** recipe compilation with resumable chunked SSH transport, and a built-in `dforge mcp` stdio server (15 compact tools over **91 RPCs**, see [`docs/mcp.md`](docs/mcp.md)).
 

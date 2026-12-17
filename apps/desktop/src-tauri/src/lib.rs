@@ -6,11 +6,18 @@ mod update_download;
 mod bounded_json;
 mod multimodal_commands;
 mod hf_browser_commands;
+mod local_runtime;
+mod managed_llama;
+mod local_serve_owner;
+mod local_profile_clipboard;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod local_chat_v11;
 mod impact_commands;
 #[cfg(unix)]
 mod process_tree;
 pub mod secrets;
 mod app_updater;
+mod app_shutdown;
 mod types;
 mod workspace_prefs;
 mod sidecar_protocol;
@@ -294,6 +301,10 @@ impl ManagedChild {
         })
     }
 
+    pub(crate) fn pid(&self) -> u32 {
+        self.process.id()
+    }
+
     fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
         self.process.try_wait()
     }
@@ -378,6 +389,7 @@ impl SidecarControl {
 }
 
 struct Sidecar {
+    session_id: String,
     child: Arc<Mutex<ManagedChild>>,
     writes: SyncSender<SidecarWrite>,
     frames: Receiver<FrameMessage>,
@@ -442,6 +454,17 @@ fn sidecar_forwarded_env_keys() -> &'static [&'static str] {
             "VIRTUAL_ENV",
             "DATAFORGE_SECRET_BACKEND",
         ]
+    }
+}
+
+// Classify one already-observed event; waiting and the original deadline stay in spawn.
+fn classify_startup_frame(event: Result<FrameMessage, RecvTimeoutError>) -> Result<Vec<u8>, BridgeFault> {
+    match event {
+        Ok(Ok(Some(frame))) => Ok(frame),
+        Ok(Ok(None)) => Err(BridgeFault("DF622")),
+        Ok(Err(code)) => Err(BridgeFault(code)),
+        Err(RecvTimeoutError::Timeout) => Err(BridgeFault("DF623")),
+        Err(RecvTimeoutError::Disconnected) => Err(BridgeFault("DF622")),
     }
 }
 
@@ -549,6 +572,7 @@ impl Sidecar {
         }
         let child = Arc::new(Mutex::new(child));
         let mut sidecar = Self {
+            session_id: Uuid::new_v4().to_string(),
             child,
             writes,
             frames,
@@ -566,16 +590,9 @@ impl Sidecar {
             deadline,
             "DF623",
         )?;
-        let frame = match sidecar
-            .frames
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        {
-            Ok(Ok(Some(frame))) => frame,
-            Ok(Ok(None)) => return Err(BridgeFault("DF622")),
-            Ok(Err(code)) => return Err(BridgeFault(code)),
-            Err(RecvTimeoutError::Timeout) => return Err(BridgeFault("DF623")),
-            Err(RecvTimeoutError::Disconnected) => return Err(BridgeFault("DF622")),
-        };
+        let frame = classify_startup_frame(
+            sidecar.frames.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+        )?;
         if Instant::now() >= deadline {
             return Err(BridgeFault("DF623"));
         }
@@ -781,6 +798,69 @@ fn sidecar_path(resource_dir: &Path) -> PathBuf {
     resource_dir.join(SIDE_CAR_DIR).join(SIDE_CAR_EXECUTABLE)
 }
 
+// The host advertises support only for its current child, not for the protocol ID.
+fn vram_objective_capability(health: &Value) -> Result<bool, BridgeFault> {
+    if health.get("state").and_then(Value::as_str) != Some("healthy")
+        || !health.get("dataforge_version").and_then(Value::as_str)
+            .is_some_and(|version| !version.trim().is_empty() && version.len() <= 32)
+    {
+        return Err(BridgeFault("DF627"));
+    }
+    Ok(health.get("vram_objective") == Some(&Value::Bool(true)))
+}
+
+fn checked_vram_payload(health: &Value, payload: &Value) -> Result<Value, BridgeFault> {
+    let supported = vram_objective_capability(health)?;
+    let mut checked = payload.as_object().ok_or(BridgeFault("DF618"))?.clone();
+    match checked.get("objective") {
+        None => {}
+        Some(Value::String(value)) if value == "sft" => {
+            if !supported { checked.remove("objective"); }
+        }
+        Some(Value::String(value)) if supported && matches!(value.as_str(), "dpo" | "orpo")
+            && checked.get("target_family").map_or(true, |family| family == "text_causal") => {}
+        _ => return Err(BridgeFault("DF618")),
+    }
+    Ok(Value::Object(checked))
+}
+
+#[cfg(test)]
+mod vram_compatibility {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn unsupported_child_cannot_receive_a_preference_or_explicit_sft() {
+        for flag in [Value::Null, json!(false), json!(1), json!("true"), json!({})] {
+            let health = json!({"state":"healthy","dataforge_version":"1.1","vram_objective":flag});
+            let sft = json!({"base_model":"model","objective":"sft"});
+            assert_eq!(checked_vram_payload(&health, &sft).unwrap(), json!({"base_model":"model"}));
+            for objective in ["dpo","orpo","invalid"] {
+                let p = json!({"base_model":"model","objective":objective});
+                assert_eq!(checked_vram_payload(&health, &p).unwrap_err().0, "DF618");
+            }
+        }
+        assert!(!vram_objective_capability(&json!({"state":"healthy","dataforge_version":"1.9"})).unwrap());
+        for health in [json!({}), json!({"state":"offline","vram_objective":true}),
+                       json!({"state":"healthy","dataforge_version":" ","vram_objective":true})] {
+            assert_eq!(checked_vram_payload(&health, &json!({"base_model":"m"})).unwrap_err().0, "DF627");
+        }
+    }
+
+    #[test]
+    fn preference_requires_a_capable_causal_target() {
+        let health = json!({"state":"healthy","dataforge_version":"1.0.0","vram_objective":true});
+        for objective in ["dpo","orpo"] {
+            let p = json!({"base_model":"model","objective":objective});
+            assert_eq!(checked_vram_payload(&health, &p).unwrap(), p);
+            for family in ["text_mlx","text_seq2seq"] {
+                let q = json!({"base_model":"model","target_family":family,"objective":objective});
+                assert_eq!(checked_vram_payload(&health, &q).unwrap_err().0, "DF618");
+            }
+        }
+    }
+}
+
 struct Bridge {
     child: Option<Sidecar>,
     control: Arc<SidecarControl>,
@@ -875,6 +955,24 @@ impl Bridge {
         timeout: Duration,
     ) -> Result<Value, BridgeFault> {
         if self.control.stopping.load(Ordering::SeqCst) { return Err(BridgeFault("DF628")); }
+        // The UI may have seen a previous child. Recheck under this bridge lock,
+        // including for direct Live RPC. Never start/retry a child for an estimate.
+        let checked;
+        let (payload, timeout) = if method == "studio.estimate_vram" {
+            if self.child.is_none() || self.status.state != "connected" {
+                return Err(BridgeFault("DF620"));
+            }
+            let start = Instant::now();
+            let health = self.request_payload_with_timeout(
+                executable, "health.ping", &serde_json::json!({}), false, timeout,
+            )?;
+            checked = checked_vram_payload(&health, payload)?;
+            let remaining = timeout.saturating_sub(start.elapsed());
+            if remaining.is_zero() { return Err(BridgeFault("DF626")); }
+            (&checked, remaining)
+        } else {
+            (payload, timeout)
+        };
         if method == "plugin.invoke" {
             self.last_plugin_invocation_diagnostic = None;
         }
@@ -1221,15 +1319,14 @@ async fn health_ping(
         let value = guard
             .request(&executable, "health.ping", true)
             .map_err(|fault| fault.diagnostic())?;
+        let vram_objective = vram_objective_capability(&value).map_err(|fault| fault.diagnostic())?;
+        let vram_session = guard.child.as_ref().ok_or_else(|| DesktopDiagnostic::new("DF620"))?
+            .session_id.clone();
         let wire: SidecarHealthResult =
             serde_json::from_value(value).map_err(|_| DesktopDiagnostic::new("DF627"))?;
-        if wire.state != "healthy"
-            || wire.dataforge_version.is_empty()
-            || wire.dataforge_version.len() > 32
-        {
-            return Err(DesktopDiagnostic::new("DF627"));
-        }
         Ok(HealthResult {
+            vram_session,
+            vram_objective,
             state: wire.state,
             dataforge_version: wire.dataforge_version,
         })
@@ -2349,21 +2446,28 @@ async fn secrets_delete(
     .await
 }
 
-fn schedule_bounded_shutdown(
-    timeout: Duration,
-    cleanup: impl FnOnce() + Send + 'static,
-    finish: impl FnOnce() + Send + 'static,
-) {
-    let deadline = Instant::now() + timeout;
-    let (done, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        cleanup();
-        let _ = done.send(());
-    });
-    thread::spawn(move || {
-        let _ = receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()));
-        finish();
-    });
+fn request_app_shutdown(app: &tauri::AppHandle, code: i32, prevent_exit: impl FnOnce()) {
+    let gate = app.state::<Arc<app_shutdown::Gate>>();
+    let Some(ticket) = gate.inner().request(code, SHUTDOWN_TIMEOUT, prevent_exit) else {
+        return;
+    };
+    let control = Arc::clone(app.state::<Arc<SidecarControl>>().inner());
+    control.stopping.store(true, Ordering::SeqCst);
+    let force = Arc::clone(&control);
+    let live = Arc::clone(app.state::<Arc<live_ipc::LiveState>>().inner());
+    let engine = Arc::clone(app.state::<Arc<managed_llama::Controller>>().inner());
+    let local_serve = Arc::clone(app.state::<Arc<local_serve_owner::LocalServeController>>().inner());
+    let app = app.clone();
+    ticket.schedule(
+        move |deadline| {
+            local_serve.shutdown();
+            engine.shutdown();
+            live_ipc::shutdown_live_server(&live);
+            control.shutdown_until(deadline);
+        },
+        move || force.terminate(),
+        move |code| app.exit(code),
+    );
 }
 
 #[tauri::command]
@@ -2373,6 +2477,23 @@ async fn shutdown_backend(state: State<'_, Arc<Mutex<Bridge>>>) -> Result<(), De
         lock_bridge(&bridge)?
             .shutdown()
             .map_err(|fault| fault.diagnostic())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn local_runtime_control(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<managed_llama::Controller>>,
+    action: String,
+) -> Result<Value, DesktopDiagnostic> {
+    if !matches!(action.as_str(), "status" | "start" | "stop") {
+        return Err(DesktopDiagnostic::new("DF618"));
+    }
+    let controller = Arc::clone(state.inner());
+    let root = app.path().resource_dir().map_err(|_| DesktopDiagnostic::new("DF620"))?;
+    spawn_ipc(move || {
+        Ok(controller.request(&action, &root, option_env!("DATAFORGE_LOCAL_RUNTIME_PIN")))
     })
     .await
 }
@@ -2468,7 +2589,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Arc::new(Mutex::new(bridge)))
         .manage(control)
-        .manage(Arc::new(AtomicBool::new(false)))
+        .manage(Arc::new(managed_llama::Controller::default()))
+        .manage(Arc::new(local_serve_owner::LocalServeController::new()))
+        .manage(Arc::new(app_shutdown::Gate::default()))
         .manage(Arc::new(Mutex::new(WorkspacePreference::default())))
         .manage(Arc::new(live_ipc::LiveState::default()))
         .setup(|app| {
@@ -2582,6 +2705,19 @@ pub fn run() {
             studio_run_cancel,
             hf_browser_commands::hf_model_tree,
             hf_browser_commands::hf_downloads_list,
+            hf_browser_commands::hf_import_gguf,
+            local_runtime_control,
+            local_serve_owner::local_serve_status,
+            local_serve_owner::local_serve_load,
+            local_serve_owner::local_serve_unload,
+            local_serve_owner::local_serve_chat_send,
+            local_serve_owner::local_serve_chat_cancel,
+            local_serve_owner::local_serve_http_start,
+            local_serve_owner::local_serve_http_stop,
+            local_serve_owner::local_serve_copy_profile,
+            local_serve_owner::local_serve_revoke_profile,
+            local_serve_owner::local_serve_probe_tools,
+            local_serve_owner::local_serve_quit,
             hf_browser_commands::hf_download_cancel,
             studio_hf_status,
             studio_hf_auth,
@@ -2608,18 +2744,7 @@ pub fn run() {
             match event {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
-                    let closing = window.state::<Arc<AtomicBool>>();
-                    if !closing.swap(true, Ordering::SeqCst) {
-                        let control = Arc::clone(window.state::<Arc<SidecarControl>>().inner());
-                        control.stopping.store(true, Ordering::SeqCst);
-                        let force = Arc::clone(&control);
-                        let live = Arc::clone(window.state::<Arc<live_ipc::LiveState>>().inner());
-                        let app = window.app_handle().clone();
-                        schedule_bounded_shutdown(SHUTDOWN_TIMEOUT, move || {
-                            live_ipc::shutdown_live_server(&live);
-                            control.shutdown_until(Instant::now() + SHUTDOWN_TIMEOUT);
-                        }, move || { force.terminate(); app.exit(0); });
-                    }
+                    request_app_shutdown(window.app_handle(), 0, || {});
                 }
                 tauri::WindowEvent::DragDrop(drag_event) => match drag_event {
                     tauri::DragDropEvent::Enter { .. } => {
@@ -2672,23 +2797,7 @@ pub fn run() {
         .expect("failed to build DataForge desktop shell")
         .run(|app_handle, event| {
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
-                let closing = app_handle.state::<Arc<AtomicBool>>();
-                if !closing.swap(true, Ordering::SeqCst) {
-                    api.prevent_exit();
-                    let control = Arc::clone(app_handle.state::<Arc<SidecarControl>>().inner());
-                    control.stopping.store(true, Ordering::SeqCst);
-                    let force = Arc::clone(&control);
-                    let live = Arc::clone(app_handle.state::<Arc<live_ipc::LiveState>>().inner());
-                    let app = app_handle.clone();
-                    schedule_bounded_shutdown(
-                        SHUTDOWN_TIMEOUT,
-                        move || {
-                            live_ipc::shutdown_live_server(&live);
-                            control.shutdown_until(Instant::now() + SHUTDOWN_TIMEOUT);
-                        },
-                        move || { force.terminate(); app.exit(code.unwrap_or(0)); },
-                    );
-                }
+                request_app_shutdown(app_handle, code.unwrap_or(0), || api.prevent_exit());
             }
         });
 }

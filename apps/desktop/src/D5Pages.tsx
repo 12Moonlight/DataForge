@@ -311,7 +311,8 @@ export function ExportPage({ ready }: { ready: boolean }) {
     if (exporting) return;
     if (!listing.datasets.some((item) => item.manifestArtifactId === selected)) {
       const first = listing.datasets.find((item) => item.verificationState === "VALID") ?? listing.datasets[0];
-      setSelected(first?.manifestArtifactId ?? "");
+      // A click can land after the list commits but before this effect runs.
+      setSelected((current) => current === selected ? (first?.manifestArtifactId ?? "") : current);
       setPrepared(null);
     }
   }, [listing.datasets, selected, exporting]);

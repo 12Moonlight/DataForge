@@ -5,9 +5,10 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from statistics import mean
 from typing import Any
 
-from .paired_stats import _field
+from .paired_stats import _best_of_n, _coverage_ratio, _field, _metric, _trials
 
 IMPACT_GATE_SCHEMA = "dataforge.impact.gate.v1"
 _EXIT_CODES = {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 2}
@@ -30,14 +31,19 @@ class ImpactGatePolicy:
     allow_report_only: bool = False
     reject_xray_nan_inf: bool = True
     max_relative_weight_delta: float | None = None
+    aa_noise_band: float | None = None
+    min_coverage_ratio: float | None = None
 
     def __post_init__(self) -> None:
-        for field in ("max_regression_rate", "min_pass_rate", "max_relative_weight_delta"):
+        for field in ("max_regression_rate", "min_pass_rate", "max_relative_weight_delta",
+                      "aa_noise_band", "min_coverage_ratio"):
             value = getattr(self, field)
-            if field == "max_relative_weight_delta" and value is None:
+            if field in ("max_relative_weight_delta", "aa_noise_band", "min_coverage_ratio") and value is None:
                 continue
             if not _is_finite_number(value) or value < 0:
                 raise ValueError(f"{field} must be finite and non-negative")
+        if self.min_coverage_ratio is not None and self.min_coverage_ratio > 1:
+            raise ValueError("min_coverage_ratio must be at most one")
         for field in ("min_samples", "max_pass_to_fail"):
             value = getattr(self, field)
             if field == "max_pass_to_fail" and value is None:
@@ -121,6 +127,30 @@ def evaluate_impact_gate(
     if status == "CONTAMINATED" or "CONTAMINATED" in contamination:
         failures.append("contaminated: evaluation overlaps with training or development data")
 
+    if _best_of_n(metrics):
+        inconclusive.append("BEST_OF_N_DETECTED")
+    if metrics.get("no_valid_trials"):
+        inconclusive.append("NO_VALID_TRIALS")
+    if "INSUFFICIENT_COVERAGE" in (metrics.get("status_reasons") or []):
+        inconclusive.append("INSUFFICIENT_COVERAGE")
+    elif policy.min_coverage_ratio is not None:
+        ratio = _coverage_ratio(metrics)
+        if not _is_finite_number(ratio) or not policy.min_coverage_ratio <= ratio <= 1:
+            inconclusive.append("INSUFFICIENT_COVERAGE")
+
+    trials = _trials(metrics)
+    if trials is not None:
+        # Aggregate comparison-level evidence too. A selected run's CI cannot certify the mean.
+        metrics = dict(metrics)
+        for key in ("pass_rate_delta", "candidate_pass_rate", "regression_rate"):
+            values = [_metric(t, key) for t in trials]
+            if values and all(map(_is_finite_number, values)):
+                metrics[key] = mean(values)
+            else:
+                inconclusive.append(f"missing_metric: trial {key}")
+        if policy.require_stat_sig_improvement:
+            inconclusive.append("missing_metric: paired all-trials significance")
+
     matrix = metrics.get("matrix")
     checks = [
         ("regression_rate", metrics.get("regression_rate"), policy.max_regression_rate, False),
@@ -139,20 +169,31 @@ def evaluate_impact_gate(
         delta = metrics.get("pass_rate_delta")
         p_value = _field(metrics.get("mcnemar"), "p_value")
         ci_low = _field(metrics.get("bootstrap_pass_rate"), "ci_low")
-        if any(_is_finite_number(value) and value <= 0 for value in (delta, ci_low)) or (
-            _is_finite_number(p_value) and p_value >= policy.alpha
-        ):
-            failures.append("no_statistically_significant_improvement: paired results do not meet policy")
-        elif not all(map(_is_finite_number, (delta, p_value, ci_low))):
-            inconclusive.append("missing_metric: statistical improvement evidence is incomplete")
+        band = policy.aa_noise_band
+        if band is None:
+            band = metrics.get("aa_noise_band")
+        if band is not None and (not _is_finite_number(band) or band < 0):
+            inconclusive.append("INVALID_AA_NOISE_BAND")
+        elif band is not None and _is_finite_number(delta) and abs(delta) <= band:
+            inconclusive.append("WITHIN_AA_NOISE_BAND")
+        elif "INSUFFICIENT_COVERAGE" not in inconclusive:
+            if any(_is_finite_number(value) and value <= 0 for value in (delta, ci_low)) or (
+                _is_finite_number(p_value) and p_value >= policy.alpha
+            ):
+                failures.append("no_statistically_significant_improvement: paired results do not meet policy")
+            elif not all(map(_is_finite_number, (delta, p_value, ci_low))):
+                inconclusive.append("missing_metric: statistical improvement evidence is incomplete")
 
-    if status == "STALE" or _eval_field(candidate_eval, "stale"):
+    stale = status == "STALE" or bool(_eval_field(candidate_eval, "stale"))
+    if metrics.get("artifact_issues"):
+        inconclusive.append("artifact_unverified: re-import and compare the current model files")
+    if stale:
         inconclusive.append("stale_evaluation")
     elif status == "INCONCLUSIVE":
         inconclusive.append("comparison_inconclusive")
     elif status not in {"COMPARABLE", "CONTAMINATION_UNKNOWN", "NOT_COMPARABLE", "CONTAMINATED"}:
         inconclusive.append("unknown_comparison_status")
-    n_paired = metrics.get("n_paired")
+    n_paired = metrics.get("n_clusters", metrics.get("n_paired"))
     if type(n_paired) is not int or n_paired < policy.min_samples:
         inconclusive.append("insufficient_samples: too few paired samples for policy")
     if not policy.allow_contamination_unknown and (status == "CONTAMINATION_UNKNOWN"
@@ -162,8 +203,13 @@ def evaluate_impact_gate(
     if not policy.allow_report_only and tier == "REPORT_ONLY_UNVERIFIED":
         inconclusive.append("report_only_unverified: candidate evaluation was ingested from an external report")
 
-    verdict = "FAIL" if failures else "INCONCLUSIVE" if inconclusive else "PASS"
+    # An uncalibrated claim or incomplete benchmark cannot establish an A/B verdict.
+    if "WITHIN_AA_NOISE_BAND" in inconclusive or "INSUFFICIENT_COVERAGE" in inconclusive:
+        verdict = "INCONCLUSIVE"
+    else:
+        verdict = "FAIL" if failures else "INCONCLUSIVE" if inconclusive else "PASS"
     return {
         "schema": IMPACT_GATE_SCHEMA, "verdict": verdict, "exit_code": _EXIT_CODES[verdict],
-        "reasons": failures + inconclusive, "policy": asdict(policy), "release_artifact_verified": verified,
+        "reasons": failures + inconclusive, "policy": asdict(policy),
+        "release_artifact_verified": verified and not stale and not metrics.get("artifact_issues"),
     }

@@ -40,6 +40,7 @@ from .telemetry import (
     append_telemetry_event,
     consume_dataforge_event_lines,
     extract_emitted_artifact_targets,
+    iter_physical_jsonl_lines,
 )
 
 _LOCAL_PACKAGES = (
@@ -381,8 +382,8 @@ def probe_local_compute(python_executable: str = "") -> dict[str, Any]:
                 timeout=25,
                 check=False,
             )
-            if proc.returncode == 0 and proc.stdout.strip():
-                parsed = json.loads(proc.stdout.strip().splitlines()[-1])
+            if proc.returncode == 0 and (stdout_lines := list(iter_physical_jsonl_lines(proc.stdout))):
+                parsed = json.loads(stdout_lines[-1])
                 if isinstance(parsed, dict):
                     py_info.update(parsed)
             else:

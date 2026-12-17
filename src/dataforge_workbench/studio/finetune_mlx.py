@@ -8,6 +8,7 @@ This sidecar module itself uses strictly Python stdlib plus DataForge Studio hel
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import stat
@@ -16,7 +17,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from dataforge_workbench.security.paths import is_link_metadata, pin_artifact_directory
+from dataforge_workbench.security.paths import (
+    is_link_metadata,
+    open_artifact_file,
+    pin_artifact_directory,
+)
 from dataforge_workbench.security.supply_chain import validate_hf_revision
 
 from .finetune_templates import (
@@ -231,6 +236,34 @@ def _sample_mac_hw() -> dict[str, object]:
     return hw'''
 
 
+def _check_mlx_validation_batch(source: Path, ratio: float, batch_size: int) -> None:
+    # Match _prepare_mlx_dataset grouping, ignoring metadata outside the training content.
+    groups: set[str] = set()
+    count = 0
+    try:
+        with open_artifact_file(source) as dataset:
+            for line in dataset:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise TypeError("Expected an SFT object")
+                messages = row.get("messages")
+                record = ({"messages": messages} if isinstance(messages, list) and messages
+                          else {"text": str(row.get("text") or "")})
+                groups.add(json.dumps(record, ensure_ascii=False))
+                count = min(math.ceil(len(groups) * ratio), len(groups) - 1)
+                if count >= batch_size:
+                    return
+    except (OSError, TypeError, ValueError) as exc:
+        raise StudioError("DF618", "Cannot read MLX validation records") from exc
+    raise StudioError(
+        "DF618",
+        f"MLX validation val_group_count={count} is below batch_size={batch_size}. "
+        "Reduce batch_size, increase eval_split_ratio or add distinct records.",
+    )
+
+
 def render_mlx_training_script(
     config: FinetuneJobConfig,
     *,
@@ -252,6 +285,9 @@ def render_mlx_training_script(
         config, target_family="text_mlx", execution_mode="local_mlx", dataset_path=remote_dataset_path or None,
         unsloth_active=unsloth_active, dataset_source_path=dataset_source_path,
     )
+    if payload.get("eval_split_ratio", 0) > 0:
+        source = config.sft_jsonl_path if dataset_source_path is None else dataset_source_path
+        _check_mlx_validation_batch(Path(source), payload["eval_split_ratio"], payload["batch_size"])
     prelude = _render_colab_runtime_prelude(
         json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False),
         required_packages=_MLX_PACKAGES,
@@ -397,6 +433,10 @@ def _prepare_mlx_dataset(rows: list[dict[str, object]], data_dir: Path) -> tuple
             raise RuntimeError("DF618: A validation split requires at least two distinct training records")
         random.Random(CONFIG.get("seed", 0)).shuffle(group_keys)
         val_group_count = max(1, min(math.ceil(len(group_keys) * ratio), len(group_keys) - 1))
+        if val_group_count < CONFIG["batch_size"]:
+            raise RuntimeError(
+                f"DF618: MLX validation val_group_count={{val_group_count}} is below batch_size={{CONFIG['batch_size']}}"
+            )
         train_lines = [item for k in group_keys[:-val_group_count] for item in unique_groups[k]]
         valid_lines = [item for k in group_keys[-val_group_count:] for item in unique_groups[k]]
     elif len(formatted) == 1:
@@ -571,6 +611,7 @@ def main() -> None:
     loss_history: list[dict[str, object]] = []
     tail_lines: list[str] = []
     assert proc.stdout is not None
+    micro_steps = optimizer_steps = 0
     for raw_line in proc.stdout:
         line = raw_line.rstrip("\\n")
         if line:
@@ -583,6 +624,10 @@ def main() -> None:
         if not match:
             continue
         step_val = int(match.group("step"))
+        # mlx-lm updates on completed iterations divisible by grad_accumulation_steps.
+        # Reports are cumulative (steps_per_report=1), including after an early stop.
+        micro_steps = max(micro_steps, step_val)
+        optimizer_steps = micro_steps // accumulation_steps
         loss_val = round(float(match.group("loss")), 4)
         fields = match.groupdict()
         lr_raw = fields.get("lr")
@@ -594,6 +639,8 @@ def main() -> None:
         eta_s = round(max(0, total_iters - step_val) / max(1e-3, steps_per_sec), 1)
         ev_fields: dict[str, object] = {{
             "step": step_val,
+            "micro_steps": micro_steps,
+            "optimizer_steps": optimizer_steps,
             "total_steps": total_iters,
             "epoch": round(min(float(epochs), step_val / max(1, steps_per_epoch)), 3),
             "loss": loss_val,
@@ -611,9 +658,14 @@ def main() -> None:
         emit("train_step", **ev_fields)
 
     returncode = proc.wait()
+    if returncode != 0 or optimizer_steps == 0:
+        emit("training_failed", micro_steps=micro_steps, optimizer_steps=optimizer_steps, backend="local_mlx")
     if returncode != 0:
         detail = " | ".join(tail_lines[-6:])
         raise RuntimeError(f"mlx_lm lora exited with code {{returncode}}: {{detail}}")
+
+    if optimizer_steps == 0:
+        raise RuntimeError("DF618: No MLX optimizer updates confirmed. Check training logs and gradient accumulation.")
 
     meta_path = adapter_dir / "dataforge_adapter_meta.json"
     meta_path.write_text(
@@ -621,6 +673,9 @@ def main() -> None:
             {{
                 "backend": "local_mlx",
                 "adapter_format": "mlx_lora",
+                "adapter_layout": "mlx_lora_ab",
+                "micro_steps": micro_steps,
+                "optimizer_steps": optimizer_steps,
                 "base_model": CONFIG["base_model"],
                 "lora_r": lora_r,
                 "lora_alpha": lora_alpha,
@@ -645,6 +700,9 @@ def main() -> None:
         "base_model": CONFIG["base_model"],
         "backend": "local_mlx",
         "train_rows": train_count,
+        "micro_steps": micro_steps,
+        "optimizer_steps": optimizer_steps,
+        "adapter_layout": "mlx_lora_ab",
         "epochs": epochs,
         "lora_r": lora_r,
         "train_loss": final_loss,

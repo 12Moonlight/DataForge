@@ -25,6 +25,7 @@ from typing import Any
 from dataforge_workbench.plugins.models import PluginError
 from dataforge_workbench.plugins.url_transport import PublicHTTPSHandler
 from dataforge_workbench.security.paths import (
+    reject_link_ancestors,
     contained_destination,
     destination_key,
     external_relative_path,
@@ -38,7 +39,9 @@ from dataforge_workbench.security.supply_chain import (
     validate_hf_revision,
 )
 from dataforge_workbench.state import LocalFileLock
+from dataforge_workbench.studio.gguf_library import _layout, free_disk_bytes, reuse_gguf
 from dataforge_workbench.studio.hf_catalog import (
+    _complete_gguf_shard_group,
     gguf_shard_group,
     hf_file_size,
     list_downloads,
@@ -681,6 +684,20 @@ class HuggingFaceHubClient:
             raise StudioError("DF618", "Search query cannot be empty")
         bounded_limit = max(1, min(int(limit), 50))
 
+        link: tuple[str, str, str] | None = None
+        if "://" in clean_query:
+            match = re.fullmatch(
+                r"https://(?:www\.)?huggingface\.co/([^/?#]+/[^/?#]+)"
+                r"(?:/(?:tree|resolve|blob)/(main|[0-9a-f]{40})(?:/([^?#]+\.gguf))?)?/?(?:\?download=true)?",
+                clean_query,
+            )
+            if kind != "model" or not match:
+                raise StudioError("DF618", "Use a Hugging Face model URL, main or an exact commit")
+            repo = validate_hf_repo_id(match[1])
+            filename = urllib.parse.unquote(match[3] or "")
+            if filename:
+                _validate_rfilename(filename)
+            link = (repo, match[2] or "main", filename)
         params: list[tuple[str, str]] = []
         if clean_query == "__trending__":
             params.extend([("sort", "trendingScore"), ("direction", "-1")])
@@ -693,12 +710,20 @@ class HuggingFaceHubClient:
             params.append(("filter", "safetensors"))
         endpoint = "/api/models" if kind == "model" else "/api/datasets"
         url = f"{self.base_url}{endpoint}?{urllib.parse.urlencode(params)}"
+        if link:
+            url = f"{self.base_url}/api/models/{link[0]}/revision/{link[1]}?blobs=true"
         try:
             payload = self._request_json(url)
         except StudioError as exc:
             if not self._token or exc.code != "DF618":
                 raise
             payload = self._request_json(url, include_auth=False)
+        if link:
+            if (not isinstance(payload, Mapping) or payload.get("id") != link[0]
+                    or not re.fullmatch(r"[0-9a-f]{40}", str(payload.get("sha", "")))
+                    or (link[1] != "main" and payload.get("sha") != link[1])):
+                raise StudioError("DF618", "Hub link could not be resolved to its exact revision")
+            payload = [payload]
         if not isinstance(payload, list):
             raise StudioError("DF099", "Unexpected search response from Hugging Face Hub")
 
@@ -792,6 +817,7 @@ class HuggingFaceHubClient:
                     "model_family_hint": family,
                     "parameter_count_hint": parameter_hint[1].upper() if parameter_hint else "",
                     "avatar_data_url": "",
+                    **({"linked_file": link[2]} if link and link[2] else {}),
                 }
             )
 
@@ -1025,6 +1051,17 @@ class HuggingFaceHubClient:
             raise StudioError("DF618", "kind must be 'model' or 'dataset'")
 
         selected_set = {str(item).strip() for item in (selected_files or ()) if str(item).strip()}
+        if kind == "model" and selected_set and all(name.lower().endswith(".gguf") and not gguf_shard_group(name)
+                                                    for name in selected_set):
+            for name in selected_set:
+                _validate_rfilename(name)
+            cache_key = json.dumps([kind, clean_repo, pinned_rev, sorted(selected_set)])
+            suffix = hashlib.sha256(cache_key.encode()).hexdigest()[:16]
+            label = f"{clean_repo.replace('/', '--')}--{pinned_rev[:12]}--{suffix}"
+            saved = reuse_gguf(Path(dest_root) / "models" / label, clean_repo, pinned_rev,
+                               {name: (0, None) for name in selected_set})
+            if saved:
+                return saved
         tree_entries = self.list_tree(clean_repo, pinned_rev, kind=kind)
         if len(tree_entries) > HF_MAX_REPOSITORY_FILES:
             raise StudioError("DF618", "Hugging Face repository exceeds file limit")
@@ -1039,12 +1076,7 @@ class HuggingFaceHubClient:
             if (group := gguf_shard_group(rf)) in selected_groups:
                 groups.setdefault(group, set()).add(rf)
         for group in selected_groups:
-            prefix, count = group
-            shard_paths = {path.casefold() for path in groups.get(group, ())}
-            if count == 0 or len(shard_paths) != count or any(
-                f"{prefix}-{index:05}-of-{count:05}.gguf".casefold() not in shard_paths
-                for index in range(1, count + 1)
-            ):
+            if not _complete_gguf_shard_group(group, groups.get(group, ())):
                 raise StudioError("DF618", "Incomplete Hugging Face GGUF shard group")
             selected_set.update(groups[group])
 
@@ -1081,6 +1113,21 @@ class HuggingFaceHubClient:
         kind_dir = Path(dest_root) / ("models" if kind == "model" else "datasets")
         suffix = f"--{download_id[:16]}" if selected_set else ""
         final_dir = kind_dir / f"{slug}--{pinned_rev[:12]}{suffix}"
+        if kind == "model" and all(reason == "gguf" for _, reason, _, _ in chosen):
+            # Serialize across competing browser clicks before starting a transfer.
+            expected = {name: (size, oid) for name, _, oid, size in chosen}
+            if selected_set and set(expected) != selected_set:
+                raise StudioError("DF618", "Missing file in GGUF selection")
+            lock_root = Path(dest_root) / ".locks"
+            lock_root.mkdir(parents=True, exist_ok=True)
+            reject_link_ancestors(lock_root)
+            with LocalFileLock(lock_root / f"gguf-{download_id}.lock", timeout=120):
+                saved = reuse_gguf(final_dir, clean_repo, pinned_rev, expected)
+                if saved:
+                    return saved
+                return self._pull_files(
+                    Path(dest_root), final_dir, clean_repo, pinned_rev, kind, download_id, chosen, skipped,
+                )
         return self._pull_files(
             Path(dest_root), final_dir, clean_repo, pinned_rev, kind, download_id, chosen, skipped,
         )
@@ -1094,6 +1141,11 @@ class HuggingFaceHubClient:
         staging_parent.mkdir(parents=True, exist_ok=True)
         if is_link_metadata(staging_parent.lstat()):
             raise StudioError("DF618", "Unsafe Hugging Face staging directory")
+        if any(reason == "gguf" for _, reason, _, _ in chosen):
+            # Final gate after cache reuse, because free capacity can change since browsing.
+            available = free_disk_bytes(staging_parent)
+            if available is not None and sum(size for _, _, _, size in chosen) > available:
+                raise StudioError("DF618", "Insufficient free space for the selected GGUF transfer")
         staging_dir = Path(tempfile.mkdtemp(prefix=f"{download_id[:16]}--", dir=staging_parent))
         if is_link_metadata(staging_dir.lstat()):
             raise StudioError("DF618", "Unsafe Hugging Face staging directory")
@@ -1131,10 +1183,11 @@ class HuggingFaceHubClient:
                 cancelled = row["status"] == "cancelled"
 
         downloaded_files: list[dict[str, Any]] = []
+        base_models: set[str] = set()
         security_report: dict[str, Any] = {"passed": True, "blocked": False, "findings": [], "scanned_files": 0}
         try:
             remaining_bytes = HF_MAX_REPOSITORY_BYTES
-            for rf, reason, lfs_oid, _ in chosen:
+            for rf, reason, lfs_oid, expected_size in chosen:
                 rel_posix = _validate_rfilename(rf)
                 dest_file = contained_destination(staging_dir, rel_posix.as_posix())
                 info = self._download_one_file(
@@ -1153,9 +1206,13 @@ class HuggingFaceHubClient:
                     cancel_check=cancel_check,
                 )
                 if reason == "gguf":
-                    with dest_file.open("rb") as stream:
-                        if stream.read(4) != b"GGUF":
-                            raise StudioError("DF618", "Invalid Hugging Face GGUF magic")
+                    if expected_size and expected_size != info["size"]:
+                        raise StudioError("DF618", "Truncated Hugging Face GGUF")
+                    try:
+                        with dest_file.open("rb") as stream:
+                            base_models.update(_layout(stream, info["size"], standalone=not gguf_shard_group(rf)))
+                    except ValueError as exc:
+                        raise StudioError("DF618", "Incomplete or unsupported Hugging Face GGUF") from exc
                 remaining_bytes -= info["size"]
                 downloaded_files.append(info)
 
@@ -1181,6 +1238,10 @@ class HuggingFaceHubClient:
                 "security_report": security_report,
                 "pulled_at": utc_now_iso(),
             }
+            if any(reason == "gguf" for _, reason, _, _ in chosen):
+                manifest["gguf_origin"] = {
+                    "version": 1, "source": "hub", "base_models": sorted(base_models)[:16],
+                }
             (staging_dir / "manifest.json").write_text(
                 json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
             )

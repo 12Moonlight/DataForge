@@ -58,6 +58,7 @@ export function RunHistoryCell({
           const latestEvents = [...events].reverse();
           const liveLossEv = latestEvents
             .find((ev) => ev.stage === "train_step" && typeof ev.loss === "number");
+          const optimizerSteps = latestEvents.find((ev) => typeof ev.optimizer_steps === "number")?.optimizer_steps;
           const trainLoss = run.config_summary?.train_loss ?? liveLossEv?.loss;
           const fallbackSummary = run.config_summary?.colab_fallback;
           const fallbackEvent = fallbackSummary == null
@@ -89,6 +90,9 @@ export function RunHistoryCell({
                     )}
                     {fallbackUsed && (
                       <span> · <span className="d5-badge">{t("studio.gpuFallbackUsed")}: {activeFallbackSpec || run.runtime_spec}</span></span>
+                    )}
+                    {typeof optimizerSteps === "number" && (
+                      <span> · {t("studio.optimizerSteps")}: <strong>{optimizerSteps}</strong></span>
                     )}
                     {trainLoss !== undefined && trainLoss !== null && (
                       <span> · {t("studio.trainLossLabel")}: <strong>{String(trainLoss)}</strong></span>

@@ -22,6 +22,7 @@ from dataforge_workbench.studio.finetune import (
 )
 from dataforge_workbench.studio.finetune_mlx import render_mlx_training_script
 from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.telemetry import parse_dataforge_events
 from dataforge_workbench.studio.training_config import (
     ProTrainingConfig,
     compute_effective_settings_digest,
@@ -500,7 +501,7 @@ def mlx_runtime(dataset, tmp_path, monkeypatch):
         runtime["_sample_mac_hw"] = dict
         runtime["_mlx_lm_cmd"] = lambda *args: list(args)
         runtime["subprocess"] = SimpleNamespace(
-            PIPE=-1, STDOUT=-2, Popen=Mock(return_value=SimpleNamespace(stdout=[], wait=lambda: 0)),
+            PIPE=-1, STDOUT=-2, Popen=Mock(return_value=SimpleNamespace(stdout=["Iter 3: Train loss 1.25"], wait=lambda: 0)),
         )
         return runtime
 
@@ -738,3 +739,38 @@ def test_mlx_rejects_unsupported_version_before_resolve_or_launch(mlx_runtime, m
     assert (version or "unknown") in str(error.value)
     runtime["_resolve_and_check_model_ref"].assert_not_called()
     runtime["subprocess"].Popen.assert_not_called()
+
+
+def test_mlx_rejects_small_validation_groups_before_render(dataset):
+    dataset.write_text(''.join(json.dumps({"text": str(i)}) + "\n" for i in range(6)))
+    config = FinetuneJobConfig(CAUSAL, "staged.jsonl", "mlx", batch_size=2, pro_config={"eval_split_ratio": 0.1})
+    for copies in (1, 2):
+        dataset.write_text(dataset.read_text() * copies)
+        with pytest.raises(StudioError, match="val_group_count=1.*batch_size=2") as error:
+            render_mlx_training_script(config, dataset_source_path=dataset)
+        assert error.value.code == "DF618"
+
+
+@pytest.mark.parametrize("last_step", [0, 2, 3, 5])
+def test_mlx_counts_only_observed_updates(mlx_runtime, tmp_path, last_step, capsys):
+    runtime = mlx_runtime({"gradient_accumulation_steps": 3})
+    runtime["subprocess"].Popen.return_value.stdout = [
+        f"Iter {i}: Train loss 1.25\n" for i in range(1, last_step + 1)
+    ]
+    out = tmp_path / "dataforge_out"
+    if last_step < 3:
+        with pytest.raises(RuntimeError, match="optimizer"):
+            runtime["main"]()
+        assert not list(out.glob("*.zip"))
+        assert not (out / "training_summary.json").exists()
+    else:
+        runtime["main"]()
+        meta = json.loads((out / "adapter/dataforge_adapter_meta.json").read_text())
+        assert meta["optimizer_steps"] == 1 and meta["adapter_layout"] == "mlx_lora_ab"
+    events = parse_dataforge_events(capsys.readouterr().out)
+    event = events[-1]
+    assert event["stage"] == ("training_failed" if last_step < 3 else "training_completed")
+    assert [e["optimizer_steps"] for e in events if e["stage"] == "train_step"] == [
+        i // 3 for i in range(1, last_step + 1)
+    ]
+    assert (event["micro_steps"], event["optimizer_steps"]) == (last_step, last_step // 3)

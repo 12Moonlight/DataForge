@@ -148,9 +148,6 @@ fn main() {
                 thread::sleep(Duration::from_secs(60));
                 return;
             }
-            if MODE == "headless_deadline" {
-                thread::sleep(Duration::from_millis(400));
-            }
             write_frame(
                 &mut output,
                 response(id, "{\"state\":\"healthy\",\"dataforgeVersion\":\"0.1.0\"}").as_bytes(),
@@ -167,9 +164,6 @@ fn main() {
             if MODE == "shutdown_timeout" {
                 thread::sleep(Duration::from_secs(5));
                 return;
-            }
-            if MODE == "headless_deadline" {
-                thread::sleep(Duration::from_millis(1500));
             }
             write_frame(
                 &mut output,

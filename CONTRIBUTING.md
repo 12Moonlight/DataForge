@@ -73,6 +73,18 @@ If you are new to the codebase, these modules are self-contained and easy to ext
 | **Desktop Localization & UI Strings** | [`apps/desktop/src/i18n.tsx`](apps/desktop/src/i18n.tsx) · [`apps/desktop/src/evalV4Strings.ts`](apps/desktop/src/evalV4Strings.ts) · [`apps/desktop/src/i18n.test.ts`](apps/desktop/src/i18n.test.ts) | `cd apps/desktop && npm run check && npm test` |
 | **Quick-Start Examples & Docs** | [`examples/README.md`](examples/README.md) · [`docs/ROADMAP.md`](docs/ROADMAP.md) · [`README.md`](README.md) | Run the CLI/UI walkthrough and note tested OS/version |
 
+### Contributing Desktop translations
+
+The app currently offers English (`en`) and Vietnamese (`vi`). To fix a label, open a PR with the page, steps to see it and the wording before and after. A screenshot is optional; use sample data.
+
+1. Find the English key and update its Vietnamese counterpart in [shared UI](apps/desktop/src/i18n.tsx) or [Eval Lab](apps/desktop/src/evalV4Strings.ts). For new labels add both entries, then render `t("…")` or `copy.…` instead of branching on language in JSX.
+2. Keep placeholders such as `{count}` intact. Translate labels, not model names, user data or wire values such as `vi_asr_v1`.
+3. From `apps/desktop`, run `npm run check` and `npm test -- src/i18n.test.ts src/EvalLabV4.test.tsx`. Switch English → Vietnamese → English with an edit in progress. Confirm the edit survives, then reopen the app to check persistence.
+
+Only an exact saved `vi` selects Vietnamese. Missing, unsupported or unreadable preferences start in English. If storage is blocked, switching still works for the session. This fallback is not a substitute for missing translations.
+
+For another language, first propose the locale tag and a reviewer. Plan for the language type, saved preference, Settings and both toggles, feature-specific catalogs, formatting and tests together. A new dictionary alone does not enable a locale.
+
 ---
 
 ## First-Time PR Workflow

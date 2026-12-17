@@ -1370,11 +1370,27 @@ pub(super) fn run_headless_sidecar_at(
     timeout: Duration,
 ) -> Result<Value, crate::BridgeFault> {
     validate_headless_submission(method).map_err(|_| crate::BridgeFault("DF619"))?;
-    let deadline = Instant::now() + timeout;
-    // Sidecar owns the child and kills/reaps it on every early return.
-    let mut sidecar = Sidecar::spawn_until(executable, deadline)?;
-    let response = sidecar.request_payload_until(method, payload, deadline)?;
-    sidecar.graceful_shutdown_until(deadline.min(Instant::now() + crate::SHUTDOWN_TIMEOUT))?;
+    run_headless_session(
+        timeout,
+        Instant::now,
+        |deadline| Sidecar::spawn_until(executable, deadline),
+        |sidecar, deadline| sidecar.request_payload_until(method, payload, deadline),
+        Sidecar::graceful_shutdown_until,
+    )
+}
+
+fn run_headless_session<S>(
+    timeout: Duration,
+    mut now: impl FnMut() -> Instant,
+    spawn: impl FnOnce(Instant) -> Result<S, crate::BridgeFault>,
+    request: impl FnOnce(&mut S, Instant) -> Result<SidecarResponse, crate::BridgeFault>,
+    shutdown: impl FnOnce(&mut S, Instant) -> Result<(), crate::BridgeFault>,
+) -> Result<Value, crate::BridgeFault> {
+    let deadline = now() + timeout;
+    // The session owns the child and kills/reaps it on every early return.
+    let mut sidecar = spawn(deadline)?;
+    let response = request(&mut sidecar, deadline)?;
+    shutdown(&mut sidecar, deadline.min(now() + crate::SHUTDOWN_TIMEOUT))?;
     match response {
         SidecarResponse::Success(value) => Ok(value),
         SidecarResponse::Diagnostic(fault, _) => Err(fault),

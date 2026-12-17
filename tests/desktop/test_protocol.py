@@ -73,6 +73,26 @@ def test_multiple_frames_are_read_sequentially() -> None:
     assert read_frame(reader) is None
 
 
+def test_utf8_frames_distinguish_clean_eof_from_every_partial_second_frame() -> None:
+    # Mirror lib_tests.rs: the length counts bytes, not characters.
+    payload = '{"text":"Việt🙂"}'.encode("utf-8")
+    frame = encode_frame(payload)
+    assert frame == b"\x00\x00\x00\x15" + payload
+
+    for cut in range(len(frame) + 1):
+        reader = io.BytesIO(frame + frame[:cut])
+        assert read_frame(reader) == payload
+        if cut == 0:
+            assert read_frame(reader) is None
+        elif cut == len(frame):
+            assert read_frame(reader) == payload
+            assert read_frame(reader) is None
+        else:
+            with pytest.raises(ProtocolFault) as exc_info:
+                read_frame(reader)
+            assert exc_info.value.code == "DF615", cut
+
+
 def test_frame_reader_accepts_one_megabyte_and_rejects_oversize() -> None:
     body = b"x" * MAX_PAYLOAD_BYTES
     assert read_frame(io.BytesIO(encode_frame(body))) == body

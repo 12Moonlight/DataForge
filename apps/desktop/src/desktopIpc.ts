@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { redactSensitiveText } from "./cliRedaction";
 
 export type DesktopDiagnosticCode =
@@ -16,6 +16,139 @@ export type DesktopDiagnosticCode =
   | "DF614" | "DF615" | "DF616" | "DF617" | "DF618" | "DF619"
   | "DF620" | "DF621" | "DF622" | "DF623" | "DF624" | "DF625"
   | "DF626" | "DF627" | "DF628" | "DF629" | "DF630" | "DF631" | "DF632";
+
+export type LocalServeStatusSnapshot = {
+  runtimeAvailable: boolean;
+  loaded: boolean;
+  ownerEpoch: number;
+  listenerEpoch: number | null;
+  snapshotId: string | null;
+  model: string | null;
+  contextTokens: number | null;
+  residentBytes: number | null;
+  pssBytes: number | null;
+  rssBytes: number | null;
+  vramBytes: number | null;
+  httpServing: boolean;
+  httpPort: number | null;
+  activeProfiles: number;
+  chatActive: boolean;
+};
+
+export type LocalServeUnloadReceipt = {
+  ownerEpoch: number;
+  ticket: number;
+  workerExited: boolean;
+  portClosed: boolean;
+  invalidated: boolean;
+};
+
+export type LocalServeCancelReceipt = {
+  ownerEpoch: number;
+  ticket: number;
+  attempt: number;
+  cancelApplied: boolean;
+  quiescent: boolean;
+  readerRetired: boolean;
+  drained: boolean;
+};
+
+export type LocalServeChatTurnOutcome = {
+  ownerEpoch: number;
+  attempt: number;
+  completed: boolean;
+  cancelled: boolean;
+};
+
+export type LocalServeListenerSnapshot = {
+  ownerEpoch: number;
+  ticket: number;
+  listenerEpoch: number;
+  port: number;
+  baseUrl: string;
+  model: string;
+  listening: boolean;
+};
+
+export type LocalServeHttpStopReceipt = {
+  ownerEpoch: number;
+  ticket: number;
+  listenerEpoch: number | null;
+  listenerClosed: boolean;
+  portReleased: boolean;
+};
+
+export type LocalServeCopyProfileReceipt = {
+  copied: boolean;
+  profileId: string;
+  label: string | null;
+  baseUrl: string;
+  model: string;
+  listenerEpoch: number;
+};
+
+export type LocalServeRevokeProfileReceipt = {
+  revokedCount: number;
+  activeProfiles: number;
+};
+
+export type LocalServeToolProbeResult = {
+  supported: boolean;
+  model: string;
+  ownerEpoch: number;
+  listenerPort: number | null;
+  toolCallsCount: number;
+  toolNames: string[];
+  finishReason: string | null;
+};
+
+export type LocalServeQuitReceipt = {
+  ownerEpoch: number;
+  ticket: number;
+  listenerEpoch: number | null;
+  listenerClosed: boolean;
+  portReleased: boolean;
+  workerExited: boolean;
+  ownerRetired: boolean;
+};
+
+export type LocalServeChatStreamEvent =
+  | {
+    type: "bound";
+    epoch: number;
+    attempt: number;
+    bindingId: string;
+    turnId: string;
+    model: string;
+  }
+  | {
+    type: "snapshot";
+    epoch: number;
+    attempt: number;
+    bindingId: string;
+    turnId: string;
+    view: {
+      receipt: number | null;
+      kind: "delta" | "stop" | "length" | "end" | "error" | null;
+      last_delta: string;
+    };
+    ui_state: "receiving" | "wire_ended" | "wire_cut" | "interrupted" | "unconfirmed";
+  }
+  | {
+    type: "owner";
+    epoch: number;
+    attempt: number;
+    reason: "stop" | "length";
+    workerDone: boolean;
+    drained: boolean;
+  }
+  | {
+    type: "revoked";
+    epoch: number;
+    attempt: number;
+    bindingId: string;
+    turnId: string;
+  };
 
 export type DesktopDiagnostic = {
   code: DesktopDiagnosticCode;
@@ -338,7 +471,8 @@ export type StudioPreferenceExportResult = {
 export type EvalRubricRule = {
   rule_id: string;
   kind: "exact_match" | "contains" | "not_contains" | "regex" | "json_valid"
-    | "json_schema" | "json_keys_present" | "min_length" | "max_length" | "token_overlap" | "word_count" | "max_wer" | "max_cer";
+    | "json_schema" | "json_keys_present" | "min_length" | "max_length" | "token_overlap" | "word_count" | "max_wer" | "max_cer"
+    | "tool_call_json_valid" | "tool_call_abstain_correct" | "tool_call_name_match" | "tool_call_args_match";
   weight?: number;
   target?: string | null;
   schema?: Record<string, unknown> | null;
@@ -355,6 +489,8 @@ export type EvalRubricSpec = {
   pass_threshold?: number;
 };
 
+export type EvalOutputStatus = "completed" | "empty_output" | "missing" | "incomplete";
+
 export type EvalSampleScore = {
   sample_id: string;
   prompt: string;
@@ -363,9 +499,11 @@ export type EvalSampleScore = {
   score: number;
   passed: boolean;
   rule_scores: Record<string, unknown>[];
+  output_status?: EvalOutputStatus;
 };
 
 export type EvalSuiteResult = {
+  tool_call_breakdown?: Partial<Record<"json_valid_rate" | "abstain_rate" | "name_match_rate" | "args_match_rate", number>>;
   eval_id: string;
   suite_name: string;
   rubric_id: string;
@@ -377,6 +515,13 @@ export type EvalSuiteResult = {
   passed_count: number;
   samples: EvalSampleScore[];
   samples_truncated?: boolean;
+  expected_count?: number;
+  completed_count?: number;
+  empty_output_count?: number;
+  missing_count?: number;
+  incomplete_count?: number;
+  duplicate_count?: number;
+  duplicate_sample_ids?: string[];
   created_at: string;
   artifact_path: string;
 };
@@ -431,8 +576,28 @@ export type ProTrainingConfig = {
 
 export type TrainingTargetFamily = "text_causal" | "text_seq2seq" | "text_mlx" | "vlm" | "whisper";
 
+type BackendHealth = {
+  state: "healthy"; dataforgeVersion: string;
+  vramSession?: unknown; vramObjective?: unknown;
+};
+
+export type VramSession = { id: string; objective: boolean };
+
+export function vramSessionFor(health: BackendHealth | undefined): VramSession | undefined {
+  if (health?.state !== "healthy" || typeof health.dataforgeVersion !== "string"
+      || !health.dataforgeVersion.trim() || health.dataforgeVersion.length > 32) return undefined;
+  // Only a compatible native host returns an ID bound to the current sidecar.
+  // A verified older host can still estimate SFT without the new argument.
+  const id = health.vramSession;
+  if (typeof id !== "string" || !id.trim() || id.length > 64) {
+    return { id: "legacy:" + health.dataforgeVersion, objective: false };
+  }
+  return { id, objective: health.vramObjective === true };
+}
+
 type VramEstimatePayload = {
   baseModel: string;
+  objective?: StudioTrainingObjective;
   targetFamily?: TrainingTargetFamily;
   quantizationMode?: ProTrainingConfig["quantization_mode"];
   gradientCheckpointing?: ProTrainingConfig["gradient_checkpointing"];
@@ -892,7 +1057,24 @@ export type StudioExportFormat = "hf_merged" | "gguf_q4_k_m" | "gguf_q8_0" | "gg
 
 export type StudioHfArtifactKind = "lora_adapter" | "steering_vector" | "gguf" | "hf_merged";
 
+export type LocalRuntimeStatus = {
+  phase: "unavailable" | "stopped" | "loading" | "ready" | "failed";
+  build?: string;
+  reason?: string;
+  probeSha256?: string;
+  context?: number;
+};
+
 export type StudioHfPulledItem = {
+  gguf_verify_id?: string;
+  gguf_origin?: {
+    source: "hub" | "unknown";
+    repo_id: string | null;
+    revision: string | null;
+    base_models: string[];
+    files: { filename: string; sha256: string }[];
+    file_count: number;
+  };
   repo_id: string;
   kind: "model" | "dataset";
   revision: string;
@@ -931,6 +1113,7 @@ export type StudioHfStatus = {
 };
 
 export type StudioHfSearchItem = {
+  linked_file?: string;
   repo_id: string;
   kind: "model" | "dataset";
   sha: string;
@@ -999,6 +1182,7 @@ export type StudioHfGgufVariant = StudioHfCatalogFile & {
 };
 
 export type StudioHfTreeResult = {
+  free_disk_bytes?: number | null;
   repo_id: string;
   revision: string;
   kind: "model" | "dataset";
@@ -1028,6 +1212,7 @@ export type StudioHfDownload = {
 };
 
 export type StudioHfDownloadsResult = {
+  verified_gguf?: string;
   downloads: StudioHfDownload[];
   pulled_models: StudioHfPulledItem[];
   pulled_datasets: StudioHfPulledItem[];
@@ -1725,6 +1910,10 @@ export interface ImpactBootstrapInterval {
 }
 
 export interface ImpactPairedMetrics {
+  n_clusters?: number;
+  coverage_ratio?: number | null;
+  aa_noise_band?: number | null;
+  aggregation_mode?: "all_trials_mean";
   status_reasons: string[];
   n_paired: number;
   unmatched_baseline_count: number;
@@ -1769,6 +1958,8 @@ export interface ImpactInventory {
 }
 
 export interface ImpactGatePolicy {
+  aa_noise_band?: number | null;
+  min_coverage_ratio?: number | null;
   max_regression_rate: number;
   max_pass_to_fail: number | null;
   min_pass_rate: number;
@@ -2077,7 +2268,19 @@ type CommandPayloads = {
     ramMb?: number;
     unified?: boolean;
   };
-  hf_downloads_list: undefined;
+  hf_downloads_list: { verifyGguf: string } | undefined;
+  hf_import_gguf: undefined;
+  local_runtime_control: { action: "status" | "start" | "stop" };
+  local_serve_status: undefined;
+  local_serve_load: { snapshotId: string; ctxTokens?: number };
+  local_serve_unload: undefined;
+  local_serve_chat_cancel: { ownerEpoch: number; attemptId: number };
+  local_serve_http_start: { ownerEpoch?: number };
+  local_serve_http_stop: { ownerEpoch: number; listenerEpoch?: number };
+  local_serve_copy_profile: { ownerEpoch?: number; label?: string };
+  local_serve_revoke_profile: { profileId?: string };
+  local_serve_probe_tools: { ownerEpoch?: number };
+  local_serve_quit: undefined;
   hf_download_cancel: { downloadId: string; cleanupPartial?: boolean };
   studio_hf_status: { verify?: boolean };
   studio_hf_auth: { action: "set" | "clear" | "verify"; token?: string };
@@ -2232,7 +2435,7 @@ export const desktopIpc = {
     call<"impact_lora_sweep", ImpactSweepResult>("impact_lora_sweep", payload),
   initializeBackend: () => call<"initialize_backend", BackendStatus>("initialize_backend", undefined),
   backendStatus: () => call<"backend_status", BackendStatus>("backend_status", undefined),
-  healthPing: () => call<"health_ping", { state: "healthy"; dataforgeVersion: string }>("health_ping", undefined),
+  healthPing: () => call<"health_ping", BackendHealth>("health_ping", undefined),
   workspaceCheck: () => call<"workspace_check", WorkspaceResult>("workspace_check", undefined),
   selectWorkspace: () => call<"workspace_select", WorkspaceResult>("workspace_select", undefined),
   workspaceRecent: () => call<"workspace_recent", RecentWorkspacesResult>("workspace_recent", undefined),
@@ -2398,7 +2601,71 @@ export const desktopIpc = {
   studioRunCancel: (runId: string) => call<"studio_run_cancel", StudioRunCancelResult>("studio_run_cancel", { runId }),
   hfModelTree: (payload: CommandPayloads["hf_model_tree"]) =>
     call<"hf_model_tree", StudioHfTreeResult>("hf_model_tree", payload),
-  hfDownloadsList: () => call<"hf_downloads_list", StudioHfDownloadsResult>("hf_downloads_list", undefined),
+  localRuntimeControl: (action: "status" | "start" | "stop") =>
+    call<"local_runtime_control", LocalRuntimeStatus>("local_runtime_control", { action }),
+  localServeStatus: () =>
+    call<"local_serve_status", LocalServeStatusSnapshot>("local_serve_status", undefined),
+  localServeLoad: (snapshotId: string, ctxTokens?: number) =>
+    call<"local_serve_load", LocalServeStatusSnapshot>(
+      "local_serve_load",
+      ctxTokens !== undefined ? { snapshotId, ctxTokens } : { snapshotId },
+    ),
+  localServeUnload: () =>
+    call<"local_serve_unload", LocalServeUnloadReceipt>("local_serve_unload", undefined),
+  localServeChatSend: async (
+    payload: { ownerEpoch: number; snapshotId: string; prompt: string; attemptId: number },
+    onEvent: (event: LocalServeChatStreamEvent) => void,
+  ): Promise<LocalServeChatTurnOutcome> => {
+    try {
+      const channel = new Channel<LocalServeChatStreamEvent>();
+      channel.onmessage = onEvent;
+      return await invoke<LocalServeChatTurnOutcome>("local_serve_chat_send", {
+        ...payload,
+        onEvent: channel,
+      });
+    } catch (error) {
+      throw mapDesktopIpcError(error, false);
+    }
+  },
+  localServeChatCancel: (ownerEpoch: number, attemptId: number) =>
+    call<"local_serve_chat_cancel", LocalServeCancelReceipt>(
+      "local_serve_chat_cancel",
+      { ownerEpoch, attemptId },
+    ),
+  localServeHttpStart: (ownerEpoch?: number) =>
+    call<"local_serve_http_start", LocalServeListenerSnapshot>(
+      "local_serve_http_start",
+      ownerEpoch !== undefined ? { ownerEpoch } : {},
+    ),
+  localServeHttpStop: (ownerEpoch: number, listenerEpoch?: number) =>
+    call<"local_serve_http_stop", LocalServeHttpStopReceipt>(
+      "local_serve_http_stop",
+      listenerEpoch !== undefined ? { ownerEpoch, listenerEpoch } : { ownerEpoch },
+    ),
+  localServeCopyProfile: (ownerEpoch?: number, label?: string) =>
+    call<"local_serve_copy_profile", LocalServeCopyProfileReceipt>(
+      "local_serve_copy_profile",
+      {
+        ...(ownerEpoch !== undefined ? { ownerEpoch } : {}),
+        ...(label !== undefined ? { label } : {}),
+      },
+    ),
+  localServeRevokeProfile: (profileId?: string) =>
+    call<"local_serve_revoke_profile", LocalServeRevokeProfileReceipt>(
+      "local_serve_revoke_profile",
+      profileId !== undefined ? { profileId } : {},
+    ),
+  localServeProbeTools: (ownerEpoch?: number) =>
+    call<"local_serve_probe_tools", LocalServeToolProbeResult>(
+      "local_serve_probe_tools",
+      ownerEpoch !== undefined ? { ownerEpoch } : {},
+    ),
+  localServeQuit: () =>
+    call<"local_serve_quit", LocalServeQuitReceipt>("local_serve_quit", undefined),
+  hfImportGguf: () => call<"hf_import_gguf", { ok: true; reused: boolean } | null>("hf_import_gguf", undefined),
+  hfDownloadsList: (verifyGguf?: string) => call<"hf_downloads_list", StudioHfDownloadsResult>(
+    "hf_downloads_list", verifyGguf ? { verifyGguf } : undefined,
+  ),
   hfDownloadCancel: (payload: CommandPayloads["hf_download_cancel"]) =>
     call<"hf_download_cancel", { ok: boolean; download: StudioHfDownload }>("hf_download_cancel", payload),
   studioHfStatus: (verify = false) =>

@@ -125,6 +125,7 @@ from .models import (
     SteeringVectorArtifact,
     StudioError,
     StudioRunRecord,
+    _run_record_io,
     _workspace_dir,
     atomic_write_text,
     normalize_colab_fallback_order,
@@ -219,7 +220,9 @@ def _run_list_summary(path: Path) -> dict[str, Any]:
     if payload is not None:
         # Decode a fresh result so callers cannot mutate shared cache contents.
         return json.loads(payload)
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    with _run_record_io():
+        encoded = path.read_text(encoding="utf-8")
+    raw = json.loads(encoded)
     run = StudioRunRecord.from_dict(raw).to_dict()
     events = run["events"]
     run["event_count"] = len(events)
@@ -276,6 +279,77 @@ def _sanitize_studio_error(message: str) -> str:
 _to_jupyter_contents_path = to_jupyter_contents_path
 _EXPORT_DIRECT_DOWNLOAD_CAP_BYTES = EXPORT_DIRECT_DOWNLOAD_CAP_BYTES
 _EXPORT_STREAM_DOWNLOAD_CAP_BYTES = EXPORT_STREAM_DOWNLOAD_CAP_BYTES
+
+
+def _model_export_ready(
+    result: Mapping[str, Any], *, directory: Path, export_format: ExportFormat, mode: ExecutionMode,
+) -> bool:
+    """Validate a published output. False means a preserved Colab handoff, not success."""
+    if not isinstance(result, Mapping):
+        raise StudioError("DF618", "Model export returned no result")
+    downloads = result.get("downloaded_artifacts")
+    raw = downloads.get("exported_model_path") if isinstance(downloads, Mapping) else None
+    if not isinstance(raw, str) or not raw.strip():
+        remote = result.get("remote_artifact_path")
+        if (
+            mode == "colab_api"
+            and result.get("runtime_preserved") is True
+            and isinstance(remote, str) and remote.strip()
+            and result.get("download_skipped_reason") in (
+                "artifact_exceeds_512mib_direct_download_cap",
+                "artifact_exceeds_stream_download_cap",
+                "streaming_endpoint_unavailable_for_large_artifact",
+            )
+            and any(
+                isinstance(event, Mapping) and event.get("stage") == "model_exported"
+                and event.get("artifact_path") == remote
+                and type(event.get("size_bytes")) is int and event["size_bytes"] > 0
+                for event in result.get("events") or ()
+            )
+        ):
+            return False
+        raise StudioError("DF618", "Model export did not publish a local model")
+
+    # Check the actual output, not a success event, notebook, or Modelfile.
+    # No model load or full checkpoint read is needed for this presence check.
+    def weight_file(name: str) -> bool:
+        # Match model weights, not adapter_model, training_args.bin or tokenizer files.
+        shard = r"(?:-[0-9]+-of-[0-9]+)?"
+        if re.fullmatch(rf"model{shard}\.safetensors", name):
+            return True
+        return export_format == "hf_merged" and bool(re.fullmatch(rf"pytorch_model{shard}\.bin", name))
+
+    try:
+        path = _workspace_dir(raw)
+        if path.parent != _workspace_dir(directory):
+            raise ValueError("Unexpected output directory")
+        reject_link_ancestors(path)
+        metadata = path.lstat()
+        if stat.S_ISREG(metadata.st_mode) and metadata.st_size > 0:
+            with open_artifact_file(path) as stream:
+                if export_format.startswith("gguf_") and path.suffix.lower() == ".gguf":
+                    if stream.read(4) == b"GGUF":
+                        return True
+                elif export_format == "hf_merged" and path.suffix.lower() == ".zip":
+                    with zipfile.ZipFile(stream) as archive:
+                        if any(
+                            not member.is_dir() and member.file_size > 0
+                            and weight_file(Path(member.filename).name)
+                            for member in safe_zip_members(archive)
+                        ):
+                            return True
+        elif stat.S_ISDIR(metadata.st_mode) and export_format in {"hf_merged", "mlx_4bit", "mlx_8bit"}:
+            for entry in artifact_tree_entries(path):
+                info = entry.lstat()
+                if is_link_metadata(info):
+                    raise ValueError("Unexpected link in model export")
+                if stat.S_ISREG(info.st_mode) and info.st_size > 0 and weight_file(entry.name):
+                    with open_artifact_file(entry) as stream:
+                        if stream.read(1):
+                            return True
+    except (OSError, ValueError, zipfile.BadZipFile):
+        pass
+    raise StudioError("DF618", "Model export output is missing, empty or invalid")
 
 
 def _extract_bake_warning(events: Sequence[Mapping[str, Any]]) -> str:
@@ -486,10 +560,10 @@ class StudioService:
         )
 
     def _save_run(self, run: StudioRunRecord) -> None:
-        atomic_write_text(
-            self.runs_dir / f"{run.run_id}.json",
-            json.dumps(run.to_dict(), indent=2, ensure_ascii=False) + "\n",
-        )
+        path = self.runs_dir / f"{run.run_id}.json"
+        encoded = json.dumps(run.to_dict(), indent=2, ensure_ascii=False) + "\n"
+        with _run_record_io():
+            atomic_write_text(path, encoded)
 
     def _save_vector(self, vector: SteeringVectorArtifact) -> None:
         atomic_write_text(
@@ -518,9 +592,11 @@ class StudioService:
         if Path(clean_id).name != clean_id or "/" in clean_id or "\\" in clean_id or ".." in clean_id:
             raise StudioError("DF618", f"Invalid run_id: {clean_id}")
         path = self.runs_dir / f"{clean_id}.json"
-        if not path.is_file():
-            raise StudioError("DF102", f"Unknown studio run: {clean_id}")
-        return StudioRunRecord.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        with _run_record_io():
+            if not path.is_file():
+                raise StudioError("DF102", f"Unknown studio run: {clean_id}")
+            encoded = path.read_text(encoding="utf-8")
+        return StudioRunRecord.from_dict(json.loads(encoded))
 
     def _load_active_runtime(self) -> dict[str, Any] | None:
         return self.secret_vault.get_json("active_colab_runtime")
@@ -1340,10 +1416,12 @@ class StudioService:
         samples: Sequence[Mapping[str, Any]] | None = None,
         execution_mode: str | None = None,
         runtime_spec: str | None = None,
+        expected_sample_ids: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         return service_eval.eval_run_rubric(
             self, rubric=rubric, suite_name=suite_name, run_id=run_id, adapter_path=adapter_path,
             samples=samples, execution_mode=execution_mode, runtime_spec=runtime_spec,
+            expected_sample_ids=expected_sample_ids,
         )
 
     def eval_results_list(self, *, limit: int = 20, run_id: str | None = None) -> dict[str, Any]:
@@ -3288,6 +3366,7 @@ class StudioService:
             if vec is not None:
                 vec_path = Path(vec.vector_path)
                 uploads.append((vec_path.name, vec_path))
+            export_dir = self.exports_dir / export_run_id
             try:
                 remote_res = self._launch_compute(
                     mode=resolved_mode,
@@ -3296,8 +3375,11 @@ class StudioService:
                     uploads=uploads,
                     script=script_text,
                     job_tag=export_run_id,
-                    download_dir=self.exports_dir / export_run_id,
+                    download_dir=export_dir,
                     allow_gpu_fallback=cfg.allow_gpu_fallback,
+                )
+                ready = _model_export_ready(
+                    remote_res, directory=export_dir, export_format=export_format, mode=resolved_mode,
                 )
             except StudioError as exc:
                 self._record_failed_colab_run(
@@ -3379,7 +3461,10 @@ class StudioService:
             run = StudioRunRecord(
                 run_id=export_run_id,
                 kind="model_export",
-                status="completed",
+                status="completed" if ready else "failed",
+                error=None if ready else (
+                    "Automatic download did not finish. Retrieve the model from the preserved Colab runtime."
+                ),
                 execution_mode=resolved_mode,
                 base_model=base_model,
                 runtime_spec=final_spec,

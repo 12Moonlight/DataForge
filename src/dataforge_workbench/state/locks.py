@@ -52,11 +52,8 @@ class LocalFileLock:
             )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         file = self.path.open("a+b")
-        if fcntl is None and msvcrt is not None:
-            file.seek(0, os.SEEK_END)
-            if file.tell() == 0:
-                file.write(b"\x00")
-                file.flush()
+        # Windows can lock a byte beyond EOF. Initializing byte zero here
+        # could write into the range another handle has already locked.
         deadline = time.monotonic() + self.timeout
         while True:
             try:

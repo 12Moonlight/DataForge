@@ -276,6 +276,20 @@ describe("Forge Impact", () => {
     expect(screen.getByText("COMPARABLE")).toBeVisible();
   });
 
+  it("pairs regression and improvement IDs with their counts and shows calibration", async () => {
+    invokeMock.mockResolvedValueOnce(inventory).mockResolvedValueOnce({
+      ...comparison, coverage_ratio: 0.8, aa_noise_band: 0.02, n_clusters: 12, aggregation_mode: "all_trials_mean",
+    });
+    await open();
+    await compareEvaluations();
+    expect(screen.getByText("Pass → Fail 3").closest("dt")?.nextElementSibling).toHaveTextContent("sample-1 …");
+    expect(screen.getByText("Fail → Pass 4").closest("dt")?.nextElementSibling).toHaveTextContent("sample-2 …");
+    expect(screen.getByText("Coverage").nextElementSibling).toHaveTextContent("80%");
+    expect(screen.getByText("A/A noise band").nextElementSibling).toHaveTextContent("2%");
+    expect(screen.getByText("Independent sources").nextElementSibling).toHaveTextContent("12");
+    expect(screen.getByText("Mean of all valid trials")).toBeVisible();
+  });
+
   it.each(["STALE", "NOT_COMPARABLE", "INCONCLUSIVE", "CONTAMINATION_UNKNOWN"] as const)(
     "shows the fail-closed %s status and its reason",
     async (status) => {

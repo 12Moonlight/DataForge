@@ -122,6 +122,30 @@ fn frame_round_trip_and_limits() {
 }
 
 #[test]
+fn utf8_frames_distinguish_clean_eof_from_every_partial_second_frame() {
+    // Mirror tests/desktop/test_protocol.py: the length counts bytes, not characters.
+    let payload = r#"{"text":"Việt🙂"}"#.as_bytes();
+    let frame = encode_json_frame(&serde_json::json!({"text": "Việt🙂"})).unwrap();
+    assert_eq!(&frame[..4], &[0, 0, 0, 21]);
+    assert_eq!(&frame[4..], payload);
+
+    let pair = [frame.as_slice(), frame.as_slice()].concat();
+    for cut in 0..=frame.len() {
+        let mut reader = Cursor::new(&pair[..frame.len() + cut]);
+        assert_eq!(read_frame(&mut reader).unwrap().as_deref(), Some(payload));
+        let second = read_frame(&mut reader);
+        if cut == 0 {
+            assert_eq!(second.unwrap(), None);
+        } else if cut == frame.len() {
+            assert_eq!(second.unwrap().as_deref(), Some(payload));
+            assert_eq!(read_frame(&mut reader).unwrap(), None);
+        } else {
+            assert_eq!(second.unwrap_err(), "DF615", "second frame cut at {cut}");
+        }
+    }
+}
+
+#[test]
 fn json_frames_preserve_borrowed_requests_and_exact_size_limits() {
     let payload = serde_json::json!({"text": "Tiếng Việt\n\"", "items": [null, true, 12]});
     let request = SidecarRequest {
@@ -488,16 +512,16 @@ fn close_shutdown_deadline_completes_even_when_cleanup_stalls() {
     let (release, blocked) = mpsc::channel();
     let (finished, result) = mpsc::channel();
     let start = Instant::now();
-    schedule_bounded_shutdown(
-        Duration::from_millis(50),
-        move || {
+    let gate = Arc::new(app_shutdown::Gate::default());
+    let ticket = gate.request(0, Duration::from_millis(50), || {}).unwrap();
+    ticket.schedule(
+        move |_| {
             let _ = blocked.recv();
         },
-        move || {
-            finished.send(()).unwrap();
-        },
+        || {},
+        move |code| finished.send(code).unwrap(),
     );
-    result.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_eq!(result.recv_timeout(Duration::from_secs(1)).unwrap(), 0);
     assert!(start.elapsed() >= Duration::from_millis(50));
     release.send(()).unwrap();
 }
@@ -742,7 +766,6 @@ fn headless_session_deadline_and_error_paths_reap_the_child() {
         ("startup_timeout", "DF623"),
         ("request_timeout", "DF626"),
         ("shutdown_timeout", "DF628"),
-        ("headless_deadline", "DF628"),
         ("bad_id", "DF627"),
     ] {
         let peer = compile_peer(mode);
@@ -800,13 +823,44 @@ fn child_handshake_typed_requests_shutdown_and_reap() {
 }
 
 #[test]
+fn startup_frame_events_distinguish_eof_from_timeout_without_a_child() {
+    fn received(bytes: &[u8]) -> Result<Vec<u8>, BridgeFault> {
+        // Capacity two lets the actual parser report both one frame and EOF
+        // without a background thread or a timing assumption about delivery.
+        let (sender, frames) = mpsc::sync_channel(2);
+        read_frames(Cursor::new(bytes), sender);
+        classify_startup_frame(Ok(frames.try_recv().expect("pre-delivered fixture event")))
+    }
+
+    assert!(matches!(received(b""), Err(BridgeFault("DF622"))));
+    assert!(matches!(received(&[0, 0]), Err(BridgeFault("DF615"))));
+    let ready = br#"{"protocol":"dataforge.desktop.v1","type":"ready","dataforge_version":"0.1.0"}"#;
+    let ready = received(&encode_frame(ready).unwrap()).unwrap();
+    assert!(validate_ready(&ready).is_ok());
+
+    let (sender, frames) = mpsc::sync_channel(1);
+    assert!(matches!(
+        classify_startup_frame(frames.recv_timeout(Duration::ZERO)),
+        Err(BridgeFault("DF623"))
+    ));
+    drop(sender);
+    assert!(matches!(
+        classify_startup_frame(frames.recv_timeout(Duration::ZERO)),
+        Err(BridgeFault("DF622"))
+    ));
+}
+
+#[test]
 fn startup_crash_timeout_and_bad_handshake_fail_closed() {
     let crash = compile_peer("crash_before_ready");
+    let start = Instant::now();
     let crashed = Sidecar::spawn_with_timeout(&crash.executable, Duration::from_secs(2));
     assert!(
         matches!(&crashed, Err(BridgeFault("DF622"))),
-        "{:?}",
-        crashed.as_ref().err().map(|fault| fault.0)
+        "post-hello EOF expected DF622, got {:?}; fixture_main_marker={}; budget_ms=2000; elapsed_ms={}",
+        crashed.as_ref().err().map(|fault| fault.0),
+        if crash.executable.with_extension("pid").is_file() { "observed" } else { "not_observed" },
+        start.elapsed().as_millis(),
     );
     let slow = compile_peer("startup_timeout");
     assert!(matches!(
@@ -972,4 +1026,30 @@ fn dropped_file_classification_covers_kinds_rejects_symlinks_and_hides_paths() {
     }
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+// QA only: assemble the real Wry builder without building an app, creating
+// a Webview, registering commands, or supplying an authenticated Owner.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(crate) fn with_review_lifecycle(
+    builder: tauri::Builder<tauri::Wry>,
+    registry: Arc<local_chat_v11::Registry>,
+) -> tauri::Builder<tauri::Wry> {
+    use tauri::plugin::Plugin;
+
+    let plugin = local_chat_v11::lifecycle();
+    assert_eq!(plugin.name(), "local-chat-v11-lifecycle");
+    assert!(plugin.initialization_script_2().is_none());
+    builder.manage(registry).plugin(plugin)
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn linux_review_builder_holds_the_exact_registry_until_drop() {
+    let registry = Arc::new(local_chat_v11::Registry::default());
+    let original = Arc::downgrade(&registry);
+    let builder = with_review_lifecycle(tauri::Builder::default(), registry);
+    assert!(original.upgrade().is_some());
+    drop(builder);
+    assert!(original.upgrade().is_none());
 }

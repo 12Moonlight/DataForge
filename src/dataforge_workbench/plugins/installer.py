@@ -851,7 +851,9 @@ def _run_pip(
     if wheelhouse.exists() or wheelhouse.is_symlink():
         raise PluginError("unavailable")
     wheelhouse.mkdir()
-    deadline = time.monotonic() + _PIP_TIMEOUT
+    # Subtract elapsed time first: (start + budget) - start can exceed
+    # the budget by one ULP when two clock readings are identical.
+    started = time.monotonic()
     try:
         for operation, target, state in (
             ("download", wheelhouse, "DOWNLOADING"),
@@ -859,7 +861,7 @@ def _run_pip(
         ):
             if progress is not None:
                 progress(state)
-            remaining = deadline - time.monotonic()
+            remaining = _PIP_TIMEOUT - (time.monotonic() - started)
             if remaining <= 0:
                 raise PluginError("operation_failed")
             _run_package_worker(

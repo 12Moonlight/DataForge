@@ -181,9 +181,9 @@ def main() -> None:
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     pairs = [
-        json.loads(line)
-        for line in Path(CONFIG["pairs_jsonl_path"]).read_text(encoding="utf-8").splitlines()
-        if line.strip()
+        json.loads(raw_line.removesuffix("\\r"))
+        for raw_line in Path(CONFIG["pairs_jsonl_path"]).read_text(encoding="utf-8").split("\\n")
+        if raw_line.strip()
     ]
     if not pairs:
         raise ValueError("No contrastive pairs loaded")

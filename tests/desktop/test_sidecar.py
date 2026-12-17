@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from dataforge_workbench.desktop.__main__ import serve
+from dataforge_workbench.desktop.adapter import DATAFORGE_VERSION
 from dataforge_workbench.desktop.errors import ProtocolFault
 from dataforge_workbench.desktop.protocol import (
     PROTOCOL_VERSION,
@@ -306,7 +307,7 @@ def test_unsupported_url_is_a_valid_diagnostic_and_sidecar_remains_healthy(
         {"code": "DF911", "severity": "ERROR", "summary": "PLUGIN_URL_UNSUPPORTED"}
     ]
     assert responses["b0e5b9b6-4df6-47c5-92ec-0ab1e18b795d"]["result"] == {
-        "state": "healthy", "dataforge_version": "1.0.0", "vram_objective": True
+        "state": "healthy", "dataforge_version": DATAFORGE_VERSION, "vram_objective": True
     }
     assert json.loads(read_frame(output))["result"] == {"state": "stopping"}
 

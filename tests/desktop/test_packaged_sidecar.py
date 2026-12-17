@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 
+from dataforge_workbench.desktop.adapter import DATAFORGE_VERSION
 from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
 
 SIDECAR = os.environ.get("DATAFORGE_DESKTOP_SIDECAR")
@@ -142,7 +143,7 @@ def test_packaged_sidecar_application_diagnostic_keeps_process_alive(tmp_path) -
     assert frames[2]["diagnostics"] == [
         {"code": "DF911", "severity": "ERROR", "summary": "PLUGIN_URL_UNSUPPORTED"}
     ]
-    assert frames[3]["result"] == {"state": "healthy", "dataforge_version": "1.0.0", "vram_objective": True}
+    assert frames[3]["result"] == {"state": "healthy", "dataforge_version": DATAFORGE_VERSION, "vram_objective": True}
     assert frames[4]["result"] == {"state": "stopping"}
 
 

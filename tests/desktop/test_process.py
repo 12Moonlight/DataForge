@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from dataforge_workbench.desktop.adapter import DATAFORGE_VERSION
 from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
 
 
@@ -60,10 +61,10 @@ def test_real_module_process_keeps_stdout_protocol_only() -> None:
     assert ready == {
         "protocol": PROTOCOL_VERSION,
         "type": "ready",
-        "dataforge_version": "1.0.0",
+        "dataforge_version": DATAFORGE_VERSION,
     }
     assert health["type"] == "response" and health["id"] == request_id
-    assert health["result"] == {"state": "healthy", "dataforge_version": "1.0.0", "vram_objective": True}
+    assert health["result"] == {"state": "healthy", "dataforge_version": DATAFORGE_VERSION, "vram_objective": True}
     assert shutdown["id"] == shutdown_id
     assert shutdown["result"] == {"state": "stopping"}
 

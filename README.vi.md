@@ -16,7 +16,7 @@
 - **Forge Impact chống nhiễu A/A:** Kiểm tra tỷ lệ phủ, gom cụm theo `source_group_id` và đo dao động A/A cùng mô hình để trả về `INCONCLUSIVE` khi mức tăng nằm trong dải nhiễu.
 - **Model Studio VRAM DPO/ORPO & Khóa an toàn MLX:** Mở rộng ước lượng VRAM cho DPO/ORPO trên host hỗ trợ, cảnh báo `DF618` khi nhóm validation MLX nhỏ hơn batch size và chặn xuất adapter khi chưa có bước cập nhật optimizer nào.
 
-Xem [CHANGELOG.md](CHANGELOG.md) để biết chi tiết. Liên kết bộ cài bên dưới tạm giữ bản `v1.0.0` đã xác minh cho tới khi hoàn tất build bộ cài `v1.1.0`.
+Xem [CHANGELOG.md](CHANGELOG.md) để biết chi tiết (bản phát hành mới nhất: [`v1.1.2`](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.1.2)).
 
 ### Forge Impact · Mô hình trả lời đúng nhiều hơn, sao vẫn bị chặn?
 
@@ -47,7 +47,7 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 
 ## Tính năng chính
 
-Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.1.0`. Các giao diện CLI, Live IPC, MCP và schema `.v1` được khóa theo chính sách SemVer tại [`docs/STABILITY.md`](docs/STABILITY.md).
+Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.1.x` (bản hiện tại: `1.1.2`). Các giao diện CLI, Live IPC, MCP và schema `.v1` được khóa theo chính sách SemVer tại [`docs/STABILITY.md`](docs/STABILITY.md).
 
 | Mức | Phạm vi | Cách sử dụng |
 | --- | --- | --- |
@@ -84,15 +84,15 @@ Các framework lớn từ cộng đồng đã làm rất tốt bài toán huấn
 
 ### Ứng dụng Desktop (macOS, Windows & Linux)
 
-Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v1.0.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.0.0) (hoặc tự build từ mã nguồn):
+Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v1.1.2`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.1.2) (hoặc tự build từ mã nguồn):
 
 | Nền tảng | Kiến trúc | Bộ cài / Tải trực tiếp | Lưu ý lần chạy đầu |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.0.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_1.0.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_x64-setup.exe) · [`DataForge_1.0.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_1.0.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_amd64.deb) · [`DataForge_1.0.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.0.0_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.1.2_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.1.2_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_x64-setup.exe) · [`DataForge_1.1.2_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.1.2_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_amd64.deb) · [`DataForge_1.1.2_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.1.2_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
 
-Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
+Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
 
 ### CLI & Gói Python (`dataforge-workbench`)
 

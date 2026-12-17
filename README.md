@@ -16,7 +16,7 @@
 - **Forge Impact** checks coverage, weights clusters by `source_group_id`, and compares the same model twice (A/A calibration) to flag gains inside the noise band as `INCONCLUSIVE`.
 - **Model Studio** covers SFT, DPO, and ORPO desktop VRAM estimates on compatible causal text hosts, warns when MLX validation has too few groups for one batch (`DF618`), and blocks adapter export if training made no optimizer update.
 
-See the [changelog](CHANGELOG.md) for details. Published installer links below remain on verified `v1.0.0` assets until `v1.1.0` installers finish building.
+See the [changelog](CHANGELOG.md) for details (current release: [`v1.1.2`](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.1.2)).
 
 ### Forge Impact · Why block a model that got more answers right?
 
@@ -47,7 +47,7 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 
 ## Features
 
-These readiness labels apply to DataForge `1.1.0`. Public CLI, Live IPC, MCP, and `.v1` manifest contracts follow [`docs/STABILITY.md`](docs/STABILITY.md).
+These readiness labels apply to DataForge `1.1.x` (current release: `1.1.2`). Public CLI, Live IPC, MCP, and `.v1` manifest contracts follow [`docs/STABILITY.md`](docs/STABILITY.md).
 
 | Maturity | Scope | What to expect |
 | --- | --- | --- |
@@ -84,15 +84,15 @@ Mature community frameworks already excel at scale: if you need **multi-node GPU
 
 ### Desktop App (macOS, Windows & Linux)
 
-Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v1.0.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.0.0) (or built locally from source):
+Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v1.1.2`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.1.2) (or built locally from source):
 
 | Platform | Architecture | Installer / Direct Download | First-Launch Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.0.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_1.0.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_x64-setup.exe) · [`DataForge_1.0.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_1.0.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_amd64.deb) · [`DataForge_1.0.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/DataForge_1.0.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.0.0_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.1.2_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.1.2_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_x64-setup.exe) · [`DataForge_1.1.2_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.1.2_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_amd64.deb) · [`DataForge_1.1.2_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/DataForge_1.1.2_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.1.2_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
 
-Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.0.0/SHA256SUMS.txt.minisig) (plus SLSA build provenance). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
+Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.1.2/SHA256SUMS.txt.minisig) (plus SLSA build provenance). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
 
 ### CLI & Python Package (`dataforge-workbench`)
 

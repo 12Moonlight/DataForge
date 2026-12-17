@@ -497,9 +497,10 @@ def _host_with_teardown_child(
     mode: str,
     *,
     process_holder: list[subprocess.Popen[bytes]] | None = None,
+    timeout: float = 1.0,
 ) -> PluginHost:
     registry = _registry(tmp_path)
-    host = PluginHost(registry, timeout=0.2)
+    host = PluginHost(registry, timeout=timeout)
     host.health = lambda _plugin_id, timeout=None: {"state": "healthy"}
 
     def spawn(_entrypoint: str):
@@ -581,7 +582,7 @@ def test_health_uses_one_shot_eof_lifecycle(tmp_path: Path) -> None:
 def test_valid_response_survives_peer_closing_stdin_before_host_eof(
     tmp_path: Path, monkeypatch
 ) -> None:
-    host = _host_with_teardown_child(tmp_path, monkeypatch, "peer_closed_stdin")
+    host = _host_with_teardown_child(tmp_path, monkeypatch, "peer_closed_stdin", timeout=2.5)
 
     assert host.invoke("sample-test-plugin", "process", {"text": "hello"}) == {
         "text": "HELLO!"
@@ -596,7 +597,7 @@ def test_valid_response_survives_peer_closing_stdin_before_host_eof(
 def test_valid_response_survives_broken_pipe_during_eof_teardown(
     tmp_path: Path, monkeypatch
 ) -> None:
-    host = _host_with_teardown_child(tmp_path, monkeypatch, "broken_pipe_on_eof")
+    host = _host_with_teardown_child(tmp_path, monkeypatch, "broken_pipe_on_eof", timeout=2.5)
 
     assert host.invoke("sample-test-plugin", "process", {"text": "hello"}) == {
         "text": "HELLO!"

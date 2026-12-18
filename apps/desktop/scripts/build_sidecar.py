@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 PINNED_PYTHON = (3, 12, 14)
@@ -295,10 +296,23 @@ def main() -> int:
     for path in generated_paths:
         _safe_remove_generated(path, target_root)
 
+    # The isolated build environment has no installed project distribution.
+    # Provide importlib.metadata with the version from the checked-out source.
+    with (repository_root / "pyproject.toml").open("rb") as stream:
+        version = tomllib.load(stream)["project"]["version"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise SystemExit("Expected a numeric desktop release version")
+    metadata = target_root / "METADATA"
+    metadata.write_text(
+        f"Metadata-Version: 2.1\nName: dataforge-workbench\nVersion: {version}\n",
+        encoding="utf-8",
+    )
     command = [
         python,
         "-m",
         "PyInstaller",
+        "--add-data",
+        f"{metadata}{separator}dataforge_workbench-{version}.dist-info",
         "--noconfirm",
         "--clean",
         "--onedir",

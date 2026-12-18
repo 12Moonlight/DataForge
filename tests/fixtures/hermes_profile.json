@@ -1,0 +1,11 @@
+{
+  "model": {
+    "provider": "custom",
+    "default": "df-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "base_url": "http://127.0.0.1:41000/v1",
+    "api_mode": "chat_completions",
+    "api_key": "${DATAFORGE_LOCAL_QA_KEY}",
+    "streaming": false
+  },
+  "fallback_providers": []
+}

@@ -45,14 +45,19 @@ def _check(profile, *, raw=None, **overrides):
 def test_published_fictional_profile_uses_independent_listener_and_model_pins(
     profile, pins, status, reason,
 ):
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "hermes_profile.json"
+    example = fixture.read_text(encoding="ascii").strip()
     guide = Path(__file__).resolve().parents[2] / "docs" / "audits" / "HERMES_OFFLINE_QA.md"
-    _, heading, section = guide.read_text(encoding="utf-8").partition(
-        "## Static profile preflight for the reviewed Hermes release\n"
-    )
-    assert heading, "static profile section is missing from the operator guide"
-    example, = re.findall(
-        r"^```json\n(.*?)\n^```$", section.split("\n## ", 1)[0], re.MULTILINE | re.DOTALL,
-    )
+    # The operator guide is private. Check it against the public fixture when present.
+    if guide.exists():
+        _, heading, section = guide.read_text(encoding="utf-8").partition(
+            "## Static profile preflight for the reviewed Hermes release\n"
+        )
+        assert heading, "static profile section is missing from the operator guide"
+        documented, = re.findall(
+            r"^```json\n(.*?)\n^```$", section.split("\n## ", 1)[0], re.MULTILINE | re.DOTALL,
+        )
+        assert json.loads(documented) == json.loads(example)
     result = _check(profile, raw=example.encode("ascii"), **pins)
     assert (result.status, result.reason) == (status, reason)
 

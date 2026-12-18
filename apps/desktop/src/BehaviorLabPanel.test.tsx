@@ -97,3 +97,16 @@ describe("Behavior Lab", () => {
     expect(props.onBuildDataset).toHaveBeenCalledWith("preference");
   });
 });
+
+it("sends only an approved training aggregate and blocks holdout overlap", () => {
+  const send = vi.fn();
+  const holdout = { ...approved, case_id: "private", split: "holdout" as const, prompt: "reserved" };
+  const { update } = setup({ cases: [holdout], onSendToSurgery: send });
+  const action = button("Send to Weight Surgery");
+  expect(action).toBeDisabled();
+  update({ cases: [approved, { ...item, case_id: "pending" }, holdout] });
+  fireEvent.click(action);
+  expect(send.mock.calls).toEqual([[{ caseCount: 1, failureCluster: "approved_training_failures" }]]);
+  update({ cases: [approved, { ...holdout, prompt: approved.prompt }] });
+  expect(action).toBeDisabled();
+});

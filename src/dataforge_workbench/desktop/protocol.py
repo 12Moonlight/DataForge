@@ -310,7 +310,10 @@ _OPTIONAL_PAYLOAD_KEYS: dict[str, frozenset[str]] = {
     "studio.weights.inspect": frozenset({"run_id", "path"}),
     "studio.weights.edit": frozenset({"run_id", "path", "layer_scales", "zero_modules"}),
     "studio.weights.stream_bake": frozenset(
-        {"vector_id", "output_name", "alpha", "layer_indices", "target_submodules", "layer_scale"}
+        {
+            "vector_id", "output_name", "alpha", "layer_indices", "target_submodules",
+            "layer_scale", "preserve_norm", "head_surgery", "subspace_directions",
+        }
     ),
     "studio.vector.edit": frozenset(
         {"new_trait_name", "clamp_abs", "zero_neuron_indices", "keep_top_k"}
@@ -610,6 +613,44 @@ def _validate_studio_multimodal(method: str, payload: dict[str, object]) -> None
         raise ProtocolFault("DF618") from None
 
 
+def parse_stream_bake_options(
+    payload: dict[str, object],
+) -> tuple[bool, dict[str, object] | None, list[list[float]] | None]:
+    preserve = payload.get("preserve_norm", "")
+    if preserve not in ("", "true", "false"):
+        raise ProtocolFault("DF618")
+
+    heads = None
+    raw_heads = payload.get("head_surgery", "")
+    if raw_heads != "":
+        heads = parse_studio_json(raw_heads)
+        if not isinstance(heads, dict) or heads.keys() != {"num_heads", "protected_heads"}:
+            raise ProtocolFault("DF618")
+        count, protected = heads["num_heads"], heads["protected_heads"]
+        if (
+            type(count) is not int or count < 2
+            or not isinstance(protected, list)
+            or any(type(h) is not int or not 0 <= h < count for h in protected)
+            or len(set(protected)) >= count
+        ):
+            raise ProtocolFault("DF618")
+
+    directions = None
+    raw_directions = payload.get("subspace_directions", "")
+    if raw_directions != "":
+        directions = parse_studio_json(raw_directions)
+        if not isinstance(directions, list) or len(directions) < 2:
+            raise ProtocolFault("DF618")
+        for row in directions:
+            if (
+                not isinstance(row, list) or not row or len(row) != len(directions[0])
+                or any(type(x) not in (int, float) for x in row)
+                or not any(row)
+            ):
+                raise ProtocolFault("DF618")
+    return preserve == "true", heads, directions
+
+
 def parse_request(payload: bytes) -> DesktopRequest:
     value = decode_payload(payload)
     if value.get("protocol") != PROTOCOL_VERSION:
@@ -717,8 +758,7 @@ def parse_request(payload: bytes) -> DesktopRequest:
             )
             or (
                 method == "studio.weights.stream_bake"
-                and key
-                in {"vector_id", "output_name", "alpha", "layer_indices", "target_submodules", "layer_scale"}
+                and key in optional_keys
             )
             or (
                 method == "studio.vector.edit"
@@ -960,6 +1000,8 @@ def parse_request(payload: bytes) -> DesktopRequest:
         "studio.vlm.finetune.launch",
     }:
         _validate_studio_multimodal(method, request_payload)
+    if method == "studio.weights.stream_bake":
+        parse_stream_bake_options(request_payload)
     return DesktopRequest(request_id, method, request_payload)
 
 

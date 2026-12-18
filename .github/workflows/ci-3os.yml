@@ -64,7 +64,7 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-          cache: "npm"
+          cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
 
       - name: Setup Rust toolchain
@@ -94,7 +94,7 @@ jobs:
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           python-version: "3.12.14"
-          enable-cache: "auto"
+          enable-cache: auto
 
       - name: Run Python, frontend and Rust tests
         shell: bash

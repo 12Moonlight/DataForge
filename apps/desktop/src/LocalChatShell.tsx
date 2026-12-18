@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
 import type { LocalServeRuntimeTelemetry } from "./desktopIpc";
+import { flagBehaviorResponse, type BehaviorContextTurn } from "./behaviorFlagStore";
 
 // Isolated presentation contract, NOT a native channel. The trusted parent owns admission,
 // epoch/attempt identities and deadlines; never reconstruct these objects from JSON or props
@@ -56,6 +57,10 @@ const en = {
   memory: "Measured RAM", video: "Measured VRAM", context: "Current context limit (tokens)", missing: "Unknown",
   fallback: "Runtime fallback detected", peak: "peak", free: "free",
   note: "Actions require a verified session and support for this turn.",
+  flagResponse: "Flag response", flagTitle: "Flag response for Behavior Lab",
+  flagScope: "Includes only this prompt, failed response, and active model/runtime metadata by default.",
+  flagIncludePrior: "Include prior turns", flagPriorCount: "Prior turns to include",
+  flagConfirm: "Send to Behavior Lab", flagCancel: "Cancel",
 };
 const vi: Record<keyof typeof en, string> = {
   title: "Chat trên máy", unavailable: "Chưa có phiên chat trên máy được xác minh.", ready: "Sẵn sàng",
@@ -68,6 +73,10 @@ const vi: Record<keyof typeof en, string> = {
   memory: "RAM đã đo", video: "VRAM đã đo", context: "Giới hạn ngữ cảnh hiện tại (token)", missing: "Chưa rõ",
   fallback: "Phát hiện cấu hình chạy thay thế", peak: "cao nhất", free: "còn trống",
   note: "Các thao tác cần phiên đã xác minh và phải được hỗ trợ cho lượt này.",
+  flagResponse: "Gắn cờ phản hồi", flagTitle: "Gắn cờ phản hồi cho Phòng hành vi",
+  flagScope: "Mặc định chỉ gửi cặp câu hỏi/trả lời này cùng thông tin mô hình và runtime đang chạy.",
+  flagIncludePrior: "Kèm các lượt hội thoại trước", flagPriorCount: "Số lượt trước muốn kèm",
+  flagConfirm: "Chuyển sang Phòng hành vi", flagCancel: "Hủy",
 };
 type Phase = "ready" | "waiting" | "streaming" | "confirming" | "done" | "cut" |
   "unknown" | "interrupted" | "lost" | "stopping" | "cancelled" | "cancelUnknown" |
@@ -101,20 +110,26 @@ function replyPhase(ended: Terminal | null, drained: Terminal | null) {
   return ended === "length" ? "cut" : "done";
 }
 
-type TurnHistory = Selection & { used: WeakSet<object>; startedTickets: WeakSet<object> };
+type TurnRecord = { prompt: string; answer: string };
+type TurnHistory = Selection & { used: WeakSet<object>; startedTickets: WeakSet<object>; settledTurns: TurnRecord[] };
 
 // Separate display terminal and owner drain. A timer can only remove permission or hold, never grant it.
 function controller(s: ChatLease, history: TurnHistory, draft: string, publish: (display: Display) => void) {
-  const { used, startedTickets } = history;
+  const { used, startedTickets, settledTurns } = history;
   let d: Display = { lease: s, phase: "ready", input: draft, answer: "", cancel: false };
   let disposed = false;
   let turn: Attempt | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let due = 0;
   let unwatch = () => {};
+  let recordedTurn = false;
   const report = (phase: Phase) => {
     if (disposed) return;
     if (!receiving(phase) && phase !== "stopping" && phase !== "unloading") clearTimeout(timer);
+    if ((phase === "done" || phase === "cut") && !recordedTurn && nonblank(d.input) && nonblank(d.answer)) {
+      recordedTurn = true;
+      settledTurns.push({ prompt: d.input, answer: d.answer });
+    }
     d = { ...d, phase };
     publish({ ...d });
   };
@@ -148,6 +163,7 @@ function controller(s: ChatLease, history: TurnHistory, draft: string, publish: 
     if (!current() || !s.reserve || !nonblank(d.input) || bytes(d.input, 65536) < 0) return;
     if (retry ? !(settled(d.phase) && s.canRetry === true && turn) : d.phase !== "ready") return;
     const previous = turn?.attempt ?? null;
+    recordedTurn = false;
     d = { ...d, cancel: false };
     report("waiting");
     let a: Attempt | null;
@@ -314,11 +330,20 @@ function RuntimeStrip({ lease, copy }: { lease: ChatLease; copy: typeof en }) {
   </>;
 }
 
-type Props = { language: "en" | "vi"; selection: Selection; session: ChatLease | null; previewLabel?: string };
-export function LocalChatShell({ language, selection, session, previewLabel }: Props) {
+type Props = {
+  language: "en" | "vi";
+  selection: Selection;
+  session: ChatLease | null;
+  previewLabel?: string;
+  priorTurns?: ReadonlyArray<TurnRecord>;
+};
+export function LocalChatShell({ language, selection, session, previewLabel, priorTurns }: Props) {
   const copy = language === "vi" ? vi : en;
   const explanation = useId();
   const [display, update] = useState<Display | null>(null);
+  const [flagPopoverOpen, setFlagPopoverOpen] = useState(false);
+  const [includePriorTurns, setIncludePriorTurns] = useState(false);
+  const [priorTurnCount, setPriorTurnCount] = useState(1);
   const ref = useRef<ReturnType<typeof controller> | null>(null);
   // A props refresh is not a new session. Remember blocked epochs for this
   // mounted shell only; the parent still owns admission across remounts.
@@ -329,6 +354,9 @@ export function LocalChatShell({ language, selection, session, previewLabel }: P
   const draftHandoff = useRef<{ history: TurnHistory; input: string } | null>(null);
   const lease = selected(session, selection) ? session : null;
   useLayoutEffect(() => {
+    setFlagPopoverOpen(false);
+    setIncludePriorTurns(false);
+    setPriorTurnCount(1);
     const pendingDraft = draftHandoff.current;
     draftHandoff.current = null;
     if (!lease || retiredEpochs.current.has(lease.epoch)) { update(null); return; }
@@ -341,6 +369,7 @@ export function LocalChatShell({ language, selection, session, previewLabel }: P
       history = {
         model: lease.model, snapshotId: lease.snapshotId,
         used: new WeakSet<object>(), startedTickets: new WeakSet<object>(),
+        settledTurns: [],
       };
       histories.current.set(epoch, history);
     } else if (history.model !== lease.model || history.snapshotId !== lease.snapshotId) {
@@ -385,8 +414,40 @@ export function LocalChatShell({ language, selection, session, previewLabel }: P
     ? n.toLocaleString(language === "vi" ? "vi-VN" : "en-US") + " B" : copy.missing;
   const limit = lease?.contextTokens ?? null;
   const canWrite = phase === "ready" && typeof lease?.reserve === "function";
+  const canFlagResponse = !preview && (phase === "done" || phase === "cut") && nonblank(answer) && nonblank(input);
+  const sessionPriorTurns = lease ? (histories.current.get(lease.epoch)?.settledTurns.slice(0, -1) ?? []) : [];
+  const availablePriorTurns: TurnRecord[] = [...(priorTurns ?? []), ...sessionPriorTurns];
   const holdKeys = (e: KeyboardEvent) => {
     if ((e.repeat || e.nativeEvent.isComposing) && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+  };
+  const openFlagPopover = () => {
+    setIncludePriorTurns(false);
+    setPriorTurnCount(1);
+    setFlagPopoverOpen(true);
+  };
+  const confirmFlagResponse = () => {
+    if (!canFlagResponse || !lease) return;
+    let contextTurns: BehaviorContextTurn[] | undefined;
+    if (includePriorTurns && availablePriorTurns.length > 0 && priorTurnCount > 0) {
+      const selectedCount = Math.min(priorTurnCount, availablePriorTurns.length);
+      contextTurns = availablePriorTurns.slice(-selectedCount).flatMap((turn) => [
+        { role: "user" as const, content: turn.prompt },
+        { role: "assistant" as const, content: turn.answer },
+      ]);
+    }
+    flagBehaviorResponse({
+      prompt: input,
+      badOutput: answer,
+      modelId: selection.model,
+      modelSha256: selection.model.replace(/^df-/, ""),
+      runtimeAttestation: {
+        snapshot_id: selection.snapshotId,
+        context_tokens: lease.contextTokens ?? null,
+        telemetry: lease.runtimeTelemetry ?? null,
+      },
+      ...(contextTurns ? { contextTurns } : {}),
+    });
+    setFlagPopoverOpen(false);
   };
   return (
     <section aria-label={preview ? previewLabel : copy.title} className="hf-stack" style={{ overflowWrap: "anywhere" }}>
@@ -404,6 +465,56 @@ export function LocalChatShell({ language, selection, session, previewLabel }: P
       </label>
       <p id={explanation} role={preview ? undefined : "status"}>{copy[phase]}</p>
       <div role="region" aria-label={copy.answer} style={{ whiteSpace: "pre-wrap" }}>{answer}</div>
+      {canFlagResponse && (
+        <div className="d5-actions">
+          <button type="button" className="secondary-action" onClick={openFlagPopover}>
+            {copy.flagResponse}
+          </button>
+        </div>
+      )}
+      {flagPopoverOpen && canFlagResponse && (
+        <div role="dialog" aria-label={copy.flagTitle} className="d5-panel studio-stack">
+          <strong>{copy.flagTitle}</strong>
+          <p>{copy.flagScope}</p>
+          {availablePriorTurns.length > 0 && (
+            <div className="studio-stack">
+              <label className="studio-checkbox">
+                <input
+                  type="checkbox"
+                  checked={includePriorTurns}
+                  onChange={(e) => setIncludePriorTurns(e.currentTarget.checked)}
+                />
+                <span>{copy.flagIncludePrior} ({availablePriorTurns.length})</span>
+              </label>
+              {includePriorTurns && (
+                <label className="studio-field">
+                  <span>{copy.flagPriorCount}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={availablePriorTurns.length}
+                    value={Math.min(priorTurnCount, availablePriorTurns.length)}
+                    onChange={(e) => {
+                      const val = Number(e.currentTarget.value);
+                      if (Number.isFinite(val)) {
+                        setPriorTurnCount(Math.max(1, Math.min(availablePriorTurns.length, Math.trunc(val))));
+                      }
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+          <div className="d5-actions">
+            <button type="button" className="primary-action" onClick={confirmFlagResponse}>
+              {copy.flagConfirm}
+            </button>
+            <button type="button" className="secondary-action" onClick={() => setFlagPopoverOpen(false)}>
+              {copy.flagCancel}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="d5-actions" onKeyDown={preview ? undefined : holdKeys}>
         <button type="button" aria-describedby={explanation} disabled={!canWrite || !nonblank(input) || bytes(input, 65536) < 0}
           onClick={preview ? undefined : () => ref.current?.start(false)}>{copy.send}</button>

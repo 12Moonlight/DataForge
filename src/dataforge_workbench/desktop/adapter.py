@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.metadata
 import inspect
 import json
 import logging
@@ -12,6 +13,7 @@ import stat
 import subprocess
 import sys
 import threading
+import tomllib
 from collections.abc import Callable
 from concurrent.futures import Future
 from pathlib import Path
@@ -22,6 +24,7 @@ from dataforge_workbench.desktop.commit_state import CommitLedger
 from dataforge_workbench.desktop.errors import ProtocolFault
 from dataforge_workbench.desktop.protocol import (
     DesktopRequest,
+    parse_stream_bake_options,
     parse_studio_beta,
     parse_studio_fallback_order,
     parse_studio_json,
@@ -31,7 +34,27 @@ from dataforge_workbench.desktop.scheduler import BoundedRequestScheduler
 if TYPE_CHECKING:
     from dataforge_workbench.studio.training_config import ProTrainingConfig
 
-DATAFORGE_VERSION = "1.2.0"
+
+def _resolve_package_version() -> str:
+    try:
+        installed = importlib.metadata.version("dataforge-workbench")
+    except importlib.metadata.PackageNotFoundError:
+        installed = "unknown"
+
+    # Editable installs can retain metadata from before a source version bump.
+    source = Path(__file__).resolve()
+    if source.parent.parent.parent.name == "src":
+        try:
+            with (source.parents[3] / "pyproject.toml").open("rb") as stream:
+                project = tomllib.load(stream)["project"]
+            if project["name"] == "dataforge-workbench":
+                return project["version"]
+        except (OSError, KeyError, tomllib.TOMLDecodeError):
+            pass
+    return installed
+
+
+DATAFORGE_VERSION: str = _resolve_package_version()
 _MAX_PATH_CHARS = 4096
 _TEXT_SUFFIXES = frozenset({".txt", ".md"})
 _SUBTITLE_SUFFIXES = frozenset({".srt", ".vtt", ".ass", ".ssa"})
@@ -1317,6 +1340,7 @@ class DesktopAdapter:
                     ):
                         raise ProtocolFault("DF618")
                     parsed_subs = tuple(s.strip() for s in loaded_subs)
+                preserve_norm, heads, directions = parse_stream_bake_options(payload)
                 return service.weights_stream_bake(
                     source_path=str(payload["source_path"]),
                     mode=str(payload["mode"]),
@@ -1326,6 +1350,9 @@ class DesktopAdapter:
                     layer_indices=parsed_layers,
                     target_submodules=parsed_subs,
                     layer_scale=scale_val,
+                    preserve_norm=preserve_norm,
+                    head_surgery=heads,
+                    subspace_directions=directions,
                 )
             if method == "studio.vector.inspect":
                 return service.vector_inspect(vector_id=str(payload["vector_id"]))

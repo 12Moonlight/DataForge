@@ -9,7 +9,9 @@ import {
   type AnyRouteTarget,
 } from "./shell/ShellShared";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import { flushSync } from "react-dom";
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
+import { setBehaviorFlagNavigator } from "./behaviorFlagStore";
 import {
   DesktopIpcError,
   desktopIpc,
@@ -48,14 +50,40 @@ import {
   subscribeWorkspacePick,
   type AgentSyncEvent,
 } from "./workbenchBus";
-import { LanguageProvider, useI18n } from "./i18n";
+import { useAppUpdater } from "./shell/useAppUpdater";
+import { LanguageProvider, translationCatalogs, useI18n } from "./i18n";
 import { HomePage, WorkspaceRecoveryCard, OnboardingPage, EmptyPage } from "./shell/HomeAndOnboarding";
 import { SettingsPage, usePluginInstallation } from "./shell/SettingsAndPlugins";
 export { HfTokenSettingsCard } from "./shell/SettingsAndPlugins";
 
+const ForgeImpactPanel = lazy(() => import("./ForgeImpactPanel").then((m) => ({ default: m.ForgeImpactPanel })));
 const DiagnosticsPage = lazy(() => import("./D5Pages").then((m) => ({ default: m.DiagnosticsPage })));
 const ModelStudioPage = lazy(() => import("./studio/ModelStudioRoute"));
-const EvalLabPage = lazy(() => import("./studio/EvalLabPage").then((m) => ({ default: m.EvalLabPage })));
+const EvalLabPage = lazy(async () => {
+  const [{ EvalLabPage: Page }, { SurgeryNavigation }] = await Promise.all([
+    import("./studio/EvalLabPage"), import("./BehaviorLabPanel"),
+  ]);
+  function EvalWorkspace(props: React.ComponentProps<typeof Page>) {
+    const { t } = useI18n();
+    const root = useRef<HTMLDivElement>(null);
+    // The notebook owns its active cell. Reuse its localized tab within this pane.
+    function openSurgery() {
+      const pane = root.current;
+      if (!pane) return;
+      const tab = Array.from(pane.querySelectorAll<HTMLButtonElement>('.notebook-tabs [role="tab"]'))
+        .find(item => item.textContent === t("eval.cellSurgery"));
+      tab?.click();
+      tab?.focus();
+      requestAnimationFrame(() => {
+        pane.querySelector<HTMLButtonElement>('[aria-labelledby="stream-surgery-title"] button[aria-expanded="false"].colab-collapse-btn')?.click();
+      });
+    }
+    return <div ref={root} style={{ display: "contents" }}>
+      <SurgeryNavigation.Provider value={openSurgery}><Page {...props} /></SurgeryNavigation.Provider>
+    </div>;
+  }
+  return { default: EvalWorkspace };
+});
 
 const LEGACY_ROUTE_IDS = new Set<string>(["sources", "jobs", "datasets", "review", "search", "export"]);
 
@@ -79,6 +107,11 @@ const routes: Route[] = [
     id: "eval",
     label: "Eval Lab",
     icon: "diagnostics",
+  },
+  {
+    id: "impact",
+    label: "Forge Impact",
+    icon: "impact",
   },
   {
     id: "settings",
@@ -211,6 +244,9 @@ function parseLocationHash(): {
   const qIdx = hash.indexOf("?");
   const rawPath = (qIdx >= 0 ? hash.slice(0, qIdx) : hash).replace(/^#\/?/, "");
   const params = new URLSearchParams(qIdx >= 0 ? hash.slice(qIdx + 1) : "");
+  if (rawPath === "eval" && (params.get("tab") ?? new URLSearchParams(window.location.search).get("tab")) === "impact") {
+    return { route: "impact", dataTab: "import", datasetMode: "datasets", searchQuery: "", exportOpen: false };
+  }
   if (rawPath === "sources" || rawPath === "jobs") {
     return { route: "data", dataTab: "import", datasetMode: "datasets", searchQuery: "", exportOpen: false };
   }
@@ -250,13 +286,196 @@ function stateForError(error: unknown): BackendStatus["state"] {
 
 function defaultSplitFor(primary: RouteId): RouteId {
   if (primary === "data") return "studio";
-  if (primary === "studio") return "eval";
+  if (primary === "studio" || primary === "impact") return "eval";
   if (primary === "eval") return "studio";
   return "data";
 }
 
+function UpdateModal({ updater, backendVersion, onClose }: {
+  updater: ReturnType<typeof useAppUpdater>;
+  backendVersion: string;
+  onClose: () => void;
+}) {
+  const { t, language } = useI18n();
+  const { updateInfo: info, updatePhase: phase, installedVersion, downloaded } = updater;
+  const available = info?.updateAvailable;
+  const current = info?.currentVersion || backendVersion || "1.3.0";
+  const target = available && info.latestVersion;
+  const published = info?.publishedAt ? new Date(info.publishedAt) : null;
+  const busy = phase === "checking" || phase === "installing";
+  const catalog: Record<string, string> = translationCatalogs()[language];
+  const primary = phase === "installed"
+    ? catalog["settings.updateRelaunch"] ?? t("settings.updateRestart")
+    : available && info.canInstallInApp
+      ? catalog["settings.updateInstallNow"] ?? (language === "vi" ? "Cập nhật ngay" : "Update now")
+      : t("settings.updateCheck");
+  const title = installedVersion ? t("settings.updateInstalled", { version: installedVersion })
+    : available ? t("statusbar.updateModalTitleNew")
+    : phase === "up_to_date" ? t("statusbar.updateModalTitleCurrent")
+    : t("statusbar.updateModalTitleCheck");
+  const subtitle = phase === "checking" ? t("settings.updateChecking")
+    : phase === "installing" ? t("settings.updateInstalling")
+    : phase === "error" ? t("settings.updateError")
+    : downloaded ? t("settings.updateDownloaded")
+    : target ? t(info.canInstallInApp ? "statusbar.updateReadySub" : "settings.updateAvailable", { version: target })
+    : null;
+
+  return (
+    <div className="update-modal-backdrop" onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="update-modal" role="dialog" aria-modal="true" aria-labelledby="update-title">
+        <header className="update-modal-head">
+          <h2 id="update-title">{title}</h2>
+          <button type="button" autoFocus className="update-modal-close" aria-label={t("statusbar.closeUpdateModal")} onClick={onClose}>
+            <Icon name="close" size={16} />
+          </button>
+        </header>
+        {subtitle && <p className="update-modal-sub" aria-live="polite">{subtitle}</p>}
+        <dl className="update-modal-rows">
+          <div className="update-modal-row"><dt>{t("statusbar.updateRowDesktop")}</dt><dd>v{current}{target && ` → v${target}`}</dd></div>
+          <div className="update-modal-row"><dt>{t("statusbar.updateRowPackage")}</dt><dd>{info?.assetName ?? "—"}</dd></div>
+          <div className="update-modal-row"><dt>{t("statusbar.updateRowPublished")}</dt><dd>
+            {published && Number.isFinite(published.getTime()) ? published.toLocaleDateString(language, { dateStyle: "medium" }) : "—"}
+          </dd></div>
+        </dl>
+        <div className="update-modal-actions">
+          <button type="button" className="secondary-action" onClick={onClose}>{t(available ? "statusbar.updateLater" : "statusbar.closeUpdateModal")}</button>
+          <button type="button" className="primary-action" disabled={busy} onClick={() => void updater.handleUpdateAction()}>{primary}</button>
+        </div>
+        {info?.releaseUrl && <button type="button" className="update-modal-notes" onClick={() => void updater.openReleaseNotes()}>{t("statusbar.releaseNotes")} →</button>}
+      </section>
+    </div>
+  );
+}
+
+function moveTab(tabs: RouteId[], from: number, to: number) {
+  const next = [...tabs];
+  next.splice(to, 0, ...next.splice(from, 1));
+  return next;
+}
+
+function useTabReorder(openTabs: RouteId[], setOpenTabs: (tabs: RouteId[]) => void) {
+  const [dragging, setDragging] = useState<RouteId | null>(null);
+  const cleanup = useRef<(() => void) | null>(null);
+  const suppressClick = useRef(false);
+  useEffect(() => () => cleanup.current?.(), []);
+
+  function start(event: ReactPointerEvent<HTMLDivElement>, id: RouteId) {
+    if (event.button !== 0 || cleanup.current || (event.target as Element).closest(".editor-tab-close")) return;
+    suppressClick.current = false;
+    const tab = event.currentTarget;
+    const list = tab.parentElement!;
+    const { pointerId, clientX: startX } = event;
+    const grabX = startX - tab.getBoundingClientRect().left;
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    let order = openTabs;
+    let active = false;
+    let offset = 0;
+
+    function move(e: PointerEvent) {
+      if (e.pointerId !== pointerId) return;
+      if (!active) {
+        if (Math.abs(e.clientX - startX) < 5) return;
+        active = true;
+        // Capture on the stable list only after the click threshold.
+        list.setPointerCapture?.(pointerId);
+        setDragging(id);
+      }
+      const bounds = list.getBoundingClientRect();
+      const rect = tab.getBoundingClientRect();
+      const desiredLeft = e.clientX - grabX;
+      const left = clampNumber(desiredLeft, bounds.left, bounds.right - rect.width);
+      // A wider tab can reach the edge before passing a narrow end tab's center.
+      const center = clampNumber(desiredLeft + rect.width / 2, bounds.left, bounds.right);
+      const from = order.indexOf(id);
+      let to = from;
+      const siblings = Array.from(list.querySelectorAll<HTMLElement>(".editor-tab"));
+      const positions = siblings.map((node, index) => {
+        const box = node.getBoundingClientRect();
+        if (node !== tab) {
+          // Compare against layout centers, ignoring any in-flight slide animation.
+          const transform = getComputedStyle(node).transform;
+          const shift = transform && transform !== "none" ? new DOMMatrix(transform).m41 : 0;
+          const midpoint = box.left - shift + box.width / 2;
+          if (index < from && center <= midpoint) to = Math.min(to, index);
+          if (index > from && center >= midpoint) to = Math.max(to, index);
+        }
+        return box.left;
+      });
+
+      if (to !== from) {
+        order = moveTab(order, from, to);
+        // Measure the new flex slots before paint, including unequal tab widths.
+        flushSync(() => setOpenTabs(order));
+        siblings.forEach((node, index) => {
+          if (node === tab || index < Math.min(from, to) || index > Math.max(from, to)) return;
+          node.getAnimations?.().filter((animation) => animation.id === "tab-slide").forEach((animation) => animation.cancel());
+          const delta = positions[index] - node.getBoundingClientRect().left;
+          node.animate?.([{ transform: `translateX(${delta}px)` }, { transform: "translateX(0)" }],
+            { id: "tab-slide", duration: 140, easing: "ease-out" });
+        });
+      }
+      // Subtract the previous translation to recover the tab's new layout anchor.
+      const anchor = (to === from ? rect : tab.getBoundingClientRect()).left - offset;
+      offset = left - anchor;
+      tab.style.transform = `translateX(${offset}px)`;
+    }
+
+    function finish(restore = false) {
+      cleanup.current?.();
+      cleanup.current = null;
+      if (!active) return;
+      if (restore) setOpenTabs(openTabs);
+      setDragging(null);
+      suppressClick.current = true;
+      window.setTimeout(() => { suppressClick.current = false; }, 0);
+    }
+    function end(e: PointerEvent) {
+      if (e.pointerId === pointerId) finish();
+    }
+    window.addEventListener("pointermove", move, options);
+    window.addEventListener("pointerup", end, options);
+    window.addEventListener("pointercancel", end, options);
+    window.addEventListener("blur", () => finish(), options);
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") finish(true);
+    }, options);
+    cleanup.current = () => {
+      controller.abort();
+      if (list.hasPointerCapture?.(pointerId)) list.releasePointerCapture(pointerId);
+      tab.style.removeProperty("transform");
+    };
+  }
+
+  function reorderKey(event: ReactKeyboardEvent<HTMLButtonElement>, id: RouteId) {
+    if (!event.altKey || !event.shiftKey || cleanup.current) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const from = openTabs.indexOf(id);
+    const to = from + (event.key === "ArrowLeft" ? -1 : 1);
+    if (to < 0 || to >= openTabs.length) return;
+    flushSync(() => setOpenTabs(moveTab(openTabs, from, to)));
+    event.currentTarget.focus();
+  }
+
+  function captureClick(event: ReactMouseEvent) {
+    if (!suppressClick.current) return;
+    suppressClick.current = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  return { dragging, start, reorderKey, captureClick };
+}
+
 function AppShell() {
   const { t, language, setLanguage } = useI18n();
+  const updater = useAppUpdater({ pushToast, t, autoCheckOnMount: true });
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  function openUpdateModal() {
+    setUpdateModalOpen(true);
+    if (updater.updatePhase === "idle") void updater.checkUpdates();
+  }
   const [initialHash] = useState(parseLocationHash);
   const [active, setActive] = useState<RouteId>(initialHash.route);
   const [dataTab, setDataTab] = useState<DataHubTab>(initialHash.dataTab);
@@ -264,6 +483,7 @@ function AppShell() {
   const [dataSearchQuery, setDataSearchQuery] = useState(initialHash.searchQuery);
   const [dataExportOpen, setDataExportOpen] = useState(initialHash.exportOpen);
   const [openTabs, setOpenTabs] = useState<RouteId[]>(() => readOpenTabs(initialHash.route));
+  const tabReorder = useTabReorder(openTabs, setOpenTabs);
   const [splitRoute, setSplitRoute] = useState<RouteId | null>(null);
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [tabMenuOpen, setTabMenuOpen] = useState(false);
@@ -344,7 +564,7 @@ function AppShell() {
   panelTabRef.current = panelTab;
   const showingOnboarding = active === "home" && onboardingStep !== null;
   const routeLabel = t(routeKeys[route.id].label);
-  const helpRoute = (
+  const helpRoute: HelpRoute = (
     route.id === "home"
       ? "overview"
       : route.id === "data"
@@ -354,7 +574,7 @@ function AppShell() {
             : "datasets"
           : "data"
         : route.id
-  ) as HelpRoute;
+  );
   const closeHelp = useCallback(() => setHelpOpen(false), []);
 
   const refreshJobs = useCallback(async function refreshJobs(): Promise<void> {
@@ -514,6 +734,12 @@ function AppShell() {
   useEffect(() => {
     const syncRoute = () => {
       const parsed = parseLocationHash();
+      if (parsed.route === "impact" && /^#\/?eval(?:\?|$)/.test(window.location.hash)) {
+        const url = new URL(window.location.href);
+        if (url.searchParams.get("tab") === "impact") url.searchParams.delete("tab");
+        url.hash = "/impact";
+        window.history.replaceState(window.history.state, "", url);
+      }
       setActive(parsed.route);
       if (parsed.route === "data") {
         setDataTab(parsed.dataTab);
@@ -523,6 +749,7 @@ function AppShell() {
       }
       setSplitRoute((current) => current === parsed.route ? defaultSplitFor(parsed.route) : current);
     };
+    syncRoute();
     window.addEventListener("hashchange", syncRoute);
     return () => window.removeEventListener("hashchange", syncRoute);
   }, []);
@@ -630,6 +857,7 @@ function AppShell() {
           navigateTo(targetTab);
         }
       } else if (event.key === "Escape") {
+        setUpdateModalOpen(false);
         setPaletteOpen(false);
         setTabMenuOpen(false);
         setBreadcrumbMenuOpen(false);
@@ -956,6 +1184,10 @@ function AppShell() {
     setBreadcrumbMenuOpen(false);
   }
   navigateToRef.current = navigateTo;
+  useEffect(() => {
+    setBehaviorFlagNavigator(() => navigateToRef.current("eval", "tab=behavior"));
+    return () => setBehaviorFlagNavigator(null);
+  }, []);
 
   function toggleSplitView() {
     setSplitRoute((prev) => (prev ? null : defaultSplitFor(active)));
@@ -1501,9 +1733,30 @@ function AppShell() {
         />
       );
     }
+    if (targetRouteId === "impact") {
+      return (
+        <div className="impact-page">
+          {workspace.state === "valid" && backend.state === "connected" ? <ForgeImpactPanel /> : (
+            <section className="empty-surface">
+              <h2>{t("empty.impact.title")}</h2>
+              <p>{t("empty.impact.body")}</p>
+              <div className="studio-empty-actions">
+                <button type="button" className="primary-action" disabled={backend.state !== "connected"} onClick={() => void chooseWorkspace("open")}>
+                  {t("home.openWorkspace")}
+                </button>
+                {workspace.state === "missing" && (
+                  <button type="button" className="secondary-action" onClick={() => void initializeWorkspace()}>{t("home.createWorkspace")}</button>
+                )}
+              </div>
+            </section>
+          )}
+        </div>
+      );
+    }
     if (targetRouteId === "settings") {
       return (
         <SettingsPage
+          updater={updater}
           pluginInstallation={pluginInstallation}
           ready={workspace.state === "valid" && backend.state === "connected"}
           workspaceKey={`${workspace.workspaceId}:${workspace.state}`}
@@ -1551,7 +1804,7 @@ function AppShell() {
                   data-tooltip={sidebarCollapsed ? label : undefined}
                   aria-current={active === item.id ? "page" : undefined}
                 >
-                  <Icon name={item.icon} size={sidebarCollapsed ? 17 : 18} />
+                  <Icon name={item.icon} size={item.id === "impact" ? 16 : sidebarCollapsed ? 17 : 18} />
                   <span className="nav-link-label">{label}</span>
                   {active === item.id && <span className="nav-active-mark" aria-hidden="true" />}
                 </a>
@@ -1595,14 +1848,20 @@ function AppShell() {
             <Icon name="sidebar" size={16} />
           </button>
 
-          <div className="editor-tabs-list" role="tablist" aria-label={t("app.openTabs")}>
+          <div
+            className={`editor-tabs-list${tabReorder.dragging ? " is-dragging" : ""}`}
+            role="tablist"
+            aria-label={t("app.openTabs")}
+            onClickCapture={tabReorder.captureClick}
+          >
             {openTabs.map((tabId) => {
               const tabRoute = allRoutes.find((item) => item.id === tabId) ?? allRoutes[0];
               const tabLabel = t(routeKeys[tabId].label);
               return (
                 <div
                   key={tabId}
-                  className={`editor-tab${active === tabId ? " active" : ""}`}
+                  className={`editor-tab${active === tabId ? " active" : ""}${tabReorder.dragging === tabId ? " dragging" : ""}`}
+                  onPointerDown={(event) => tabReorder.start(event, tabId)}
                   onMouseDown={(event) => {
                     if (event.button === 1 && openTabs.length > 1) {
                       event.preventDefault();
@@ -1620,6 +1879,7 @@ function AppShell() {
                     role="tab"
                     aria-selected={active === tabId}
                     className="editor-tab-trigger"
+                    onKeyDown={(event) => tabReorder.reorderKey(event, tabId)}
                     onClick={() => navigateTo(tabId)}
                   >
                     <Icon name={tabRoute.icon} size={13} />
@@ -2045,11 +2305,16 @@ function AppShell() {
             >
               <span aria-hidden="true">{theme === "system" ? "Auto" : theme === "light" ? "Light" : "Dark"}</span>
             </button>
-            <span className="statusbar-version">{backend.state === "connected" && backendVersion ? `DataForge ${backendVersion}` : "DataForge"}</span>
+            <button type="button" className="statusbar-version-btn" aria-label={t("statusbar.checkUpdatesAria")} onClick={openUpdateModal}>
+              <span className="statusbar-version-hash" aria-hidden="true">#</span>
+              <span className="statusbar-version">{backendVersion ? `DataForge ${backendVersion}` : "DataForge"}</span>
+              {updater.updateInfo?.updateAvailable && <span className="statusbar-update-tag">({t("statusbar.updateAvailableTag")})</span>}
+            </button>
           </div>
         </div>
       </main>
 
+      {updateModalOpen && <UpdateModal updater={updater} backendVersion={backendVersion} onClose={() => setUpdateModalOpen(false)} />}
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

@@ -58,6 +58,10 @@ type Props = Readonly<{
   owner?: LocalServeOwner | null;
   // A local view slot; closing it must not send Stop or Quit to the host.
   chatView?: ReactNode;
+  gateStatus?: "PASS" | "FAIL" | "UNDERPOWERED" | "NOT_COMPARABLE" | null;
+  /** Previous verified alias target supplied by the host. */
+  rollbackDigest?: string | null;
+  onRollbackDigest?: (digest: string) => void;
 }>;
 
 const en = {
@@ -280,7 +284,9 @@ function controller(owner: LocalServeOwner, history: History, publish: (next: Vi
   };
 }
 
-export function LocalServePanel({ language, selection, owner = null, chatView }: Props) {
+export function LocalServePanel({ language, selection, owner = null, chatView,
+  gateStatus, rollbackDigest, onRollbackDigest }: Props) {
+  const digest = rollbackDigest?.trim();
   const labels = language === "vi" ? vi : en;
   const title = useId();
   const copyDescription = useId();
@@ -351,6 +357,15 @@ export function LocalServePanel({ language, selection, owner = null, chatView }:
     <section aria-labelledby={title} className="hf-stack">
       <h3 id={title}>{labels.title}</h3>
       <div role="status">{labels[phase]}</div>
+      {(gateStatus !== undefined || rollbackDigest !== undefined || onRollbackDigest) &&
+        <div className="d5-actions" role="group" aria-label={language === "vi" ? "Kiểm định và khôi phục" : "Gate & Rollback Digest"}>
+          <span aria-live="polite">Impact Gate · {gateStatus ?? (language === "vi" ? "Chưa rõ" : "Unknown")}</span>
+          <code style={{ overflowWrap: "anywhere" }}>{digest || "—"}</code>
+          <button type="button" disabled={!digest || !onRollbackDigest}
+            onClick={() => digest && onRollbackDigest?.(digest)}>
+            {language === "vi" ? "Khôi phục" : "Rollback"}
+          </button>
+        </div>}
       {view && phase !== "unavailable" && phase !== "unconfirmed" && <p>{labels.model}: <code>{model}</code></p>}
       {view?.port != null && <p>{labels.port}: <code>{view.port}</code></p>}
       <p>{labels.note}</p>

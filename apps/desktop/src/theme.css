@@ -18,6 +18,8 @@
   --statusbar-badge-fg: #ffffff;
   --surface: #ffffff;
   --surface-subtle: #f8f9fa;
+  --surface-elevated: #ffffff;
+  --surface-recessed: #eef0f3;
   --surface-hover: #e8eaed;
   --line: #d4d7dc;
   --line-soft: #e6e8ec;
@@ -66,6 +68,8 @@
   --statusbar-badge-fg: #ffffff;
   --surface: #242529;
   --surface-subtle: #1e1f23;
+  --surface-elevated: #2a2c32;
+  --surface-recessed: #18191d;
   --surface-hover: #2e3036;
   --line: #363940;
   --line-soft: #2b2d33;
@@ -115,6 +119,8 @@
     --statusbar-badge-fg: #ffffff;
     --surface: #242529;
     --surface-subtle: #1e1f23;
+    --surface-elevated: #2a2c32;
+    --surface-recessed: #18191d;
     --surface-hover: #2e3036;
     --line: #363940;
     --line-soft: #2b2d33;

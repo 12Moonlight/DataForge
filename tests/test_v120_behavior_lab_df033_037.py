@@ -171,8 +171,8 @@ def test_dforge_behavior_json_roundtrip(tmp_path, capsys):
     assert run("list", "--status", "approved", "--split", "train")["count"] == 1
     rubric = tmp_path / "rule.json"
     rubric.write_text('{"kind":"json_valid"}', encoding="utf-8")
-    path.write_text(json.dumps({cid: "{}", imported["case_ids"][0]: "{}"}), encoding="utf-8")
-    assert run("replay", path, "--rubric", rubric)["summary"]["fixed"] == 2
+    path.write_text(json.dumps({cid: "{}"}), encoding="utf-8")
+    assert run("replay", path, "--rubric", rubric)["summary"]["fixed"] == 1
     assert run("build-dataset", "--out-dir", tmp_path / "out")["count"] == 1
     run("capture", "--prompt", "xin", "--bad-output", "a", "--split", "holdout")
     assert "leakage" in run("build-dataset", "--out-dir", tmp_path / "blocked", code=1)["error"]
@@ -188,3 +188,94 @@ def test_quoted_tokens_and_tool_call_replay(tmp_path):
         assert "phrase" not in case.prompt
         result = replay_cases(store, {case.case_id: '{"name":"search","arguments":{}}'})
         assert result["summary"]["fixed"] == 1
+
+
+def test_replay_defaults_to_dev_and_separates_holdout_metrics(tmp_path):
+    with BehaviorStore(tmp_path) as store:
+        dev_case = store.capture("dev prompt", "bad", expected_rule={"kind": "json_valid"})
+        hold_case = store.capture(
+            "holdout prompt", "bad", split="holdout", expected_rule={"kind": "json_valid"}
+        )
+
+        # Default replay excludes holdout and rejects holdout predictions unless opted in.
+        dev_only = replay_cases(store, {dev_case.case_id: "{}"})
+        assert [row["case_id"] for row in dev_only["cases"]] == [dev_case.case_id]
+        assert dev_only["summary"]["fixed"] == 1
+        assert dev_only["dev_summary"]["candidate_pass_rate"] == 1.0
+        assert dev_only["holdout_summary"] is None
+
+        with pytest.raises(ValueError, match="per case"):
+            replay_cases(store, {dev_case.case_id: "{}", hold_case.case_id: "bad"})
+
+        with pytest.raises(ValueError, match="include_holdout"):
+            replay_cases(store, {dev_case.case_id: "{}", hold_case.case_id: "bad"}, split="all")
+
+        # Explicit include_holdout=True runs both but keeps dev tuning summary isolated from holdout.
+        both = replay_cases(
+            store,
+            {dev_case.case_id: "{}", hold_case.case_id: "still-bad"},
+            include_holdout=True,
+        )
+        assert both["summary"] == both["dev_summary"]
+        assert both["summary"]["candidate_pass_rate"] == 1.0
+        assert both["holdout_summary"]["still_failing"] == 1
+        assert both["holdout_summary"]["candidate_pass_rate"] == 0.0
+        assert both["splits"]["dev"]["total"] == 1
+        assert both["splits"]["holdout"]["total"] == 1
+
+        # Explicit split="holdout" evaluates holdout only.
+        hold_only = replay_cases(store, {hold_case.case_id: "{}"}, split="holdout")
+        assert [row["case_id"] for row in hold_only["cases"]] == [hold_case.case_id]
+        assert hold_only["summary"] == hold_only["holdout_summary"]
+        assert hold_only["dev_summary"] is None
+
+
+def test_importer_preserves_context_messages_and_tool_trajectories_with_redaction(tmp_path):
+    transcript = tmp_path / "trajectory.json"
+    payload = {
+        "messages": [
+            {"role": "system", "content": "Workspace /Users/alice/secret"},
+            {"role": "user", "content": "Check status for user@example.org"},
+            {"role": "assistant", "content": "Checking"},
+            {"role": "user", "content": "Run weather tool"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "weather", "arguments": '{"api_key":"secret123"}'},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call_1",
+                "name": "weather",
+                "content": '{"temp":28,"token":"tok999"}',
+            },
+            {"role": "assistant", "content": "Bad final output sk-live123"},
+        ]
+    }
+    transcript.write_text(json.dumps(payload), encoding="utf-8")
+
+    with BehaviorStore(tmp_path) as store:
+        cases = import_transcript(store, transcript)
+        assert len(cases) == 2
+        first, second = cases
+        assert first.prompt.startswith("Check status")
+        assert len(first.context_messages) == 1
+        assert first.context_messages[0]["role"] == "system"
+
+        assert second.prompt == "Run weather tool"
+        assert second.bad_output.startswith("Bad final output")
+        assert len(second.context_messages) == 3
+        assert len(second.tool_calls) == 1
+        assert second.tool_calls[0]["function"]["name"] == "weather"
+        assert len(second.tool_results) == 1
+        assert second.tool_results[0]["name"] == "weather"
+
+    disk = store.path.read_bytes()
+    for secret in ("alice", "user@example", "secret123", "tok999", "sk-live123"):
+        assert secret.encode() not in disk

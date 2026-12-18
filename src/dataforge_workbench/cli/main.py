@@ -57,6 +57,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .cmd_trust_bench import trust_bench_command
 
         return trust_bench_command(args)
+    if args.command == "surgery":
+        from .cmd_surgery import surgery_command
+
+        return surgery_command(args)
     if args.command == "sandbox":
         return _sandbox_command(args, json_output)
     if args.command == "live":

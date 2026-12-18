@@ -298,7 +298,8 @@ def test_training_acceptance_gate_decouples_oom_smoke_from_reload_pass(tmp_path:
     out_dir = tmp_path / "adapter"
     out_dir.mkdir()
     config_bytes = json.dumps({"peft_type": "LORA", "r": 8}).encode("utf-8")
-    weights_bytes = b"SAFETENSORS_WEIGHTS"
+    st_header = json.dumps({"lora_A.weight": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}).encode("utf-8")
+    weights_bytes = struct.pack("<Q", len(st_header)) + st_header + struct.pack("<f", 1.0)
     tok_bytes = json.dumps({"tokenizer_class": "Qwen2TokenizerFast"}).encode("utf-8")
     (out_dir / "adapter_config.json").write_bytes(config_bytes)
     (out_dir / "adapter_model.safetensors").write_bytes(weights_bytes)

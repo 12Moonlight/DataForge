@@ -30,6 +30,11 @@ from .models import (
     normalize_prompt_batch,
     require_text,
 )
+from .quant_preservation import (
+    build_gguf_tensor_type_rules,
+    build_mlx_quant_preservation_plan,
+    load_surgery_receipt_edited_tensors,
+)
 
 
 def _render_seq2seq_adapter_compare_script(
@@ -385,6 +390,7 @@ def write_adapter_compare_notebook(
     destination: str | Path,
     prompts: Sequence[str] | None = None,
     max_new_tokens: int = 192,
+    model_revision: str = "",
 ) -> Path:
     """Write a self-contained 1-click Colab .ipynb comparing base vs LoRA adapter output."""
     dest = Path(destination)
@@ -395,6 +401,7 @@ def write_adapter_compare_notebook(
         prompt=prompt,
         prompts=prompts,
         max_new_tokens=max_new_tokens,
+        model_revision=model_revision,
     )
     is_seq2seq = is_seq2seq_translation_model(base_model)
     pip_pkgs = " ".join(_SEQ2SEQ_PACKAGES if is_seq2seq else (*_UNSLOTH_PACKAGES, "safetensors"))
@@ -468,6 +475,26 @@ def default_local_run_hint(
     return f"ollama create {slug} -f {slug}.Modelfile && ollama run {slug}"
 
 
+def _render_pinned_quantization(lines: list[str]) -> str:
+    contents = "\n".join(lines) + "\n"
+    return f'''
+    import subprocess
+    import tempfile
+
+    quantizer = shutil.which("llama-quantize")
+    if not quantizer:
+        raise RuntimeError("Edited tensors require llama-quantize on PATH")
+    with tempfile.TemporaryDirectory(dir=gguf_dir) as temp:
+        rules_path = Path(temp) / "tensor-types.txt"
+        rules_path.write_text({contents!r}, encoding="ascii")
+        result = Path(temp) / "quantized.gguf"
+        subprocess.run(
+            [quantizer, "--tensor-type-file", str(rules_path), str(gguf_src), str(result), quant.upper()],
+            check=True,
+        )
+        result.replace(gguf_dst)'''
+
+
 def render_model_export_script(
     *,
     base_model: str,
@@ -479,6 +506,8 @@ def render_model_export_script(
     output_name: str = "dataforge_model",
     execution_mode: str = "colab_api",
     model_revision: str = "",
+    edited_tensors: Sequence[str] | None = None,
+    surgery_receipt_path: str | None = None,
 ) -> str:
     """Render Colab or local script merging LoRA / baking steering into standalone HF, MLX, or GGUF weights."""
     require_text(base_model, "base_model", max_chars=256)
@@ -513,6 +542,12 @@ def render_model_export_script(
     if seq2seq and bake_mode != "none":
         raise StudioError("DF618", "Steering weight baking requires a CausalLM base model")
 
+    if isinstance(edited_tensors, (str, bytes)):
+        raise TypeError("Pass a collection of tensor names")
+    names = list(edited_tensors or ())
+    if surgery_receipt_path:
+        names.extend(load_surgery_receipt_edited_tensors(surgery_receipt_path))
+    mlx_plan = build_mlx_quant_preservation_plan(names) if names else None
     if export_format in {"mlx_4bit", "mlx_8bit"}:
         if bake_mode != "none":
             raise StudioError(
@@ -524,13 +559,22 @@ def render_model_export_script(
                 "DF618",
                 "MLX export formats (mlx_4bit, mlx_8bit) require execution_mode='local' or 'local_mlx' on Apple Silicon.",
             )
-        return render_mlx_export_script(
+        script = render_mlx_export_script(
             base_model=base_model,
             export_format=export_format,
             adapter_zip_name=adapter_file,
             output_name=output_name,
             model_revision=model_revision,
         )
+
+        if mlx_plan:
+            # The standalone MLX renderer owns the final event. Attach advisory
+            # metadata without claiming the converter applied these overrides.
+            marker = '        "model_exported",\n'
+            if script.count(marker) != 1:
+                raise RuntimeError("Missing unique MLX export summary")
+            script = script.replace(marker, marker + f"        mlx_preservation_plan={mlx_plan!r},\n")
+        return script
 
     if execution_mode == "local_mlx":
         if export_format not in {"hf_merged", "mlx_4bit", "mlx_8bit"}:
@@ -554,6 +598,17 @@ def render_model_export_script(
     slug = safe_export_slug(output_name)
     hint = default_local_run_hint(base_model=base_model, export_format=export_format, output_name=slug)
     quant_method = _GGUF_QUANT_METHODS.get(export_format)
+    pinned = bool(names and quant_method in {"q4_k_m", "q8_0"})
+    save_method = "'f16'" if pinned else "quant"
+    search_scope = "search_dirs" if pinned else '[*search_dirs, exports_dir, Path(".")]'
+    plan_event = f"\n        mlx_preservation_plan={mlx_plan!r}," if mlx_plan else ""
+    finish_gguf = """    if gguf_src.resolve() != gguf_dst.resolve():
+        shutil.move(str(gguf_src), str(gguf_dst))"""
+    if pinned:
+        rules = build_gguf_tensor_type_rules(
+            names, default_high_precision="Q8_0" if quant_method == "q8_0" else "Q6_K"
+        )
+        finish_gguf = _render_pinned_quantization(rules["lines"])
     lowered = base_model.lower()
     is_local = execution_mode == "local"
     if seq2seq:
@@ -565,7 +620,7 @@ def render_model_export_script(
     elif is_local:
         req_pkgs = ("torch", "transformers", "peft", "accelerate", "safetensors")
     elif export_format != "hf_merged":
-        req_pkgs = ("unsloth", "peft", "accelerate", "safetensors")
+        req_pkgs = ("unsloth", "peft", "accelerate", "safetensors", "bitsandbytes", "trl")
     elif "bnb" in lowered or "4bit" in lowered:
         req_pkgs = ("transformers", "peft", "accelerate", "safetensors", "bitsandbytes")
     else:
@@ -848,7 +903,7 @@ def main() -> None:
         dtype=None,
         load_in_4bit=False,
     )
-    save_res = gmodel.save_pretrained_gguf(str(gguf_dir), gtok, quantization_method=quant)
+    save_res = gmodel.save_pretrained_gguf(str(gguf_dir), gtok, quantization_method={save_method})
     ret_paths = []
     search_dirs = [gguf_dir, Path(f"{{gguf_dir}}_gguf")]
     if isinstance(save_res, dict):
@@ -865,7 +920,7 @@ def main() -> None:
     candidates = [p for p in ret_paths if p.is_file() and p.suffix.lower() == ".gguf"]
     if not candidates:
         seen_cands = []
-        for sdir in [*search_dirs, exports_dir, Path(".")]:
+        for sdir in {search_scope}:
             if sdir.is_dir():
                 for found in sorted(sdir.rglob("*.gguf")):
                     if ".unsloth-intermediate" not in found.name and found not in seen_cands:
@@ -875,8 +930,7 @@ def main() -> None:
         raise RuntimeError(f"GGUF export did not produce a .gguf artifact in {{gguf_dir}}")
     gguf_src = candidates[0]
     gguf_dst = exports_dir / f"{{slug}}-{{quant}}.gguf"
-    if gguf_src.resolve() != gguf_dst.resolve():
-        shutil.move(str(gguf_src), str(gguf_dst))
+{finish_gguf}
     modelfile_path = exports_dir / f"{{slug}}.Modelfile"
     modelfile_path.write_text(f"FROM ./{{gguf_dst.name}}\\n", encoding="utf-8")
     emit(
@@ -886,7 +940,7 @@ def main() -> None:
         modelfile_path=str(modelfile_path),
         size_bytes=int(gguf_dst.stat().st_size),
         sha256=_sha256_file(gguf_dst),
-        modelfile_sha256=_sha256_file(modelfile_path),
+        modelfile_sha256=_sha256_file(modelfile_path),{plan_event}
         local_run_hint=CONFIG["local_run_hint"],
     )
 
@@ -906,6 +960,7 @@ def write_model_export_notebook(
     bake_mode: BakeMode = "none",
     alpha: float = 1.0,
     output_name: str = "dataforge_model",
+    model_revision: str = "",
 ) -> Path:
     """Write a self-contained 1-click Colab .ipynb exporting HF merged or GGUF local weights."""
     dest = Path(destination)
@@ -920,6 +975,7 @@ def write_model_export_notebook(
         alpha=alpha,
         output_name=slug,
         execution_mode="local_mlx" if is_mlx_fmt else "colab_api",
+        model_revision=model_revision,
     )
     is_seq2seq = is_seq2seq_translation_model(base_model)
     if is_mlx_fmt:
@@ -927,9 +983,11 @@ def write_model_export_notebook(
     elif is_seq2seq:
         pip_pkgs = "transformers peft accelerate sentencepiece safetensors"
     elif export_format != "hf_merged":
-        pip_pkgs = "unsloth peft accelerate safetensors"
+        pip_pkgs = "unsloth peft accelerate safetensors bitsandbytes trl"
     else:
         pip_pkgs = "transformers peft accelerate safetensors"
+        if "bnb" in base_model.lower() or "4bit" in base_model.lower():
+            pip_pkgs += " bitsandbytes"
     hint = default_local_run_hint(base_model=base_model, export_format=export_format, output_name=slug)
     upload_lines = ["from pathlib import Path"]
     for label, fname in (("ADAPTER_ZIP", adapter_zip_name), ("VECTOR_JSON", vector_json_name)):

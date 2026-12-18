@@ -626,6 +626,25 @@ def _tokenizer_summary(metadata: dict[str, dict[str, Any]]) -> dict[str, Any] | 
     return summary
 
 
+def _super_weight_warning(
+    row: dict[str, Any], *, z_threshold: float = 8.0, ratio_threshold: float = 100.0,
+) -> dict[str, Any] | None:
+    """Flag the most extreme finite down-projection weight using streamed moments."""
+    if row["name"].split(".")[-2:] != ["down_proj", "weight"] or len(row["shape"]) != 2:
+        return None
+    count = row["numel"] - row["nan_count"] - row["inf_count"]
+    if count < 2 or not row["std"]:
+        return None
+    peak = max((row["min"], row["max"]), key=abs)
+    z_score = abs(peak - row["mean"]) / row["std"]
+    # Small tensors cannot reach high z-scores. Compare against RMS excluding the peak.
+    rest_squared = max(0.0, row["l2_norm"] * row["l2_norm"] - peak * peak)
+    rest_rms = math.sqrt(rest_squared / (count - 1))
+    if math.isfinite(z_score) and (z_score > z_threshold or abs(peak) > ratio_threshold * rest_rms):
+        return {"name": row["name"], "value": peak, "z_score": z_score}
+    return None
+
+
 def inspect_model_xray(path: str | Path, *, chunk_bytes: int = _CHUNK_BYTES) -> dict[str, Any]:
     """Inspect every tensor and return up to 100 named rows plus aggregate counts.
 
@@ -638,12 +657,15 @@ def inspect_model_xray(path: str | Path, *, chunk_bytes: int = _CHUNK_BYTES) -> 
         lora_names = {tensor.name for pair in modules.values() for tensor in pair.values()}
         norms = {}
         rows = {}
+        warnings = []
         visible = set(sorted(checkpoint.tensors)[:_MAX_TENSOR_ROWS])
         histogram: Counter[str] = Counter()
         parameters = nbytes = nan_tensors = inf_tensors = zero_tensors = 0
         with _TensorReader(checkpoint.source, chunk_bytes) as reader:
             for name, tensor in checkpoint.tensors.items():
                 row = _statistics(tensor, reader.values(tensor))
+                if len(warnings) < _MAX_TENSOR_ROWS and (warning := _super_weight_warning(row)):
+                    warnings.append(warning)
                 histogram[tensor.dtype] += 1
                 parameters += tensor.numel
                 nbytes += tensor.nbytes
@@ -660,6 +682,7 @@ def inspect_model_xray(path: str | Path, *, chunk_bytes: int = _CHUNK_BYTES) -> 
             "tensor_count": len(checkpoint.tensors), "total_parameters": parameters, "total_bytes": nbytes,
             "dtype_histogram": dict(sorted(histogram.items())), "nan_tensor_count": nan_tensors,
             "inf_tensor_count": inf_tensors, "zero_tensor_count": zero_tensors,
+            "super_weight_warnings": sorted(warnings, key=lambda item: item["name"]),
             "tensors": [rows[name] for name in sorted(rows)],
             "lora_summary": _lora_summary(
                 checkpoint.metadata.get("adapter_config.json"), modules, norms, detect_adapter_layout(checkpoint.tensors),

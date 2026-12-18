@@ -164,6 +164,31 @@ def _build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     add_sandbox_subparsers(commands)
 
+    surgery = commands.add_parser("surgery", help="Merge adapters and evaluate weight edits")
+    actions = surgery.add_subparsers(dest="surgery_command", required=True)
+    merge = actions.add_parser("lora-merge", help="Merge PEFT adapters into dense deltas")
+    merge.add_argument("--adapters", nargs="+", type=Path, required=True)
+    merge.add_argument("--output", type=Path, required=True)
+    merge.add_argument("--method", choices=("iso_c", "tsv_m", "ties", "dare"), default="iso_c")
+    merge.add_argument("--alpha", type=float, default=1.0)
+    merge.add_argument("--receipt", type=Path)
+
+    quant = actions.add_parser("quant-plan", help="Plan GGUF and MLX precision for edited tensors")
+    quant.add_argument("--receipt", type=Path, required=True)
+    quant.add_argument("--write-gguf-rules", type=Path)
+    quant.add_argument("--base-bits", type=int, default=4)
+    quant.add_argument("--edited-bits", type=int, default=6)
+
+    pareto = actions.add_parser("pareto-eval", help="Select feasible surgery candidates")
+    pareto.add_argument("--candidates", type=Path, required=True, help="JSON array of candidate objects")
+    pareto.add_argument("--max-ppl-delta", type=float, default=0.03)
+    pareto.add_argument("--max-kl", type=float, default=0.1)
+
+    demo = actions.add_parser("quickstart-demo", help="Run a synthetic surgery example")
+    demo.add_argument("--output-dir", type=Path, required=True)
+    for action in (merge, quant, pareto, demo):
+        _add_output_options(action)
+
     from ..benchmark.schema import DEFAULT_ENDPOINT
 
     verify_bundle = commands.add_parser("verify-bundle", help="verify files against a pinned offline manifest")

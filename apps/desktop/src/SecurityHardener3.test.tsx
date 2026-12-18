@@ -200,7 +200,7 @@ describe("destructive action target binding", () => {
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith(command, kind === "runtime" ? { suppressErrors: false } : { slot: "ssh_key:default" }));
   });
   it("requires fresh checkpoint surgery consent after a source change", async () => {
-    render(<EvalLabPage ready />); fireEvent.click(await screen.findByRole("tab", { name: "[2] Weight Surgery" }));
+    render(<EvalLabPage ready />); fireEvent.click(await screen.findByRole("tab", { name: "Weight Surgery" }));
     fireEvent.change(screen.getByLabelText("Local HF checkpoint folder or .safetensors path"), { target: { value: "/tmp/source-a" } });
     fireEvent.change(screen.getByLabelText("Surgery mode"), { target: { value: "layer_scale" } });
     const consent = screen.getByLabelText("I approve writing the modified checkpoint with the source and settings shown above.");

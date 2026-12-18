@@ -6,6 +6,7 @@ import json
 import re
 import shlex
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from pathlib import PurePosixPath
 from typing import Any
 
 from .models import require_text
@@ -100,6 +101,27 @@ def to_jupyter_contents_path(remote_path: str, *, in_colab: bool) -> str:
     if in_colab:
         return clean if clean.startswith("content/") else f"content/{clean}"
     return clean.removeprefix("content/")
+
+
+def colab_launcher_path(remote_path: str, *, in_colab: bool) -> str:
+    """Translate a Jupyter Contents path to a path relative to the runtime root."""
+    parts = list(PurePosixPath(remote_path.lstrip("/")).parts)
+    while parts and parts[0] == "content":
+        parts.pop(0)
+    if ".." in parts or "\x00" in remote_path:
+        raise ValueError("Invalid launcher path")
+    return str(PurePosixPath("/content" if in_colab else ".", *parts))
+
+
+def render_colab_launcher_guard(remote_path: str, *, in_colab: bool) -> str:
+    """Prepend to remote launcher code before Popen so missing uploads fail synchronously."""
+    path = colab_launcher_path(remote_path, in_colab=in_colab)
+    return (
+        "from pathlib import Path\n"
+        f"src = Path({path!r})\n"
+        "if not src.is_file():\n"
+        "    raise FileNotFoundError(f'Missing launcher script: {src}')\n"
+    )
 
 
 def _normalize_optional_sha256(raw: Any) -> str | None:

@@ -112,13 +112,36 @@ def _probe(endpoint: str | None, timeout: float) -> dict[str, Any]:
 
 def run_hardware_gate(*, pid: int | None = None, endpoint: str | None = None,
                       timeout_s: float = 15.0) -> dict[str, Any]:
-    """Only requested checks affect the verdict. Missing measurements remain unknown."""
+    """Fail closed if no target is supplied or any requested check fails."""
     if not math.isfinite(timeout_s) or not 0 < timeout_s <= threading.TIMEOUT_MAX:
         raise ValueError("Expected a finite positive timeout within the platform limit")
     probe = _probe(endpoint, timeout_s)
     memory = _memory(pid, timeout_s)
-    passed = (pid is None or memory["memory_status"] == "measured") and (
-        endpoint is None or (probe["first_post_ok"] and not probe["silent_fallback_detected"])
-    )
-    return {"schema": "dataforge.diagnose.hardware_gate.v1", "platform": sys.platform,
-            "memory": memory, "probe": probe, "passed": passed}
+    if pid is None and endpoint is None:
+        return {
+            "schema": "dataforge.diagnose.hardware_gate.v1",
+            "platform": sys.platform,
+            "memory": memory,
+            "probe": probe,
+            "passed": False,
+            "reason": "no_target_supplied",
+        }
+    mem_ok = pid is None or memory["memory_status"] == "measured"
+    probe_ok = endpoint is None or bool(probe["first_post_ok"] and not probe["silent_fallback_detected"])
+    passed = mem_ok and probe_ok
+    reason = None
+    if not passed:
+        if not mem_ok:
+            reason = "memory_unavailable"
+        elif probe["silent_fallback_detected"]:
+            reason = "silent_fallback_detected"
+        else:
+            reason = "probe_failed"
+    return {
+        "schema": "dataforge.diagnose.hardware_gate.v1",
+        "platform": sys.platform,
+        "memory": memory,
+        "probe": probe,
+        "passed": passed,
+        "reason": reason,
+    }

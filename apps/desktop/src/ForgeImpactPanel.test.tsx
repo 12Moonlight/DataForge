@@ -124,22 +124,15 @@ afterEach(() => {
 });
 
 describe("Forge Impact", () => {
-  it("opens Impact after the existing [5] Rubrics tab and retains inputs on tab switches", async () => {
-    render(<LanguageProvider><EvalLabPage ready /></LanguageProvider>);
-    const tabs = screen.getAllByRole("tab");
-    const rubrics = screen.getByRole("tab", { name: "[5] Rubrics" });
-    const impact = screen.getByRole("tab", { name: "[6] Forge Impact" });
-    expect(tabs[tabs.indexOf(rubrics) + 1]).toBe(impact);
+  it("keeps Impact out of Eval Lab and loads inventory only in the standalone panel", async () => {
+    const evalLab = render(<LanguageProvider><EvalLabPage ready /></LanguageProvider>);
+    expect(screen.queryByRole("tab", { name: /Forge Impact/ })).not.toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalledWith("impact_list_artifacts", undefined);
+    evalLab.unmount();
 
-    fireEvent.click(impact);
-    const panel = screen.getByRole("region", { name: "[6] Forge Impact" });
-    await waitFor(() => expect(within(panel).getByRole("button", { name: "Refresh Impact data" })).toBeEnabled());
-    change("Candidate checkpoint", "/models/candidate");
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Adapters" }));
-    expect(panel).not.toBeVisible();
-    fireEvent.click(impact);
-    expect(within(panel).getByLabelText("Candidate checkpoint")).toHaveValue("/models/candidate");
+    await open();
+    change("Candidate checkpoint", adapter.artifact_id);
+    expect(screen.getByLabelText("Candidate checkpoint")).toHaveValue(adapter.artifact_id);
     expect(invokeMock.mock.calls.filter(([command]) => command === "impact_list_artifacts")).toHaveLength(1);
   });
 
@@ -322,6 +315,67 @@ describe("Forge Impact", () => {
       expect(screen.queryByText("PASS")).not.toBeInTheDocument();
     },
   );
+
+  describe.each(["en", "vi"] as const)("collateral gate (%s)", (language) => {
+    const copy = impactStrings(language);
+
+    async function runEvidenceGate(evidence: Record<string, unknown>) {
+      invokeMock.mockResolvedValueOnce(inventory).mockResolvedValueOnce({
+        schema: "dataforge.impact.gate.v1", comparison_id: stored.comparison_id,
+        verdict: "FAIL", exit_code: 1, reasons: [], policy, release_artifact_verified: false,
+        ...evidence,
+      });
+      await open(language);
+      change(copy.savedComparison, stored.comparison_id);
+      expect(screen.queryByRole("region", { name: copy.collateralGate })).toBeNull();
+      click(copy.runGate);
+      return within(await screen.findByRole("region", { name: copy.collateralGate }));
+    }
+
+    it("shows COLLATERAL_DAMAGE_EXCEEDED and the probe values", async () => {
+      const card = await runEvidenceGate({
+        collateral_status: "COLLATERAL_DAMAGE_EXCEEDED", ppl_delta: 0.07, kl_divergence: 0,
+      });
+      expect(card.getByText(copy.COLLATERAL_DAMAGE_EXCEEDED)).toBeVisible();
+      expect(card.getByText(copy.collateralCost).nextElementSibling).toHaveTextContent(
+        `ΔPPL ${language === "vi" ? "0,07" : "0.07"} · ${copy.klDivergence} 0`,
+      );
+    });
+
+    it("lists NOT_COMPARABLE inference fields", async () => {
+      const card = await runEvidenceGate({
+        provenance_status: "NOT_COMPARABLE", mismatched_fields: ["temperature", "seed"],
+      });
+      expect(card.getByText(copy.NOT_COMPARABLE)).toBeVisible();
+      expect(card.getByText(`${copy.mismatchedFields} — temperature, seed`)).toBeVisible();
+    });
+
+    it("reads backend gate reasons and provenance without explicit status fields", async () => {
+      const card = await runEvidenceGate({
+        reasons: ["COLLATERAL_DAMAGE_EXCEEDED: ppl_delta 0.1 exceeds 0.03"],
+        comparable: false, mismatched_fields: [],
+      });
+      expect(card.getByText(copy.COLLATERAL_DAMAGE_EXCEEDED)).toBeVisible();
+      expect(card.getByText(copy.NOT_COMPARABLE)).toBeVisible();
+    });
+
+    it("shows a PASS Pareto summary and warns about insufficient samples", async () => {
+      const metrics = {
+        ...comparison, collateral_status: "PASS", provenance_status: "COMPARABLE",
+        target_gain: 0.12, collateral_cost: 0.01, insufficient_discordant: true,
+      };
+      inventory.comparisons = [{ ...stored, metrics }];
+      await open(language);
+      change(copy.savedComparison, stored.comparison_id);
+      const card = within(screen.getByRole("region", { name: copy.collateralGate }));
+      expect(card.getByText(copy.PASS)).toBeVisible();
+      expect(card.getByText(copy.COMPARABLE)).toBeVisible();
+      expect(card.getByText(copy.pareto)).toBeVisible();
+      expect(card.getByText(copy.targetGain).nextElementSibling).toHaveTextContent(language === "vi" ? "0,12" : "0.12");
+      expect(card.getByText(copy.collateralCost).nextElementSibling).toHaveTextContent(language === "vi" ? "0,01" : "0.01");
+      expect(card.getByText(copy.underpowered)).toBeVisible();
+    });
+  });
 
   it.each([["PASS", 0, true], ["FAIL", 1, false], ["INCONCLUSIVE", 2, false]] as const)(
     "renders the %s CI verdict and release verification",

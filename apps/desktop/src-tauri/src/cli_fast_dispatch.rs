@@ -4,6 +4,38 @@ use super::{
 };
 use serde_json::{Map, Value};
 
+fn build_sidecar_cli_args(
+    cmd: &str,
+    args: &[String],
+    opts: &CliGlobalOpts,
+    accepts_workspace: bool,
+) -> Vec<String> {
+    let mut full = Vec::with_capacity(args.len() + 4);
+    full.push(cmd.to_owned());
+    full.extend(args.iter().cloned());
+    let has_help = args.iter().any(|a| matches!(a.as_str(), "-h" | "--help"));
+    if !has_help {
+        if accepts_workspace {
+            let has_ws = args.iter().any(|a| {
+                a == "--workspace" || a == "--ws" || a.starts_with("--workspace=") || a.starts_with("--ws=")
+            });
+            if !has_ws {
+                if let Some(ws) = opts.workspace.as_deref().filter(|s| !s.trim().is_empty()) {
+                    full.push("--workspace".to_owned());
+                    full.push(ws.to_owned());
+                }
+            }
+        }
+        if (opts.json_output || opts.compact) && !args.iter().any(|a| a == "--json" || a == "-j") {
+            let has_subcommand = !matches!(cmd, "behavior" | "sandbox") || args.iter().any(|a| !a.starts_with('-'));
+            if has_subcommand {
+                full.push("--json".to_owned());
+            }
+        }
+    }
+    full
+}
+
 fn build_steering_compare_payload(rest_args: &[String]) -> Result<Value, String> {
     if is_json_or_stdin(rest_args.first()) || rest_args.is_empty() {
         return parse_json_arg(rest_args.first().map(String::as_str));
@@ -1311,6 +1343,28 @@ pub(super) fn build_command_dispatch(
                     }
                 }
                 _ => return Err(format!("unknown plugin subcommand: {sub}")),
+            }
+        }
+        "behavior" => DispatchPlan::SidecarCli {
+            args: build_sidecar_cli_args("behavior", args, opts, true),
+        },
+        "bench" | "verify-bundle" | "sandbox" => DispatchPlan::SidecarCli {
+            args: build_sidecar_cli_args(cmd, args, opts, false),
+        },
+        "diagnose" => {
+            if args.iter().any(|a| a == "--hardware-gate" || a == "-h" || a == "--help") {
+                DispatchPlan::SidecarCli {
+                    args: build_sidecar_cli_args("diagnose", args, opts, true),
+                }
+            } else {
+                return build_command_dispatch("diag", args, opts);
+            }
+        }
+        "local-serve" => {
+            let sub = args.first().map(String::as_str).unwrap_or("status");
+            match sub {
+                "status" | "st" => DispatchPlan::LocalServeStatus,
+                _ => return Err(format!("unknown local-serve subcommand: {sub}. Try `dataforge local-serve status`.")),
             }
         }
         other => return Err(format!("unknown command '{other}'. Run `dataforge --help` or `dataforge schema`.")),

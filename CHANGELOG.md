@@ -4,6 +4,34 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-18
+
+### Added
+
+- Weight Surgery phases 1–2 add norm-preserving biprojection, spectral merging of LoRA adapters, quantization preservation controls and a collateral gate to flag regressions on unrelated text.
+- ViewTuning guides users through choosing a goal, tuning parameters and applying the edit with safeguards. Desktop forwards the full surgery configuration to the worker over IPC.
+- Forge Impact now opens as a top-level view. Drag tabs to reorder them. The bottom-right version pill opens a centered update dialog.
+
+### Fixed
+
+- Improved live synchronization between CLI actions and desktop views. P0–P2 fixes cover Colab runtime cleanup and reconnection, stale training status, launcher errors, version reporting and double application of the LoRA scaling factor.
+
+### Pillar A multi-task benchmark
+
+One Qwen3-4B-Instruct-2507 run used 200 Japanese-to-Vietnamese examples and 200 text-to-SQL examples. Higher (↑) is better for translation similarity (chrF++) and normalized SQL exact match. Lower (↓) is better for perplexity on unrelated anchor text. The gate allows up to a 25% increase in anchor perplexity over the base model.
+
+| Model or merge | chrF++ ↑ | SQL exact match ↑ | Anchor perplexity ↓ |
+| --- | ---: | ---: | ---: |
+| Base | 25.243 | 3.5% | 28.67 |
+| Translation specialist | 28.351 | 3.5% | 24.33 |
+| SQL specialist | 24.787 | 80.0% | 26.01 |
+| Linear average | 27.990 | 72.0% | 24.96 |
+| Linear sum | 27.377 | 75.0% | 23.78 |
+| DataForge TSV | 28.404 | 80.5% | 24.53 |
+| DataForge TIES | 27.821 | 75.5% | 23.85 |
+
+All seven passed the anchor gate. TSV led on both task scores, but its SQL margin over the SQL specialist was one example. Linear sum had the lowest anchor perplexity. These results describe this run only.
+
 ## [1.2.0] - 2026-12-17
 
 ### Added

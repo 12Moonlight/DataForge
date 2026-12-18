@@ -87,8 +87,8 @@ function ExperimentDiff({ runs, busy, copy, initialRunIds, clearNonce }: RunCont
 
   if (runs.length === 0) return <p className="d5-empty">{copy.noRuns}</p>;
 
-  return <section className="d5-panel">
-    <h2>{copy.diffTitle}</h2>
+  return <section className="ft-card">
+    <h2 className="ft-card-head">{copy.diffTitle}</h2>
     <p className="d5-subcopy">{copy.selectRuns}</p>
     <ul className="studio-run-list">
       {runs.map((run) => <li className="studio-run-item" key={run.run_id}>
@@ -104,7 +104,7 @@ function ExperimentDiff({ runs, busy, copy, initialRunIds, clearNonce }: RunCont
         </label>
       </li>)}
     </ul>
-    <div className="action-buttons">
+    <div className="d5-actions">
       <button type="button" className="primary-action" disabled={busy || comparing || runIds.length < 2}
         onClick={() => void compare()}>{comparing ? copy.comparing : copy.compareRuns}</button>
     </div>
@@ -486,9 +486,9 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
     }
   }
 
-  return <section className="d5-panel" onChangeCapture={recordEdit}>
-    <h2>{copy.rubricTitle}</h2>
-    <div className="studio-form-grid">
+  return <section className="ft-card" onChangeCapture={recordEdit}>
+    <h2 className="ft-card-head">{copy.rubricTitle}</h2>
+    <div className="studio-form-grid ft-surface-box">
       <label className="studio-field">{copy.preset}
         <select value="" disabled={locked} onChange={(event) => {
           const choice = event.currentTarget.value as Preset;
@@ -512,7 +512,7 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
           onChange={(event) => setPassThreshold(event.currentTarget.value)} />
       </label>
     </div>
-    {rules.map((rule, index) => <div className="eval-card" key={rule.key} role="group" aria-label={`${copy.rule} ${index + 1}`}>
+    {rules.map((rule, index) => <div className="ft-surface-box" key={rule.key} role="group" aria-label={`${copy.rule} ${index + 1}`}>
       <div className="studio-form-grid">
         <label className="studio-field">{copy.ruleId}
           <input value={rule.rule_id} maxLength={128} disabled={locked}
@@ -573,14 +573,14 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
           }}>{copy.removeRule}</button>
       </div>
     </div>)}
-    <div className="action-buttons">
+    <div className="d5-actions">
       <button type="button" className="secondary-action" disabled={locked} onClick={() => {
         recordEdit();
         const rule = makeRule(nextRuleKey.current++);
         setRules((current) => [...current, rule]);
       }}>{copy.addRule}</button>
     </div>
-    <div className="studio-form-grid">
+    <div className="studio-form-grid ft-surface-box">
       <label className="studio-field">{copy.runId}
         <select value={runId} disabled={locked} onChange={(event) => {
           const id = event.currentTarget.value;
@@ -608,16 +608,16 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
     <label className="studio-field">{copy.bundleId}
       <input value={bundleId} maxLength={128} disabled={locked} onChange={(event) => setBundleId(event.currentTarget.value)} />
     </label>
-    <div className="action-buttons">
+    <div className="d5-actions">
       <button type="button" className="secondary-action" disabled={locked} onClick={() => loadSampleTemplate()}>{copy.loadTemplate}</button>
       <button type="button" className="secondary-action" disabled={locked || !bundleId.trim()}
         onClick={() => void loadHeldOut()}>{loadingHeldOut ? copy.loadingHeldOut : copy.loadHeldOut}</button>
+      <ConfirmActionButton
+        identity={`${editRevision}:${busy}`}
+        label={running ? copy.runningEval : copy.runEval} description={copy.confirmEval}
+        className="primary-action" disabled={locked} onRequest={prepareEvaluation} onConfirm={() => void runEvaluation()}
+      />
     </div>
-    <ConfirmActionButton
-      identity={`${editRevision}:${busy}`}
-      label={running ? copy.runningEval : copy.runEval} description={copy.confirmEval}
-      className="primary-action" disabled={locked} onRequest={prepareEvaluation} onConfirm={() => void runEvaluation()}
-    />
     {error && <div role="alert" className="action-error">{copy[error.key]}{error.detail}</div>}
     {result && <ScoreBreakdown key={result.eval_id} result={result} copy={copy} language={language} />}
   </section>;
@@ -785,9 +785,9 @@ function EvalHistory({ copy, language, revision, busy, evalHistoryNonce }: {
     return () => { current = false; };
   }, [refresh, revision, evalHistoryNonce]);
 
-  return <section className="d5-panel">
-    <h2>{copy.historyTitle}</h2>
-    <div className="action-buttons">
+  return <section className="ft-card">
+    <h2 className="ft-card-head">{copy.historyTitle}</h2>
+    <div className="d5-actions">
       <button type="button" className="secondary-action" disabled={busy}
         onClick={() => setRefresh((count) => count + 1)}>{copy.refresh}</button>
     </div>
@@ -816,7 +816,7 @@ function ActiveEvalLab({
   copy: Copy;
 }) {
   const [historyRevision, setHistoryRevision] = useState(0);
-  return <div className="studio-stack">
+  return <div className="ft-layout">
     <ExperimentDiff runs={runs} busy={busy} copy={copy} initialRunIds={initialRunIds} clearNonce={clearNonce} />
     <RubricEval runs={runs} busy={busy} copy={copy} language={language} clearNonce={clearNonce} onComplete={(result) => {
       setHistoryRevision((revision) => revision + 1);

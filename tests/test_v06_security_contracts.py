@@ -768,10 +768,11 @@ def test_mlx_rejects_quantized_hf_checkpoint_before_external_loading(
 
 # Review additions to this direct-dependency list before allowing them in runners.
 # Whisper validates runtime versions with packaging.requirements. Text's shared
-# chat-template helper renders templates with jinja2.sandbox.
+# chat-template helper renders templates with jinja2.sandbox. Colab Python 3.13 +
+# TRL pins tyro>=0.9.35 for compatibility.
 APPROVED_PACKAGES = frozenset({
     "accelerate", "bitsandbytes", "datasets", "huggingface-hub", "jinja2", "mlx", "mlx-lm", "packaging", "peft", "pillow",
-    "safetensors", "sentencepiece", "torch", "torchvision", "transformers", "trl", "unsloth",
+    "safetensors", "sentencepiece", "torch", "torchvision", "transformers", "trl", "tyro", "unsloth",
 })
 
 

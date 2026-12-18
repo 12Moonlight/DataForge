@@ -328,3 +328,60 @@ def test_stream_bake_stdlib_row_streaming_and_worker_delegation(
         assert res_worker["used_numpy_fastpath"] is True
         assert res_worker["executed_with_local_python"] is True
         assert res_worker["modified_layers"] == [0]
+
+
+def test_stream_bake_protected_norms(tmp_path):
+    out = tmp_path / "protected"
+    stream_bake_checkpoint_weights(
+        source_path=_create_sharded_checkpoint(tmp_path), output_dir=out,
+        direction=[1, 1, 1, 0], protect_direction=[0, 0, 2, 0], preserve_norm=True,
+    )
+    values = _decode_tensor_values(out / "model-00001-of-00003.safetensors", "model.layers.0.mlp.down_proj.weight")
+    assert values[:2] == pytest.approx([4 * (20 / 17)**0.5, (20 / 17)**0.5], rel=0.002)
+    assert values[2:4] == pytest.approx([-4 / 17**0.5, -1 / 17**0.5], rel=0.002)
+    assert values[4:] == [0] * 4
+
+
+def test_head_surgery_retrieval_guard(tmp_path):
+    from dataforge_workbench.studio.weights_streaming import (
+        stream_bake_checkpoint_weights as bake,
+    )
+
+    src = _create_sharded_checkpoint(tmp_path)
+    out = tmp_path / "heads"
+    heads = {"num_heads": 2, "target_heads": [0, 1], "protected_heads": [1]}
+    report = bake(source_path=src, output_dir=out, direction=[1, 0, 0, 0],
+                  head_surgery=heads, layer_indices=[0])
+    shard = "model-00001-of-00003.safetensors"
+    name = "model.layers.0.self_attn.o_proj.weight"
+    expected = _decode_tensor_values(src / shard, name)
+    expected[0] = 0
+    assert _decode_tensor_values(out / shard, name) == expected
+    assert report["edited_tensors"] == [name]
+    assert report["surgery_receipt"]["head_surgery"] == heads
+    assert not report["used_numpy_fastpath"]
+    down = "model.layers.0.mlp.down_proj.weight"
+    assert _decode_tensor_values(out / shard, down) == _decode_tensor_values(src / shard, down)
+
+
+def test_service_sae_subspace_without_vector(tmp_path):
+    from types import SimpleNamespace
+
+    from dataforge_workbench.studio.service_weights import weights_stream_bake
+
+    src = _create_sharded_checkpoint(tmp_path)
+    runs = []
+    service = SimpleNamespace(exports_dir=tmp_path / "exports", _save_run=runs.append,
+                              get_config=lambda: SimpleNamespace(local_python=""))
+    result = weights_stream_bake(
+        service, source_path=str(src), layer_indices=[1],
+        subspace_directions=[[2, 0, 0, 0], [1, 3, 0, 0], [1, 0, 0, 0]],
+    )
+    out = Path(result["output_dir"])
+    shard = out / "model-00002-of-00003.safetensors"
+    name = "model.layers.1.self_attn.o_proj.weight"
+    assert _decode_tensor_values(shard, name) == pytest.approx([0, 0, 0, 0, 2, 0, 0, 4])
+    manifest = json.loads((out / "dataforge_weight_surgery_manifest.json").read_text())
+    assert manifest == runs[0].config_summary == result["surgery"]
+    assert manifest["surgery_receipt"]["subspace_direction_count"] == 3
+    assert name in manifest["edited_tensors"]

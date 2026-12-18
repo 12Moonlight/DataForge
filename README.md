@@ -9,16 +9,13 @@
 
 **DataForge** helps you prepare training data, fine-tune a model on your own machine and check the result before exporting to GGUF or Hugging Face.
 
-### What's new in `v1.2.0` (Latest)
+### What's new in `v1.3.0` (Latest)
 
-> Built on `v1.1.x` Local GGUF Serving & Forge Impact — adding **Behavior Lab (`dforge behavior`), Deterministic Benchmarking (`dforge bench`), Offline Trust Root (`dforge verify-bundle`), and Opt-in Agent Tool Sandboxing (`dforge sandbox`)**:
+- **ViewTuning** guides you through choosing a goal, tuning weights and checking for regressions. Weight Surgery adds biprojection, spectral LoRA merging and quantization preservation.
+- **Forge Impact** has its own view. Drag tabs to reorder them and click the version in the bottom-right corner to check for updates.
+- **Pillar A** compares seven models and merges on translation and SQL. See the [scores and metric guide](CHANGELOG.md#pillar-a-multi-task-benchmark).
 
-- **Behavior Lab (`DF-033..037`):** Capture failed outputs or import redacted external JSON/JSONL transcripts, replay prompt/temperature/top-p changes deterministically against Eval Lab rubrics before training, and export SFT or preference datasets guarded against holdout split leakage (`dforge behavior`; EN/VI `BehaviorLabPanel.tsx` module included).
-- **Offline Trust Root & Deterministic Benchmark (`DF-082`, `DF-043`):** Verify offline release bundles with zero third-party crypto dependencies (`dforge verify-bundle`) and run separated cold/warm benchmarks with p95 latency and `DF-077` runtime attestation into `Forge Impact` (`dforge bench`) — never fabricating GPU/VRAM measurements when unavailable.
-- **Anti-Gaming Impact & Honest Telemetry (`DF-077`, `DF-078`):** Surface `within_aa_noise_band`, `aa_calibrated`, `prefill_vs_decode_split`, and `best_of_n_flagged` signals alongside `DF-077` serving attestation, OpenAI-compatible multi-client quick-copy cards, Vietnamese quick-start banner, and `dforge diagnose --hardware-gate`.
-- **Opt-in Agent Tool Sandbox (`DF-032`):** Enforce default-deny per-tool capabilities, separate `chat_only` vs `tool_enabled` tokens, execute child tools inside real OS sandboxes (macOS Seatbelt, Linux Landlock, Windows AppContainer), and emit redacted audit receipts (`dforge sandbox check|run`).
-
-See the [changelog](CHANGELOG.md) for release notes and [GitHub Releases (`v1.2.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.2.0) for native macOS, Windows, and Linux installers.
+See the [changelog](CHANGELOG.md) for release notes and [GitHub Releases (`v1.3.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.3.0) for native macOS, Windows, and Linux installers.
 
 ### Forge Impact · Why block a model that got more answers right?
 
@@ -26,7 +23,7 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 
 [Read the report on GitHub](docs/CASE_STUDIES.md#sample) · [Download offline HTML](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/docs/assets/forge-impact.html) · [Run the example](examples/case_studies/README.md)
 
-[Releases](https://github.com/rikkurea-boop/DataForge/releases) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Stability & Contracts](docs/STABILITY.md) · [Support Matrix](docs/SUPPORT_MATRIX.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md) · [AI Agent Guide](AGENTS.md)
+[Releases](https://github.com/rikkurea-boop/DataForge/releases) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Stability & Contracts](docs/STABILITY.md) · [Support Matrix](docs/SUPPORT_MATRIX.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md)
 
 <p align="center">
   <picture>
@@ -49,7 +46,7 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 
 ## Features
 
-These readiness labels apply to DataForge `1.2.x` (current release: `1.2.0`). Public CLI, Live IPC, MCP, and `.v1` manifest contracts follow [`docs/STABILITY.md`](docs/STABILITY.md).
+These readiness labels apply to DataForge `1.3.x` (current release: `1.3.0`). Public CLI, Live IPC, MCP, and `.v1` manifest contracts follow [`docs/STABILITY.md`](docs/STABILITY.md).
 
 | Maturity | Scope | What to expect |
 | --- | --- | --- |
@@ -78,7 +75,7 @@ Mature community frameworks already excel at scale: if you need **multi-node GPU
 | **Desktop Footprint & Setup** | Heavy Python + CUDA/Gradio dependency tree | Browser tabs, lost cell state, manual downloads | Native GUI, no training/curation | **~20 MB native Tauri app** (pure stdlib sidecar); heavy ML deps stay strictly in your external venv or Colab |
 | **Steering & Out-of-Core Weight Surgery** | Focused on LoRA / SFT / alignment training | Manual PyTorch hooks; full-model RAM spikes | Runs quantized models only | **Visual contrastive steering**, multi-layer abliteration & **32 MiB chunked O(1)-RAM `.safetensors` surgery** |
 | **Local + Remote Switching** | Primarily local/server YAML or WebUI | Cloud notebook only (copy/paste to switch) | Local inference only | **One workspace** switching cleanly between Apple Silicon MPS / CUDA / CPU and **BYO Google Colab** (OAuth or `.ipynb`) |
-| **AI-Agent Operability** | Fragile WebUI forms or sprawling YAML | Interactive notebook UI, hard for agents | GUI-first | **Ships with [`AGENTS.md`](AGENTS.md)** + `--json` CLI/RPC contracts so external coding agents can operate it reliably |
+| **AI-Agent Operability** | Fragile WebUI forms or sprawling YAML | Interactive notebook UI, hard for agents | GUI-first | **Ships with `dforge -c agent-brief`** + `--json` CLI/RPC contracts so external coding agents can operate it reliably |
 
 ---
 
@@ -86,15 +83,15 @@ Mature community frameworks already excel at scale: if you need **multi-node GPU
 
 ### Desktop App (macOS, Windows & Linux)
 
-Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v1.2.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.2.0) (or built locally from source):
+Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v1.3.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.3.0) (or built locally from source):
 
 | Platform | Architecture | Installer / Direct Download | First-Launch Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.2.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_1.2.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_x64-setup.exe) · [`DataForge_1.2.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_1.2.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_amd64.deb) · [`DataForge_1.2.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.2.0_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.3.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.3.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_x64-setup.exe) · [`DataForge_1.3.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.3.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_amd64.deb) · [`DataForge_1.3.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.3.0_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
 
-Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/SHA256SUMS.txt.minisig) (plus SLSA build provenance). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
+Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/SHA256SUMS.txt.minisig) (plus SLSA build provenance). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
 
 ### CLI & Python Package (`dataforge-workbench`)
 
@@ -202,7 +199,6 @@ npm run build:release
 ## Documentation & License
 
 - [Quick-Start Examples (`examples/`)](examples/README.md) — Runnable sample text, SFT JSONL, and contrastive steering pairs
-- [AI Agent Operation Guide (`AGENTS.md`)](AGENTS.md) — Step-by-step Desktop tab manual, CLI `--json` flags, `StudioService` API, and error recovery
 - [Native MCP Server Guide (`docs/mcp.md`)](docs/mcp.md) — Connect Claude Desktop, Cursor, Antigravity, VS Code, or Codex via `dforge mcp`
 - [Stability, Frozen Contracts & SemVer Policy (`docs/STABILITY.md`)](docs/STABILITY.md)
 - [Hardware & OS Support Matrix (`docs/SUPPORT_MATRIX.md`)](docs/SUPPORT_MATRIX.md)

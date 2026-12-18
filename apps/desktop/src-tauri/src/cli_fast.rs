@@ -225,6 +225,8 @@ fn run_cli_args(raw_args: &[String]) -> i32 {
             Ok(DispatchPlan::LiveOp { op, payload }) => execute_live_op(&opts, &op, payload),
             Ok(DispatchPlan::Rpc { method, payload }) => execute_rpc(&opts, &method, payload),
             Ok(DispatchPlan::Wait { kind, id }) => execute_wait(&opts, kind, &id),
+            Ok(DispatchPlan::SidecarCli { args }) => crate::cli_sidecar_passthrough::execute_sidecar_cli(&args),
+            Ok(DispatchPlan::LocalServeStatus) => crate::local_serve_bridge::execute_local_serve_status(&opts),
             Err(msg) => {
                 let detail = classify_error(&msg);
                 emit_error_detail(opts.json_output || opts.compact, opts.compact, &detail);
@@ -401,6 +403,8 @@ enum DispatchPlan {
     LiveOp { op: String, payload: Value },
     Rpc { method: String, payload: Value },
     Wait { kind: WaitKind, id: String },
+    SidecarCli { args: Vec<String> },
+    LocalServeStatus,
 }
 
 fn is_json_or_stdin(arg: Option<&String>) -> bool {
@@ -1137,7 +1141,7 @@ struct LiveRequest<'a> {
 }
 
 impl LiveConn {
-    fn connect(opts: &CliGlobalOpts, allow_launch: bool) -> Result<Self, ErrorDetail> {
+    pub(crate) fn connect(opts: &CliGlobalOpts, allow_launch: bool) -> Result<Self, ErrorDetail> {
         Self::connect_until(opts, allow_launch, Instant::now() + Duration::from_secs(opts.timeout_s.unwrap_or(910)))
     }
 
@@ -2093,7 +2097,7 @@ fn apply_output_filters<'a>(val: &'a Value, opts: &CliGlobalOpts) -> Cow<'a, Val
     cur
 }
 
-fn emit_value(opts: &CliGlobalOpts, val: &Value) {
+pub(crate) fn emit_value(opts: &CliGlobalOpts, val: &Value) {
     let filtered = apply_output_filters(val, opts);
     if opts.compact {
         emit_json(&filtered, true);
@@ -2122,7 +2126,7 @@ fn emit_json(val: &Value, compact: bool) {
     println!("{text}");
 }
 
-fn emit_error_detail(json_mode: bool, compact: bool, detail: &ErrorDetail) {
+pub(crate) fn emit_error_detail(json_mode: bool, compact: bool, detail: &ErrorDetail) {
     if json_mode {
         emit_json(
             &serde_json::json!({
@@ -2907,6 +2911,20 @@ fn run_embedded_single(
                     trimmed,
                 );
             }
+            Ok(DispatchPlan::SidecarCli { args }) => {
+                return crate::cli_sidecar_passthrough::execute_sidecar_cli_captured(
+                    &args, start, trimmed,
+                );
+            }
+            Ok(DispatchPlan::LocalServeStatus) => (
+                "live.local_serve.status".to_owned(),
+                dispatch_live_op_inprocess(
+                    "live.local_serve.status",
+                    &serde_json::json!({}),
+                    live,
+                    target,
+                ),
+            ),
             Err(err) => {
                 return CliCommandRunResult {
                     ok: false,

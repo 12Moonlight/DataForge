@@ -104,7 +104,8 @@ fn workbench_cli_runner(sidecar_exe: Option<&Path>) -> Result<Command, DesktopDi
         return Ok(runner_command(Path::new(&binary)));
     }
 
-    if cfg!(debug_assertions) {
+    #[cfg(debug_assertions)]
+    {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let python = repo.join(if cfg!(windows) {
             ".venv/Scripts/python.exe"

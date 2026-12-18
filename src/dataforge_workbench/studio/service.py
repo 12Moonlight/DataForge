@@ -181,7 +181,7 @@ LocalRunner = Callable[..., dict[str, Any]]
 
 _ACTIVE_RUN_LOCK = threading.Lock()
 _ACTIVE_RUN_HANDLES: dict[tuple[str, str], ComputeRunHandle] = {}
-_TERMINAL_RUN_STATUSES = frozenset({"completed", "failed", "cancelled"})
+_TERMINAL_RUN_STATUSES = frozenset({"completed", "failed", "cancelled", "interrupted"})
 _RUN_SUMMARY_LOCK = threading.Lock()
 _RUN_SUMMARIES: OrderedDict[str, tuple[tuple[int, ...], str]] = OrderedDict()
 # ASCII payloads cap retained summary data at 8 MiB, excluding small entry overhead.
@@ -465,7 +465,11 @@ class StudioService:
         hf_client_factory: Callable[[str | None], HuggingFaceHubClient] | None = None,
         ssh_runner: Callable[..., dict[str, Any]] | None = None,
         ssh_prober: Callable[..., dict[str, Any]] | None = None,
+        stale_run_seconds: float = 300,
     ) -> None:
+        if not math.isfinite(stale_run_seconds) or stale_run_seconds < 0:
+            raise ValueError("stale_run_seconds must be finite and nonnegative")
+        self.stale_run_seconds = stale_run_seconds
         self.workspace = Path(workspace)
         self.studio_dir = self.workspace / "studio"
         self.runs_dir = self.studio_dir / "runs"
@@ -589,6 +593,9 @@ class StudioService:
             return SteeringVectorArtifact.from_dict(json.load(source))
 
     def _load_run(self, run_id: str) -> StudioRunRecord:
+        return self._reconcile_stale_run(self._read_run_record(run_id))
+
+    def _read_run_record(self, run_id: str) -> StudioRunRecord:
         clean_id = require_text(run_id, "run_id", max_chars=128)
         if Path(clean_id).name != clean_id or "/" in clean_id or "\\" in clean_id or ".." in clean_id:
             raise StudioError("DF618", f"Invalid run_id: {clean_id}")
@@ -597,7 +604,54 @@ class StudioService:
             if not path.is_file():
                 raise StudioError("DF102", f"Unknown studio run: {clean_id}")
             encoded = path.read_text(encoding="utf-8")
-        return StudioRunRecord.from_dict(json.loads(encoded))
+        rec = StudioRunRecord.from_dict(json.loads(encoded))
+        if rec.run_id != clean_id:
+            raise StudioError("DF618", "Run ID does not match its record path")
+        return rec
+
+    def _is_stale_run(self, status: str, updated_at: str) -> bool:
+        if status in _TERMINAL_RUN_STATUSES or status == "ready_for_colab_notebook":
+            return False
+        try:
+            age = datetime.now(UTC) - datetime.fromisoformat(updated_at)
+        except (TypeError, ValueError):
+            return False  # Missing timezone or invalid date cannot establish age.
+        return age.total_seconds() > getattr(self, "stale_run_seconds", math.inf)
+
+    def _reconcile_stale_run(self, rec: StudioRunRecord) -> StudioRunRecord:
+        if not self._is_stale_run(rec.status, rec.updated_at):
+            return rec
+        key = (str(self.workspace.resolve()), rec.run_id)
+        with _ACTIVE_RUN_LOCK:
+            if key in _ACTIVE_RUN_HANDLES:
+                return rec
+        if rec.execution_mode == "colab_api":
+            cached = self._load_active_runtime() or {}
+            name = str(cached.get("runtime_name") or "").strip()
+            expected = rec.config_summary.get("runtime_name")
+            if (
+                name and cached.get("active", True) and not cached.get("expired")
+                and (not cached.get("run_id") or cached["run_id"] == rec.run_id)
+                and (not expected or expected == name)
+            ):
+                return rec
+
+        events = bounded_telemetry_events(rec.events)
+        append_telemetry_event(events, {
+            "stage": "interrupted", "message": "Process no longer active; reconciled stale run",
+        })
+        updated = replace(
+            rec, status="interrupted", updated_at=utc_now_iso(),
+            config_summary={**rec.config_summary, "gpu_auto_shutdown": True},
+            events=tuple(events),
+        )
+        # A worker may have published progress while we checked the runtime cache.
+        with _ACTIVE_RUN_LOCK:
+            latest = self._read_run_record(rec.run_id)
+            if latest != rec or key in _ACTIVE_RUN_HANDLES:
+                return latest
+            self._save_run(updated)
+        return updated
 
     def _load_active_runtime(self) -> dict[str, Any] | None:
         return self.secret_vault.get_json("active_colab_runtime")
@@ -1467,7 +1521,14 @@ class StudioService:
             with _RUN_SUMMARY_LOCK:
                 cached_keys = set(_RUN_SUMMARIES)
             paths.sort(key=lambda path: os.path.abspath(path) not in cached_keys)
-        runs = [_run_list_summary(path) for path in paths]
+        runs = []
+        for path in paths:
+            summary = _run_list_summary(path)
+            if self._is_stale_run(summary["status"], summary["updated_at"]):
+                # Cached summaries omit train_step events. Only persist full records.
+                self._load_run(path.stem)
+                summary = _run_list_summary(path)
+            runs.append(summary)
         runs.sort(key=lambda item: item["updated_at"], reverse=True)
         return {"runs": runs}
 
@@ -1853,6 +1914,12 @@ class StudioService:
             sft_jsonl_path=dataset_path,
             vaccine_vector_path=vaccine_vec_path,
         )
+        raw_dataset_digest = artifacts.get("preference_sha256") if is_preference else sft_bundle.sha256
+        dataset_digest = (
+            str(raw_dataset_digest)
+            if str(raw_dataset_digest).startswith("sha256:")
+            else f"sha256:{raw_dataset_digest}"
+        )
         nb_path = self.notebooks_dir / f"{run_id}_unsloth.ipynb"
         job_plan = service_training.compile_text_training(
             self,
@@ -1860,7 +1927,7 @@ class StudioService:
             model_family=model_family,
             bundle=ft_cfg,
             capabilities=capabilities,
-            dataset_digest=artifacts.get("preference_sha256") or "",
+            dataset_digest=dataset_digest,
             notebook_destination=nb_path,
         )
         digest_metadata = service_training.effective_settings_metadata(job_plan.options)
@@ -1884,6 +1951,8 @@ class StudioService:
             "plan_digest": job_plan.plan_digest,
             **digest_metadata,
         }
+        if resolved_revision:
+            base_cfg_summary["model_revision"] = resolved_revision
         if is_preference:
             base_cfg_summary["beta"] = beta
         if pair_trait_filter:
@@ -2972,12 +3041,17 @@ class StudioService:
 
         now = utc_now_iso()
         eval_run_id = f"eval-{uuid4().hex}"
+        pinned_revision = (
+            validate_hf_revision(str(source_run.config_summary.get("model_revision") or ""), required=False)
+            or ""
+        )
         script_text = render_adapter_compare_script(
             base_model=source_run.base_model,
             adapter_zip_path=str(adapter_path),
             prompt=clean_prompt,
             prompts=eval_prompts,
             execution_mode=resolved_mode,
+            model_revision=pinned_revision,
         )
         script_path = self.scripts_dir / f"{eval_run_id}_adapter_compare.py"
         atomic_write_text(script_path, script_text)
@@ -2987,6 +3061,7 @@ class StudioService:
             prompt=clean_prompt,
             prompts=eval_prompts,
             destination=self.notebooks_dir / f"{eval_run_id}_adapter_compare.ipynb",
+            model_revision=pinned_revision,
         )
 
         if (
@@ -3201,6 +3276,10 @@ class StudioService:
         output_name: str = "",
         vector_id: str | None = None,
         alpha: float = 1.0,
+        preserve_norm: bool = False,
+        protect_direction: Sequence[float] | None = None,
+        head_surgery: Mapping[str, Any] | None = None,
+        subspace_directions: Sequence[Sequence[float]] | None = None,
         layer_indices: Sequence[int] | None = None,
         target_submodules: Sequence[str] = ("o_proj", "down_proj"),
         layer_scale: float = 1.0,
@@ -3213,6 +3292,10 @@ class StudioService:
             output_name=output_name,
             vector_id=vector_id,
             alpha=alpha,
+            preserve_norm=preserve_norm,
+            protect_direction=protect_direction,
+            head_surgery=head_surgery,
+            subspace_directions=subspace_directions,
             layer_indices=layer_indices,
             target_submodules=target_submodules,
             layer_scale=layer_scale,
@@ -3313,6 +3396,12 @@ class StudioService:
             )
         resolved_spec = self._runtime_spec_for_mode(resolved_mode, cfg, runtime_spec)
         alpha_val = float(alpha) if not isinstance(alpha, bool) else float("nan")
+        pinned_revision = ""
+        if source_run is not None:
+            pinned_revision = (
+                validate_hf_revision(str(source_run.config_summary.get("model_revision") or ""), required=False)
+                or ""
+            )
 
         script_text = render_model_export_script(
             base_model=base_model,
@@ -3323,6 +3412,7 @@ class StudioService:
             alpha=alpha_val,
             output_name=slug,
             execution_mode=resolved_mode,
+            model_revision=pinned_revision,
         )
         hint = default_local_run_hint(
             base_model=base_model,
@@ -3342,6 +3432,7 @@ class StudioService:
             bake_mode=bake_mode,
             alpha=alpha_val,
             output_name=slug,
+            model_revision=pinned_revision,
         )
 
         export_summary: dict[str, Any] = {
@@ -3353,6 +3444,8 @@ class StudioService:
             "output_name": slug,
             "local_run_hint": hint,
         }
+        if pinned_revision:
+            export_summary["model_revision"] = pinned_revision
         export_artifacts: dict[str, Any] = {
             "notebook_path": str(nb_path),
             "script_path": str(script_path),

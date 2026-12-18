@@ -48,9 +48,10 @@ export function InfoPopover({ label, text }: { label: string; text: string }) {
   );
 }
 
-export type HelpRoute = "overview" | "data" | "import" | "jobs" | "datasets" | "review" | "search" | "export" | "studio" | "eval" | "diagnostics" | "settings";
+export type HelpRoute = "overview" | "data" | "import" | "jobs" | "datasets" | "review" | "search" | "export" | "studio" | "eval" | "impact" | "diagnostics" | "settings";
 
-type HelpContent = { title: TranslationKey; purpose: TranslationKey; before: TranslationKey; steps: TranslationKey[]; result: TranslationKey; common: TranslationKey; next: TranslationKey };
+type HelpText = TranslationKey | TranslationKey[];
+type HelpContent = { title: TranslationKey; purpose: TranslationKey; before: HelpText; steps: TranslationKey[]; result: HelpText; common: HelpText; next: TranslationKey };
 
 const importHelp: HelpContent = { title: "help.import.title", purpose: "help.import.purpose", before: "help.import.before", steps: ["help.import.step1", "help.import.step2", "help.import.step3", "help.import.step4"], result: "help.import.result", common: "help.import.common", next: "help.import.next" };
 
@@ -64,6 +65,14 @@ const guideKeys: Record<HelpRoute, HelpContent> = {
   search: { title: "help.search.title", purpose: "help.search.purpose", before: "help.search.before", steps: ["help.search.step1", "help.search.step2", "help.search.step3"], result: "help.search.result", common: "help.search.common", next: "help.search.next" },
   export: { title: "help.export.title", purpose: "help.export.purpose", before: "help.export.before", steps: ["help.export.step1", "help.export.step2", "help.export.step3"], result: "help.export.result", common: "help.export.common", next: "help.export.next" },
   studio: { title: "help.studio.title", purpose: "help.studio.purpose", before: "help.studio.before", steps: ["help.studio.step1", "help.studio.step2", "help.studio.step3"], result: "help.studio.result", common: "help.studio.common", next: "help.studio.next" },
+  impact: {
+    title: "help.impact.title", purpose: "help.impact.purpose",
+    before: ["help.impact.before1", "help.impact.before2"],
+    steps: ["help.impact.step1", "help.impact.step2", "help.impact.step3"],
+    result: ["help.impact.expect1", "help.impact.expect2"],
+    common: ["help.impact.missing1", "help.impact.missing2"],
+    next: "help.impact.next",
+  },
   eval: { title: "help.eval.title", purpose: "help.eval.purpose", before: "help.eval.before", steps: ["help.eval.step1", "help.eval.step2", "help.eval.step3"], result: "help.eval.result", common: "help.eval.common", next: "help.eval.next" },
   diagnostics: { title: "help.diagnostics.title", purpose: "help.diagnostics.purpose", before: "help.diagnostics.before", steps: ["help.diagnostics.step1", "help.diagnostics.step2", "help.diagnostics.step3"], result: "help.diagnostics.result", common: "help.diagnostics.common", next: "help.diagnostics.next" },
   settings: { title: "help.settings.title", purpose: "help.settings.purpose", before: "help.settings.before", steps: ["help.settings.step1", "help.settings.step2"], result: "help.settings.result", common: "help.settings.common", next: "help.settings.next" },
@@ -93,16 +102,18 @@ export function ContextHelpDialog({ route, open, onClose }: { route: HelpRoute; 
     return () => { document.removeEventListener("keydown", onKeyDown); previous?.focus(); };
   }, [open, onClose]);
 
+  const paragraphs = (text: HelpText) =>
+    (Array.isArray(text) ? text : [text]).map(key => <p key={key}>{t(key)}</p>);
   if (!open) return null;
   return <div className="help-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="help-dialog" role="dialog" aria-modal="true" aria-labelledby="context-help-title" ref={dialogRef}>
       <header className="help-dialog-header"><div><span className="eyebrow">{t("help.purpose")}</span><h2 id="context-help-title">{t(keys.title)}</h2></div><button ref={closeRef} type="button" className="secondary-action help-close" onClick={onClose} aria-label={t("help.close")}>×</button></header>
       <div className="help-dialog-content">
         <section><h3>{t("help.purpose")}</h3><p>{t(keys.purpose)}</p></section>
-        <section><h3>{t("help.before")}</h3><p>{t(keys.before)}</p></section>
+        <section><h3>{t("help.before")}</h3>{paragraphs(keys.before)}</section>
         <section><h3>{t("help.steps")}</h3><ol>{keys.steps.map((key) => <li key={key}>{t(key)}</li>)}</ol></section>
-        <section><h3>{t("help.result")}</h3><p>{t(keys.result)}</p></section>
-        <section><h3>{t("help.common")}</h3><p>{t(keys.common)}</p></section>
+        <section><h3>{t("help.result")}</h3>{paragraphs(keys.result)}</section>
+        <section><h3>{t("help.common")}</h3>{paragraphs(keys.common)}</section>
         <section><h3>{t("help.next")}</h3><p>{t(keys.next)}</p></section>
       </div>
     </section>

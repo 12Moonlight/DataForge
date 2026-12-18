@@ -15,7 +15,7 @@ def main():
     before = study.ingest("base-vi", baseline, range(18), prompt)
     after = study.ingest("adapter-vi", adapter, range(22), prompt)
     comparison = study.cli("compare", before, after)
-    policy = ("--allow-report-only",)
+    policy = ("--release-artifact-id", adapter, "--allow-report-only")
     study.cli("gate", comparison["comparison_id"], *policy)
 
     sweep = study.cli("sweep", adapter, "--scales", "0.0,0.5,0.75")

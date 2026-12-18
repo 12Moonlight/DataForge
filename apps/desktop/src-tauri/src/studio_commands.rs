@@ -929,6 +929,9 @@ pub(super) async fn studio_weights_stream_bake(
     layer_indices: Option<String>,
     target_submodules: Option<String>,
     layer_scale: Option<String>,
+    preserve_norm: Option<bool>,
+    head_surgery: Option<String>,
+    subspace_directions: Option<String>,
 ) -> Result<Value, DesktopDiagnostic> {
     let bridge = Arc::clone(state.inner());
     let prefs = Arc::clone(preferences.inner());
@@ -957,6 +960,17 @@ pub(super) async fn studio_weights_stream_bake(
         }
         if let Some(scale) = layer_scale.filter(|s| !s.trim().is_empty()) {
             payload.insert("layer_scale".to_owned(), Value::String(scale));
+        }
+        if let Some(value) = preserve_norm {
+            payload.insert("preserve_norm".to_owned(), Value::String(value.to_string()));
+        }
+        for (key, value) in [
+            ("head_surgery", head_surgery),
+            ("subspace_directions", subspace_directions),
+        ] {
+            if let Some(raw) = value.filter(|s| !s.trim().is_empty()) {
+                payload.insert(key.to_owned(), Value::String(raw));
+            }
         }
         workspace_request_with_timeout(
             &app,

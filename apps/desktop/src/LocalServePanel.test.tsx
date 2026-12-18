@@ -405,3 +405,19 @@ it("previews placeholder-only snippets and verifies tools only after a successfu
     vi.unstubAllGlobals();
   }
 });
+
+it("shows the current gate and rolls back only to the supplied digest", () => {
+  const rollback = vi.fn();
+  const digest = "sha256:" + "a".repeat(64);
+  const props = { language: "en", selection, onRollbackDigest: rollback } as const;
+  const { rerender } = render(<LocalServePanel {...props} gateStatus={null} rollbackDigest={null} />);
+  const action = screen.getByRole("button", { name: "Rollback" });
+  expect(action).toBeDisabled();
+  for (const gateStatus of ["PASS", "UNDERPOWERED", "NOT_COMPARABLE", "FAIL"] as const) {
+    rerender(<LocalServePanel {...props} gateStatus={gateStatus} rollbackDigest={digest} />);
+    expect(screen.getByRole("group", { name: "Gate & Rollback Digest" })).toHaveTextContent(gateStatus);
+  }
+  expect(screen.getByText(digest)).toBeVisible();
+  fireEvent.click(action);
+  expect(rollback.mock.calls).toEqual([[digest]]);
+});

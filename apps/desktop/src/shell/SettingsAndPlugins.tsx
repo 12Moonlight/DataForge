@@ -1,9 +1,9 @@
+import { useAppUpdater } from "./useAppUpdater";
 import { type Theme } from "./ShellShared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DesktopIpcError,
   desktopIpc,
-  type AppUpdateInfo,
   type CliInstallStatus,
   type LiveIpcStatus,
   type PluginInspection,
@@ -132,6 +132,7 @@ export function HfTokenSettingsCard({ ready }: { ready: boolean }) {
 }
 
 export function SettingsPage({
+  updater,
   pluginInstallation,
   ready,
   workspaceKey,
@@ -143,6 +144,7 @@ export function SettingsPage({
   agentAutoFollow,
   onToggleAutoFollow,
 }: {
+  updater?: ReturnType<typeof useAppUpdater>;
   pluginInstallation: ReturnType<typeof usePluginInstallation>;
   ready: boolean;
   workspaceKey: string;
@@ -155,11 +157,8 @@ export function SettingsPage({
   onToggleAutoFollow: (next: boolean) => void;
 }) {
   const { t } = useI18n();
-  const [updatePhase, setUpdatePhase] = useState<
-    "idle" | "checking" | "up_to_date" | "available" | "installing" | "installed" | "downloaded" | "error"
-  >("idle");
-  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
-  const [installedVersion, setInstalledVersion] = useState("");
+  const localUpdater = useAppUpdater({ pushToast, t });
+  const { updatePhase, updateInfo, installedVersion, downloaded, handleUpdateAction } = updater ?? localUpdater;
   const [cliStatus, setCliStatus] = useState<CliInstallStatus | null>(null);
   const [cliBusy, setCliBusy] = useState(false);
 
@@ -203,68 +202,6 @@ export function SettingsPage({
     { id: "dark", label: "settings.dark", detail: "settings.lowLight" },
   ];
 
-  async function handleUpdateAction() {
-    if (updatePhase === "checking" || updatePhase === "installing") return;
-    if (updatePhase === "installed") {
-      try {
-        await desktopIpc.appRelaunch();
-      } catch (error) {
-        const detail = error instanceof DesktopIpcError ? error.diagnostic.code : undefined;
-        pushToast({ kind: "error", title: t("settings.updateError"), detail });
-      }
-      return;
-    }
-    if (updatePhase === "available" && updateInfo?.canInstallInApp) {
-      setUpdatePhase("installing");
-      try {
-        const res = await desktopIpc.appUpdateInstall();
-        if (res.status === "installed") {
-          setInstalledVersion(res.version);
-          setUpdatePhase("installed");
-          const msg = t("settings.updateInstalled", { version: res.version });
-          pushToast({ kind: "success", title: msg });
-          appendOutput({ level: "success", source: "update", message: msg });
-        } else if (res.status === "downloaded") {
-          setUpdatePhase("downloaded");
-          const msg = t("settings.updateDownloaded");
-          pushToast({ kind: "info", title: msg, detail: res.assetName });
-          appendOutput({ level: "info", source: "update", message: `${msg} (${res.assetName})` });
-        } else {
-          setUpdateInfo((prev) => (prev ? { ...prev, updateAvailable: false } : prev));
-          setUpdatePhase("up_to_date");
-          pushToast({ kind: "info", title: t("settings.updateUpToDate", { version: res.version }) });
-        }
-      } catch (error) {
-        setUpdatePhase("error");
-        const detail = error instanceof DesktopIpcError ? error.diagnostic.code : undefined;
-        pushToast({ kind: "error", title: t("settings.updateError"), detail });
-        appendOutput({ level: "error", source: "update", message: detail ?? t("settings.updateError") });
-      }
-      return;
-    }
-
-    setUpdatePhase("checking");
-    try {
-      const info = await desktopIpc.appUpdateCheck();
-      setUpdateInfo(info);
-      if (info.updateAvailable && info.latestVersion) {
-        setUpdatePhase("available");
-        const msg = t("settings.updateAvailable", { version: info.latestVersion });
-        pushToast({ kind: "info", title: msg });
-        appendOutput({ level: "info", source: "update", message: msg });
-      } else {
-        setUpdatePhase("up_to_date");
-        const msg = t("settings.updateUpToDate", { version: info.currentVersion });
-        pushToast({ kind: "info", title: msg });
-      }
-    } catch (error) {
-      setUpdatePhase("error");
-      const detail = error instanceof DesktopIpcError ? error.diagnostic.code : undefined;
-      pushToast({ kind: "error", title: t("settings.updateError"), detail });
-      appendOutput({ level: "error", source: "update", message: detail ?? t("settings.updateError") });
-    }
-  }
-
   const updateButtonLabel =
     updatePhase === "checking"
       ? t("settings.updateChecking")
@@ -283,7 +220,7 @@ export function SettingsPage({
         ? t("settings.updateAvailable", { version: updateInfo.latestVersion })
         : updatePhase === "installed" && installedVersion
           ? t("settings.updateInstalled", { version: installedVersion })
-          : updatePhase === "downloaded"
+          : downloaded
             ? t("settings.updateDownloaded")
             : updatePhase === "error"
               ? t("settings.updateError")

@@ -8,6 +8,7 @@ import inspect
 import json
 import os
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -15,6 +16,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from .colab import (
     DEFAULT_COLAB_SPECS,
+    GPU_FALLBACK_ORDER,
     ColabApiClient,
     ColabStreamingUnavailableError,
     ColabTokenStore,
@@ -24,9 +26,6 @@ from .colab import (
     build_colab_fallback_candidates,
     redact_colab_sensitive_text,
     to_colab_runtime_key,
-)
-from .colab import (
-    GPU_FALLBACK_ORDER as GPU_FALLBACK_ORDER,
 )
 from .local import StudioRunCancelled, probe_local_compute, terminate_local_process_tree
 from .models import (
@@ -57,6 +56,7 @@ __all__ = [
     "DATAFORGE_EVENT_PREFIX",
     "EXPORT_DIRECT_DOWNLOAD_CAP_BYTES",
     "EXPORT_STREAM_DOWNLOAD_CAP_BYTES",
+    "GPU_FALLBACK_ORDER",
     "LARGE_ARTIFACT_GUIDANCE_THRESHOLD_BYTES",
     "MAX_LIVE_TELEMETRY_EVENTS",
     "ColabComputeBackend",
@@ -637,15 +637,17 @@ class ColabComputeBackend:
                             )
                         )
                         try:
-                            if use_streaming and not hasattr(client, "download_file_to_path"):
-                                if isinstance(declared_size, int) and declared_size > max_direct_fallback_bytes:
-                                    res["download_skipped_reason"] = "streaming_endpoint_unavailable_for_large_artifact"
-                                    res["remote_artifact_path"] = remote_p
-                                    res["large_artifact_guidance"] = build_large_artifact_guidance(
-                                        remote_p, size_bytes=declared_size,
-                                        reason=res["download_skipped_reason"],
-                                    )
-                                    continue
+                            if (
+                                use_streaming and not hasattr(client, "download_file_to_path")
+                                and isinstance(declared_size, int) and declared_size > max_direct_fallback_bytes
+                            ):
+                                res["download_skipped_reason"] = "streaming_endpoint_unavailable_for_large_artifact"
+                                res["remote_artifact_path"] = remote_p
+                                res["large_artifact_guidance"] = build_large_artifact_guidance(
+                                    remote_p, size_bytes=declared_size,
+                                    reason=res["download_skipped_reason"],
+                                )
+                                continue
                             if use_streaming and hasattr(client, "download_file_to_path"):
                                 allow_fallback = not (
                                     isinstance(declared_size, int)
@@ -752,32 +754,50 @@ class ColabComputeBackend:
         token: str,
         runtime_name: str,
         suppress_errors: bool,
+        verify: bool | None = None,
     ) -> bool:
-        """Delete the ephemeral Colab runtime right after execution, refreshing expired tokens if needed."""
-        try:
-            client.delete_runtime(runtime_name)
-            return True
-        except (StudioError, OSError) as exc:
-            if isinstance(exc, StudioError) and exc.message.startswith("Colab HTTP 404 "):
-                return True
-            cfg_now = self._get_config()
-            fresh_token: str | None = None
-            with contextlib.suppress(StudioError, OSError):
-                fresh_token = self._token_store.ensure_fresh_access_token(
-                    client_id=cfg_now.client_id,
-                    within_seconds=4000,
-                )
-            if fresh_token and fresh_token != token:
-                try:
-                    self._client_factory_getter()(fresh_token).delete_runtime(runtime_name)
-                    return True
-                except (StudioError, OSError):
-                    if suppress_errors:
-                        return False
+        """Verify deletion when supported, retrying once for asynchronous teardown."""
+        def delete_and_check(active: ColabApiClient) -> bool:
+            try:
+                active.delete_runtime(runtime_name)
+            except StudioError as exc:
+                if not exc.message.startswith("Colab HTTP 404 "):
                     raise
+            should_verify = getattr(active, "verify_runtime_release", True) if verify is None else verify
+            if not should_verify or not hasattr(active, "list_runtimes"):
+                return True
+            return all(item.get("name") != runtime_name for item in active.list_runtimes())
+
+        try:
+            for attempt in range(2):
+                if attempt:
+                    time.sleep(1.0)
+                try:
+                    released = delete_and_check(client)
+                except (StudioError, OSError):
+                    fresh_token = self._token_store.ensure_fresh_access_token(
+                        client_id=self._get_config().client_id, within_seconds=4000,
+                    )
+                    if not fresh_token or fresh_token == token:
+                        raise
+                    token = fresh_token
+                    client = self._client_factory_getter()(token)
+                    released = delete_and_check(client)
+                if released:
+                    return True
+            raise StudioError("DF099", f"Colab runtime still listed after two deletes: {runtime_name}")
+        except (StudioError, OSError):
             if not suppress_errors:
                 raise
             return False
+
+    def release_all_runtimes(self, client: ColabApiClient, *, token: str = "") -> dict[str, bool]:
+        """Explicit account-wide cleanup. Return verified outcomes for the initial snapshot."""
+        names = dict.fromkeys(str(row["name"]) for row in client.list_runtimes() if row.get("name"))
+        return {
+            name: self.release_runtime(client=client, token=token, runtime_name=name, suppress_errors=True, verify=True)
+            for name in names
+        }
 
     def cancel(self, handle: ComputeRunHandle) -> bool:
         handle.cancel_event.set()

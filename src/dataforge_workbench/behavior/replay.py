@@ -33,6 +33,20 @@ def _grade(case: BehaviorCase, output: str, rubric: EvalRubricSpec):
     return grade_rubric_suite(EvalSuiteRequest("Behavior", rubric, samples=(sample,))).samples[0]
 
 
+def _summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    counts = Counter(row["outcome"] for row in rows)
+    total = len(rows)
+    summary: dict[str, Any] = {
+        k: counts[k] for k in ("fixed", "still_failing", "regressed", "still_passing")
+    }
+    summary.update(
+        total=total,
+        baseline_pass_rate=(counts["still_passing"] + counts["regressed"]) / total if total else 0.0,
+        candidate_pass_rate=(counts["still_passing"] + counts["fixed"]) / total if total else 0.0,
+    )
+    return summary
+
+
 def replay_cases(
     store: BehaviorStore,
     candidate_outputs: Mapping[str, str] | None = None,
@@ -41,8 +55,19 @@ def replay_cases(
     baseline_config: dict | None = None,
     candidate_config: dict | None = None,
     rubric: EvalRubricSpec | dict | None = None,
+    split: str = "dev",
+    include_holdout: bool = False,
 ) -> dict:
-    cases = store.list_cases()
+    if split not in ("dev", "train", "holdout", "all"):
+        raise ValueError("Invalid replay split")
+    if split == "all" and not include_holdout:
+        raise ValueError("Explicit include_holdout=True is required to replay all splits")
+    if split == "holdout":
+        cases = store.list_cases(split="holdout")
+    elif include_holdout:
+        cases = store.list_cases()
+    else:
+        cases = store.list_cases(split="train")
     if not cases:
         raise ValueError("No cases to replay")
     if (adapter is None) == (candidate_outputs is None):
@@ -56,7 +81,6 @@ def replay_cases(
     baseline = {"temperature": 0, "top_p": 1, **(baseline_config or {})}
     candidate = {**baseline, **(candidate_config or {})}
     rows = []
-    counts = Counter()
     for case in cases:
         spec = _rubric(case.expected_rule if rubric is None else rubric)
         if adapter is not None:
@@ -69,7 +93,6 @@ def replay_cases(
             outcome = "still_passing" if new.passed else "regressed"
         else:
             outcome = "fixed" if new.passed else "still_failing"
-        counts[outcome] += 1
         rows.append(
             {
                 "case_id": case.case_id,
@@ -79,10 +102,23 @@ def replay_cases(
                 "candidate": new.to_dict(),
             }
         )
-    summary = {k: counts[k] for k in ("fixed", "still_failing", "regressed", "still_passing")}
-    summary.update(
-        total=len(rows),
-        baseline_pass_rate=(counts["still_passing"] + counts["regressed"]) / len(rows),
-        candidate_pass_rate=(counts["still_passing"] + counts["fixed"]) / len(rows),
-    )
-    return {"cases": rows, "summary": summary}
+    dev_rows = [row for row in rows if row["split"] != "holdout"]
+    holdout_rows = [row for row in rows if row["split"] == "holdout"]
+    dev_summary = _summarize(dev_rows) if dev_rows else None
+    holdout_summary = _summarize(holdout_rows) if holdout_rows else None
+    if split == "holdout":
+        summary = holdout_summary
+    elif dev_summary is not None:
+        summary = dev_summary
+    else:
+        summary = holdout_summary
+    return {
+        "cases": rows,
+        "summary": summary,
+        "dev_summary": dev_summary,
+        "holdout_summary": holdout_summary,
+        "splits": {
+            "dev": dev_summary,
+            "holdout": holdout_summary,
+        },
+    }

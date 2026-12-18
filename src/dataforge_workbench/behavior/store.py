@@ -43,6 +43,9 @@ class BehaviorStore:
         model_sha256="",
         runtime_attestation=None,
         corrected_output=None,
+        context_messages=None,
+        tool_calls=None,
+        tool_results=None,
     ) -> BehaviorCase:
         raw = {
             "prompt": prompt,
@@ -52,6 +55,9 @@ class BehaviorStore:
             "model_sha256": model_sha256,
             "runtime_attestation": {} if runtime_attestation is None else runtime_attestation,
             "corrected_output": corrected_output,
+            "context_messages": [] if context_messages is None else context_messages,
+            "tool_calls": [] if tool_calls is None else tool_calls,
+            "tool_results": [] if tool_results is None else tool_results,
         }
         clean = redact(raw)
         # Count affected top-level fields, including nested metadata, once each.

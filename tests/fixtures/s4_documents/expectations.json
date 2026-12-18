@@ -1,0 +1,61 @@
+{
+  "simple.pdf": {
+    "content_type": "application/pdf",
+    "expected_nonempty": true,
+    "required_text": ["ORDER-A", "ORDER-B", "ORDER-C"],
+    "unicode_text": [],
+    "expected_order": ["ORDER-A", "ORDER-B", "ORDER-C"],
+    "has_table": true,
+    "has_headings": true,
+    "expected_pages": 2
+  },
+  "simple.docx": {
+    "content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "expected_nonempty": true,
+    "required_text": ["ORDER-A", "ORDER-B", "ORDER-C"],
+    "unicode_text": [
+      "Dữ liệu thử nghiệm – Hà Nội.",
+      "日本語のデータ検証テスト。"
+    ],
+    "expected_order": ["ORDER-A", "ORDER-B", "ORDER-C"],
+    "has_table": true,
+    "has_headings": true,
+    "expected_pages": null
+  },
+  "simple.html": {
+    "content_type": "text/html",
+    "expected_nonempty": true,
+    "required_text": ["ORDER-A", "ORDER-B", "ORDER-C"],
+    "unicode_text": [
+      "Dữ liệu thử nghiệm – Hà Nội.",
+      "日本語のデータ検証テスト。"
+    ],
+    "expected_order": ["ORDER-A", "ORDER-B", "ORDER-C"],
+    "has_table": true,
+    "has_headings": true,
+    "expected_pages": null
+  },
+  "simple.txt": {
+    "content_type": "text/plain",
+    "expected_nonempty": true,
+    "required_text": ["ORDER-A", "ORDER-B", "ORDER-C"],
+    "unicode_text": [
+      "Dữ liệu thử nghiệm – Hà Nội.",
+      "日本語のデータ検証テスト。"
+    ],
+    "expected_order": ["ORDER-A", "ORDER-B", "ORDER-C"],
+    "has_table": true,
+    "has_headings": true,
+    "expected_pages": null
+  },
+  "malformed.pdf": {
+    "content_type": "application/pdf",
+    "expected_nonempty": true,
+    "required_text": [],
+    "unicode_text": [],
+    "expected_order": [],
+    "has_table": false,
+    "has_headings": false,
+    "expected_pages": null
+  }
+}

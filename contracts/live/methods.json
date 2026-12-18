@@ -1261,9 +1261,12 @@
       "mutates": true,
       "optional_keys": [
         "alpha",
+        "head_surgery",
         "layer_indices",
         "layer_scale",
         "output_name",
+        "preserve_norm",
+        "subspace_directions",
         "target_submodules",
         "vector_id"
       ],

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -208,10 +209,44 @@ def is_seq2seq_translation_model(base_model: str) -> bool:
     return any(marker in lowered for marker in _SEQ2SEQ_MODEL_MARKERS)
 
 
+_COLAB_ENV = """os.environ["USE_TF"] = "0"
+os.environ["USE_FLAX"] = "0"
+os.environ["USE_JAX"] = "0"
+os.environ["USE_TORCH"] = "1"
+os.environ["TRANSFORMERS_NO_TF"] = "1"
+os.environ["TRANSFORMERS_NO_FLAX"] = "1"
+os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
+"""
+
+
+def _colab_constraints(packages: Sequence[str]) -> dict[str, str]:
+    constraints = {}
+    if "bitsandbytes" in packages:
+        constraints["bitsandbytes"] = "bitsandbytes>=0.51.0"
+    if "trl" in packages:
+        constraints["tyro"] = "tyro>=0.9.35"
+    return constraints
+
+
+def _guard_colab_install(source: str) -> str:
+    prefix, marker, tail = source.partition("%pip install -q ")
+    if not marker or not prefix.startswith("!nvidia-smi\n"):
+        return source
+    args, newline, rest = tail.partition("\n")
+    packages = args.split()
+    constraints = _colab_constraints(packages)
+    # Quote version comparisons so the notebook shell cannot interpret > as redirection.
+    requirements = [pkg for pkg in packages if pkg not in constraints]
+    requirements.extend(shlex.quote(spec) for spec in constraints.values())
+    return "import os\n" + _COLAB_ENV + prefix + marker + " ".join(requirements) + newline + rest
+
+
 def build_ipynb_notebook(title: str, cells: Sequence[tuple[str, str]]) -> dict[str, Any]:
     """Build a valid nbformat 4.5 Jupyter notebook dict from (cell_type, source) tuples."""
     formatted_cells: list[dict[str, Any]] = []
     for index, (cell_type, source) in enumerate(cells, start=1):
+        if cell_type == "code":
+            source = _guard_colab_install(source)
         lines = source.splitlines(keepends=True)
         cell_id = f"cell-{index}"
         if cell_type == "markdown":
@@ -247,6 +282,10 @@ def _render_colab_runtime_prelude(
 ) -> str:
     """Shared CONFIG/emit/ensure_dependencies prelude for Colab or local execution scripts."""
     pkgs_literal = tuple(required_packages)
+    constraints = _colab_constraints(pkgs_literal) if auto_install else {}
+    smoke = tuple(pkg for pkg in ("unsloth", "transformers", "peft", "trl", "bitsandbytes")
+                  if pkg in pkgs_literal or (pkg == "transformers" and "unsloth" in pkgs_literal))
+    smoke_block = ("\n" + "\n".join(f"        import {pkg}  # noqa: F401" for pkg in smoke)) if smoke else ""
     return f'''import importlib
 import importlib.metadata
 import importlib.util
@@ -259,6 +298,7 @@ import sys
 import zipfile
 from pathlib import Path
 
+{_COLAB_ENV if auto_install else ""}
 # Keep trust_remote_code=False airtight on transformers>=5.x by blocking Hub kernel code execution.
 os.environ["USE_HUB_KERNELS"] = "0"
 
@@ -305,6 +345,19 @@ def ensure_dependencies() -> None:
     if AUTO_INSTALL:
         _prune_incompatible_torchao()
     missing = [mod for mod in required if importlib.util.find_spec(mod) is None]
+    constraints = {constraints!r}
+    if constraints:
+        # find_spec alone also accepts incompatible preinstalled Colab wheels.
+        from packaging.version import Version
+
+        missing = [mod for mod in missing if mod not in constraints]
+        for mod, spec in constraints.items():
+            try:
+                installed = importlib.metadata.version(mod)
+            except importlib.metadata.PackageNotFoundError:
+                installed = "0"
+            if Version(installed) < Version(spec.split(">=")[1]):
+                missing.append(spec)
     if missing:
         if not AUTO_INSTALL:
             emit("missing_dependencies", packages=missing)
@@ -328,6 +381,7 @@ def ensure_dependencies() -> None:
             check=True,
         )
         importlib.invalidate_caches()
+    if AUTO_INSTALL:{smoke_block}
         emit("dependencies_ready", packages=list(required))'''
 
 
@@ -600,26 +654,76 @@ def _render_training_resume_helper() -> str:
         if not stat.S_ISDIR(metadata.st_mode) or getattr(metadata, "st_file_attributes", 0) & 0x400:
             raise ValueError("resume_from_checkpoint must be a directory with no symlink or reparse points")
     manifest_file = checkpoint / "checkpoint_manifest.json"
-    if manifest_file.exists():
-        if manifest_file.is_symlink():
-            raise ValueError("checkpoint_manifest.json must not be a symlink")
-        try:
-            manifest_data = json.loads(manifest_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise ValueError(f"Unreadable checkpoint_manifest.json: {exc}") from exc
-        if not isinstance(manifest_data, dict):
-            raise ValueError("checkpoint_manifest.json must be a JSON object")
-        for cfg_key, manifest_key in (
-            ("base_model", "base_model"),
-            ("dataset_sha256", "dataset_digest"),
-            ("effective_settings_digest", "effective_settings_digest"),
+    if manifest_file.is_symlink():
+        raise ValueError("checkpoint_manifest.json must not be a symlink")
+    if not manifest_file.is_file():
+        raise ValueError("Missing required checkpoint_manifest.json")
+    try:
+        manifest_data = json.loads(manifest_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Unreadable checkpoint_manifest.json: {exc}") from exc
+    if not isinstance(manifest_data, dict):
+        raise ValueError("checkpoint_manifest.json must be a JSON object")
+    if manifest_data.get("schema_version") != "1.0":
+        raise ValueError("Unsupported checkpoint_manifest.json schema_version")
+    cid = str(manifest_data.get("checkpoint_id") or "").lower()
+    if not cid.startswith("sha256:") or len(cid) != 71:
+        raise ValueError("Invalid checkpoint_manifest.json checkpoint_id")
+    for cfg_key, manifest_key in (
+        ("base_model", "base_model"),
+        ("model_revision", "model_revision"),
+        ("dataset_sha256", "dataset_digest"),
+        ("effective_settings_digest", "effective_settings_digest"),
+    ):
+        expected_val = str(CONFIG.get(cfg_key) or "").strip()
+        actual_val = str(manifest_data.get(manifest_key) or "").strip()
+        if cfg_key == "dataset_sha256":
+            expected_cmp = expected_val.removeprefix("sha256:")
+            actual_cmp = actual_val.removeprefix("sha256:")
+        else:
+            expected_cmp = expected_val
+            actual_cmp = actual_val
+        if expected_cmp and actual_cmp != expected_cmp:
+            raise ValueError(
+                f"Checkpoint {manifest_key} mismatch: expected {expected_val!r}, got {actual_val!r}"
+            )
+    raw_files = manifest_data.get("files")
+    if not isinstance(raw_files, list) or not raw_files:
+        raise ValueError("checkpoint_manifest.json must list at least one file")
+    import hashlib
+
+    for entry in raw_files:
+        if not isinstance(entry, dict):
+            raise ValueError("checkpoint_manifest.json file entry must be an object")
+        rel = str(entry.get("rel_path") or "").strip()
+        expected_sha = str(entry.get("sha256") or "").lower()
+        expected_size = entry.get("byte_size")
+        if (
+            not rel
+            or "\\" in rel
+            or Path(rel).is_absolute()
+            or ".." in PurePosixPath(rel).parts
         ):
-            expected_val = str(CONFIG.get(cfg_key) or "").strip()
-            actual_val = str(manifest_data.get(manifest_key) or "").strip()
-            if expected_val and actual_val and expected_val != actual_val:
-                raise ValueError(
-                    f"Checkpoint {manifest_key} mismatch: expected {expected_val!r}, got {actual_val!r}"
-                )
+            raise ValueError(f"Unsafe checkpoint file path: {rel!r}")
+        if (
+            not expected_sha.startswith("sha256:")
+            or len(expected_sha) != 71
+            or isinstance(expected_size, bool)
+            or not isinstance(expected_size, int)
+            or expected_size < 0
+        ):
+            raise ValueError(f"Invalid checkpoint file metadata for {rel!r}")
+        target = checkpoint / rel
+        if target.is_symlink() or not target.is_file():
+            raise ValueError(f"Checkpoint missing listed file: {rel!r}")
+        hasher = hashlib.sha256()
+        actual_size = 0
+        with open(target, "rb") as handle:
+            while chunk := handle.read(1024 * 1024):
+                hasher.update(chunk)
+                actual_size += len(chunk)
+        if f"sha256:{hasher.hexdigest()}" != expected_sha or actual_size != expected_size:
+            raise ValueError(f"Checkpoint file integrity mismatch for {rel!r}")
     return str(checkpoint)'''
 
 

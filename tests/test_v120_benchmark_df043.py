@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -188,3 +189,177 @@ def test_callable_endpoint_and_nearest_rank():
         json.loads(json.dumps(report, allow_nan=False))["spec"]["endpoint"]
         == "injected"
     )
+
+
+def test_auth_header_and_secret_redaction(monkeypatch, tmp_path):
+    seen_headers = []
+    secret = "df_local_super_secret_token_xyz"
+    env_secret = "df_local_env_secret_token_abc"
+
+    class AuthHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers["Content-Length"])
+            _ = self.rfile.read(length)
+            auth = self.headers.get("Authorization")
+            seen_headers.append(auth)
+            if auth == f"Bearer {secret}":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"choices":[{"message":{"content":"hello"}}]}')
+            else:
+                self.send_response(401)
+                self.end_headers()
+
+        def log_message(self, format, *args):
+            return
+
+    with HTTPServer(("127.0.0.1", 0), AuthHandler) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            endpoint = f"http://127.0.0.1:{server.server_port}"
+            # 1) Explicit spec.api_key succeeds and is redacted from bundle & impact exports
+            spec = BenchmarkSpec("model", ["hi"], endpoint=endpoint, api_key=secret)
+            assert secret not in repr(spec)
+            bundle = run_benchmark(spec)
+            assert bundle["stats"]["completed_count"] == 1
+            assert seen_headers[-1] == f"Bearer {secret}"
+            out_json = tmp_path / "auth_bundle.json"
+            impact_jsonl = tmp_path / "auth_impact.jsonl"
+            export_benchmark_bundle(bundle, out_json, impact_out=impact_jsonl)
+            assert secret not in out_json.read_text()
+            assert secret not in impact_jsonl.read_text()
+            assert "api_key" not in bundle["spec"]
+
+            # 2) DATAFORGE_API_KEY env fallback is sent and redacted even on 401 failure
+            monkeypatch.setenv("DATAFORGE_API_KEY", env_secret)
+            failed_bundle = run_benchmark(BenchmarkSpec("model", ["hi"], endpoint=endpoint))
+            assert seen_headers[-1] == f"Bearer {env_secret}"
+            assert failed_bundle["failed_count"] == 1
+            assert env_secret not in json.dumps(failed_bundle, allow_nan=False)
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+def test_sse_streaming_ttft_and_usage_extraction():
+    seen_requests = []
+
+    class SseHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen_requests.append(req)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            # Role-only empty delta should not set TTFT before real content arrives.
+            self.wfile.write(b'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\n\n')
+            self.wfile.flush()
+            time.sleep(0.03)
+            self.wfile.write(b'data: {"model":"df-test","choices":[{"delta":{"content":"Xin "}}]}\n\n')
+            self.wfile.flush()
+            time.sleep(0.03)
+            self.wfile.write(
+                b'data: {"choices":[{"delta":{"content":"chao"},"finish_reason":"stop"}],'
+                b'"timings":{"prompt_per_second":120.5,"predicted_per_second":42.0},'
+                b'"usage":{"prompt_tokens":11,"completion_tokens":7}}\n\n'
+            )
+            self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+
+        def log_message(self, format, *args):
+            return
+
+    with HTTPServer(("127.0.0.1", 0), SseHandler) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            spec = BenchmarkSpec("model", ["hello"], endpoint=f"http://127.0.0.1:{server.server_port}")
+            bundle = run_benchmark(spec)
+        finally:
+            server.shutdown()
+            worker.join()
+
+    assert seen_requests[0]["stream"] is True
+    row = bundle["all_runs"][0]
+    assert row["completed"] is True
+    assert row["error"] is None
+    assert row["ttft_ms"] is not None and 20.0 <= row["ttft_ms"] < row["latency_ms"]
+    assert row["prompt_tokens"] == 11
+    assert row["completion_tokens"] == 7
+    assert row["prefill_tok_per_s"] == 120.5
+    assert row["decode_tok_per_s"] == 42.0
+
+
+@pytest.mark.parametrize("bad_content", ["", "   \n\t ", None])
+def test_empty_or_whitespace_completion_rejected_in_bundle_and_impact(bad_content):
+    spec = BenchmarkSpec("model", ["prompt"])
+    bundle = run_benchmark(
+        spec,
+        lambda _req: {"latency_ms": 5, "content": bad_content},
+    )
+    row = bundle["all_runs"][0]
+    assert row["completed"] is False
+    assert row["error"] == "empty_completion"
+    assert bundle["failed_count"] == 1
+    impact_rows = to_impact_eval_rows(bundle)
+    assert impact_rows[0]["passed"] is False
+    assert impact_rows[0]["score"] == 0.0
+
+
+def test_http_sse_empty_completion_rejected():
+    class EmptySseHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            _ = self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b'data: {"choices":[{"delta":{"content":"   "}}]}\n\n')
+            self.wfile.write(b"data: [DONE]\n\n")
+
+        def log_message(self, format, *args):
+            return
+
+    with HTTPServer(("127.0.0.1", 0), EmptySseHandler) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            bundle = run_benchmark(
+                BenchmarkSpec("model", ["hi"], endpoint=f"http://127.0.0.1:{server.server_port}")
+            )
+        finally:
+            server.shutdown()
+            worker.join()
+
+    assert bundle["all_runs"][0]["completed"] is False
+    assert bundle["all_runs"][0]["error"] == "empty_completion"
+    assert to_impact_eval_rows(bundle)[0]["passed"] is False
+
+
+def test_cold_and_warm_summaries_exclude_failures_and_separate_phases():
+    trials = iter(
+        [
+            {"latency_ms": 100.0, "ttft_ms": 50.0, "content": "cold-ok"},
+            {"latency_ms": 9999.0, "ttft_ms": 5000.0, "content": "   "},
+            {"latency_ms": 10.0, "ttft_ms": 4.0, "content": "warm-1"},
+            {"latency_ms": 20.0, "ttft_ms": 6.0, "content": "warm-2"},
+        ]
+    )
+    spec = BenchmarkSpec("model", ["p1", "p2"], cold_runs=1, warm_runs=1)
+    bundle = run_benchmark(spec, lambda _req: next(trials))
+
+    assert bundle["failed_count"] == 1
+    assert bundle["cold_summary"]["total_count"] == 2
+    assert bundle["cold_summary"]["completed_count"] == 1
+    assert bundle["cold_summary"]["failed_count"] == 1
+    assert bundle["cold_summary"]["median_latency_ms"] == 100.0
+    assert bundle["cold_summary"]["p95_latency_ms"] == 100.0
+    assert bundle["cold_summary"]["median_ttft_ms"] == 50.0
+
+    assert bundle["warm_summary"]["total_count"] == 2
+    assert bundle["warm_summary"]["completed_count"] == 2
+    assert bundle["warm_summary"]["failed_count"] == 0
+    assert bundle["warm_summary"]["median_latency_ms"] == 15.0
+    assert bundle["warm_summary"]["median_ttft_ms"] == 5.0

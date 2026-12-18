@@ -1,5 +1,5 @@
 {
-  "command_count": 26,
+  "command_count": 27,
   "commands": [
     {
       "name": "artifacts",
@@ -885,6 +885,57 @@
             "--runtime-spec",
             "--trait",
             "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "surgery",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "lora-merge",
+          "options": [
+            "--adapters",
+            "--alpha",
+            "--json",
+            "--method",
+            "--no-live",
+            "--output",
+            "--receipt"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "pareto-eval",
+          "options": [
+            "--candidates",
+            "--json",
+            "--max-kl",
+            "--max-ppl-delta",
+            "--no-live"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "quant-plan",
+          "options": [
+            "--base-bits",
+            "--edited-bits",
+            "--json",
+            "--no-live",
+            "--receipt",
+            "--write-gguf-rules"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "quickstart-demo",
+          "options": [
+            "--json",
+            "--no-live",
+            "--output-dir"
           ],
           "subcommands": []
         }

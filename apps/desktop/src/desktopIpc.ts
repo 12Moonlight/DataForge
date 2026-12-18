@@ -1,6 +1,28 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { redactSensitiveText } from "./cliRedaction";
 
+export function subscribeStudioRefresh(refresh: () => void, listenNative: boolean) {
+  let active = true;
+  let unlisten: (() => void) | undefined;
+  window.addEventListener("focus", refresh);
+  if (listenNative) {
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) => listen("dataforge:studio-runs-changed", () => {
+        if (active) refresh();
+      }))
+      .then((dispose) => {
+        if (active) unlisten = dispose;
+        else dispose();
+      })
+      .catch(() => undefined);
+  }
+  return () => {
+    active = false;
+    window.removeEventListener("focus", refresh);
+    unlisten?.();
+  };
+}
+
 export type DesktopDiagnosticCode =
   | "DF002" | "DF003" | "DF021" | "DF026" | "DF027"
   | "DF099"
@@ -2026,7 +2048,62 @@ export interface ImpactSweepResult {
   };
 }
 
+export interface BehaviorCaseRecord {
+  case_id: string;
+  prompt: string;
+  bad_output: string;
+  expected_rule?: Record<string, unknown> | null;
+  model_id?: string;
+  model_sha256?: string;
+  runtime_attestation?: Record<string, unknown>;
+  source: "manual" | "local_chat" | "hermes_import";
+  split: "train" | "holdout";
+  status: "pending" | "approved" | "rejected";
+  corrected_output?: string | null;
+  created_at?: string;
+  redaction_count: number;
+}
+
+export interface BehaviorReplayDiff {
+  case_id: string;
+  split?: "train" | "holdout";
+  outcome: "fixed" | "still_failing" | "regressed" | "still_passing";
+  baseline: { output: string; passed?: boolean };
+  candidate: { output: string; passed?: boolean };
+}
+
+export interface BehaviorReplayResult {
+  ok: boolean;
+  cases: BehaviorReplayDiff[];
+  summary: Record<string, unknown>;
+}
+
+export interface BehaviorExportResult {
+  ok: boolean;
+  path: string;
+  count: number;
+  format: "sft" | "preference";
+  holdout_count: number;
+}
+
 type CommandPayloads = {
+  behavior_list: { status?: "pending" | "approved" | "rejected"; split?: "train" | "holdout" } | undefined;
+  behavior_capture: {
+    prompt: string;
+    badOutput: string;
+    source?: "manual" | "local_chat" | "hermes_import";
+    split?: "train" | "holdout";
+    modelId?: string;
+    modelSha256?: string;
+    runtimeAttestation?: Record<string, unknown>;
+    expectedRule?: Record<string, unknown>;
+  };
+  behavior_approve: { caseId: string; correctedOutput?: string };
+  behavior_replay: {
+    candidateOutputs: Record<string, string>;
+    rubric?: Record<string, unknown>;
+  };
+  behavior_export: { format?: "sft" | "preference"; outDir?: string };
   impact_list_artifacts: undefined;
   impact_import_artifact: {
     path: string;
@@ -2274,6 +2351,9 @@ type CommandPayloads = {
     layerIndices?: string;
     targetSubmodules?: string;
     layerScale?: string;
+    preserveNorm?: boolean;
+    headSurgery?: string;
+    subspaceDirections?: string;
   };
   studio_vector_inspect: {
     vectorId: string;
@@ -2441,6 +2521,19 @@ function normalizeDatasetSummary(raw: DatasetSummary | Record<string, unknown>):
 }
 
 export const desktopIpc = {
+  behaviorList: (payload?: CommandPayloads["behavior_list"]) =>
+    call<"behavior_list", { ok: boolean; cases: BehaviorCaseRecord[]; count: number }>(
+      "behavior_list",
+      payload,
+    ),
+  behaviorCapture: (payload: CommandPayloads["behavior_capture"]) =>
+    call<"behavior_capture", BehaviorCaseRecord & { ok: boolean }>("behavior_capture", payload),
+  behaviorApprove: (payload: CommandPayloads["behavior_approve"]) =>
+    call<"behavior_approve", BehaviorCaseRecord & { ok: boolean }>("behavior_approve", payload),
+  behaviorReplay: (payload: CommandPayloads["behavior_replay"]) =>
+    call<"behavior_replay", BehaviorReplayResult>("behavior_replay", payload),
+  behaviorExport: (payload?: CommandPayloads["behavior_export"]) =>
+    call<"behavior_export", BehaviorExportResult>("behavior_export", payload ?? {}),
   impactListArtifacts: async () => {
     const inventory = await call<"impact_list_artifacts", ImpactInventory>("impact_list_artifacts", undefined);
     if (!Array.isArray(inventory?.artifacts) || !Array.isArray(inventory.eval_runs) || !Array.isArray(inventory.comparisons)) {

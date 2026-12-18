@@ -3,7 +3,9 @@ import {
   DesktopIpcError,
   desktopIpc,
   isCheckpointDirectoryInspection,
+  type CheckpointInspectionResult,
   type StudioRun,
+  type StudioVector,
   type StudioWeightsInspectResult,
   type VectorInspectionResult,
   type WeightHistogramBin,
@@ -540,7 +542,264 @@ const WeightMatrix = memo(function WeightMatrix({
   );
 });
 
+function superWeightWarnings(result: object) {
+  const rows = "super_weight_warnings" in result ? result.super_weight_warnings : null;
+  if (!Array.isArray(rows)) return null;
+  return rows.map(row => {
+    if (typeof row === "string") return row;
+    if (!row || typeof row !== "object") return JSON.stringify(row);
+    return Object.entries(row).map(([key, value]) =>
+      key === "name" ? String(value) : `${key} = ${typeof value === "object" ? JSON.stringify(value) : value}`
+    ).join(" · ");
+  });
+}
+
+function SuperWeightGuard({ inspection }: { inspection: StudioWeightsInspectResult }) {
+  const vi = useI18n().language === "vi";
+  const [warnings, setWarnings] = useState(() => superWeightWarnings(inspection));
+  const [scanning, setScanning] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function scan() {
+    setScanning(true);
+    try {
+      const rows = superWeightWarnings(await desktopIpc.impactXray({ target: inspection.source_path }));
+      setWarnings(rows);
+      setFailed(!rows);
+    } catch {
+      setFailed(true);
+    } finally {
+      setScanning(false);
+    }
+  }
+  return <div className="wvi-notice" role={warnings?.length ? "alert" : "status"}>
+    <strong>{vi ? "Cảnh báo trọng số bất thường" : "Super-Weight Guard"}</strong>
+    {" · "}{vi ? "Không tự động bảo vệ" : "No automatic protection"}
+    {warnings?.length ? <ul className="wvi-warnings">{warnings.map((row, i) =>
+      <li key={i}>{row}</li>)}</ul> : warnings ?
+      <div>{vi ? "Không phát hiện bất thường" : "No outliers reported"}</div> :
+      <div>{failed ? (vi ? "Không có kết quả" : "Scan unavailable") : (vi ? "Chưa quét" : "Not scanned")}
+        {" "}<button type="button" disabled={scanning || !inspection.source_path} onClick={scan}>
+          {scanning ? "…" : vi ? "Quét bằng X-Ray" : "Scan with X-Ray"}
+        </button>
+      </div>}
+  </div>;
+}
+
+function parseDirections(raw: string): number[][] | null {
+  try {
+    const rows = JSON.parse(raw);
+    if (Array.isArray(rows) && rows.length >= 2 && rows.every(row =>
+      Array.isArray(row) && row.length === rows[0].length && row.every(Number.isFinite) &&
+      row.some(n => n !== 0))) return rows;
+  } catch { /* Incomplete JSON while typing. */ }
+  return null;
+}
+
+const ggufProjection: Record<string, string> = {
+  o_proj: "attn_output", q_proj: "attn_q", k_proj: "attn_k", v_proj: "attn_v",
+  down_proj: "ffn_down", up_proj: "ffn_up", gate_proj: "ffn_gate",
+};
+
+type WorkbenchProps = {
+  checkpoint: CheckpointInspectionResult;
+  vectors: StudioVector[];
+  busy: boolean;
+  onBakeBusy?: (busy: boolean) => void;
+  onApplied: () => Promise<void> | void;
+};
+
+function SurgeryWorkbench({ checkpoint, vectors, busy, onBakeBusy, onApplied }: WorkbenchProps) {
+  const { language, t } = useI18n();
+  const vi = language === "vi";
+  const [goal, setGoal] = useState<"behavior" | "quant" | "sae" | null>(null);
+  const [alpha, setAlpha] = useState(1);
+  const [output, setOutput] = useState("");
+  const [scale, setScale] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [receipt, setReceipt] = useState("");
+  const [error, setError] = useState("");
+  const expert = useRef<HTMLDetailsElement>(null);
+  const [norm, setNorm] = useState(false);
+  const [heads, setHeads] = useState("");
+  const [count, setCount] = useState("");
+  const [sae, setSae] = useState(false);
+  const [raw, setRaw] = useState("");
+  const [vector, setVector] = useState("");
+  const [layer, setLayer] = useState(checkpoint.layer_indices[0]);
+  const modules = checkpoint.targetable_submodules;
+  const preferred = modules.filter(m => /(^|\.)(down_proj|o_proj)$/.test(m));
+  const [selected, setSelected] = useState(preferred);
+
+  function choose(next: NonNullable<typeof goal>) {
+    setReceipt("");
+    setError("");
+    setGoal(next);
+    setSelected(preferred);
+    setHeads("");
+    setCount("");
+    setNorm(next === "behavior");
+    setSae(next === "sae");
+    setScale(false);
+    if (expert.current) expert.current.open = next !== "behavior";
+  }
+
+  const guarded = !!heads.trim();
+  const targets = guarded ? selected.filter(m => /(^|\.)o_proj$/.test(m)) : selected;
+  const indices = [...new Set(heads.split(",").map(Number))];
+  const total = Number(count);
+  const invalidHeads = guarded && (!/^\d+(?:\s*,\s*\d+)*$/.test(heads.trim()) ||
+    !Number.isSafeInteger(total) || indices.some(n => n >= total) || indices.length >= total);
+  const directions = useMemo(() => sae ? parseDirections(raw) : null, [sae, raw]);
+  const payload = {
+    source_path: checkpoint.checkpoint_dir,
+    mode: scale ? "layer_scale" as const : "orthogonalize" as const,
+    ...(output.trim() && { output_name: output.trim() }),
+    ...(scale ? { layer_scale: alpha } : { alpha }),
+    layer_indices: [layer], target_submodules: targets,
+    ...(norm && { preserve_norm: true }),
+    ...(guarded && { head_surgery: { num_heads: total, protected_heads: indices } }),
+    ...(!scale && (sae ? { subspace_directions: directions } : { vector_id: vector.trim() })),
+  };
+  const rules = targets.map(module => {
+    const projection = module.split(".").pop()!;
+    const path = module.includes(".") ? module :
+      (["down_proj", "up_proj", "gate_proj"].includes(module) ? "mlp." : "self_attn.") + module;
+    const name = `model.layers.${layer}.${path}`;
+    const mapped = /^(mlp|self_attn)\.\w+$/.test(path) && Object.hasOwn(ggufProjection, projection);
+    const gguf = mapped ? `blk.${layer}.${ggufProjection[projection]}` : name;
+    const precision = ["o_proj", "down_proj"].includes(projection) ? "Q8_0" : "Q6_K";
+    return `^${gguf.replaceAll(".", "\\.")}\\.weight$=${precision}\nMLX  ${name} → 6 bits`;
+  });
+  const valid = !invalidHeads && targets.length > 0 && layer != null &&
+    (scale || (sae ? !!directions : !!vector.trim()));
+  async function apply() {
+    if (!valid || applying || busy) return;
+    setApplying(true);
+    onBakeBusy?.(true);
+    setError("");
+    setReceipt("");
+    try {
+      const result = await desktopIpc.studioWeightsStreamBake({
+        sourcePath: payload.source_path,
+        mode: payload.mode,
+        ...(payload.output_name && { outputName: payload.output_name }),
+        ...(scale ? { layerScale: String(alpha) } : { alpha: String(alpha) }),
+        ...(!scale && !sae && { vectorId: vector.trim() }),
+        preserveNorm: norm,
+        headSurgery: guarded ? JSON.stringify(payload.head_surgery) : undefined,
+        subspaceDirections: sae && directions ? JSON.stringify(directions) : undefined,
+        layerIndices: JSON.stringify(payload.layer_indices),
+        targetSubmodules: JSON.stringify(payload.target_submodules),
+      });
+      setReceipt(result.output_dir);
+      await onApplied();
+    } catch (err) {
+      setError(formatInspectorError(err, t));
+    } finally {
+      setApplying(false);
+      onBakeBusy?.(false);
+    }
+  }
+
+  return <fieldset className="ft-card wvi-surgery" disabled={busy || applying}
+    onChange={() => { setError(""); setReceipt(""); }}>
+    <legend className="ft-card-head">ViewTuning · <span>{vi ? "Chỉnh sửa trọng số" : "Weight Surgery Workbench"}</span></legend>
+    <div className="wvi-options">
+      <strong className="wvi-step">{t("viewTuning.goal")}</strong>
+      <code>{checkpoint.checkpoint_dir}</code>
+    </div>
+    <div className="wvi-goals">
+      {(["behavior", "quant", "sae"] as const).map(id =>
+        <button key={id} type="button" aria-pressed={goal === id} onClick={() => choose(id)}>
+          {t(`viewTuning.${id}`)}
+        </button>)}
+    </div>
+    <strong className="wvi-step">{t("viewTuning.tune")}</strong>
+    <div className="wvi-goals ft-surface-box">
+      {!sae && !scale && <label className="studio-field">{vi ? "Mã véc-tơ" : "Vector ID"}
+        <input list="viewtuning-vectors" value={vector} onChange={e => setVector(e.target.value)} />
+        <datalist id="viewtuning-vectors">
+          {vectors.map(v => <option key={v.vector_id} value={v.vector_id}>{v.trait} · {v.base_model}</option>)}
+        </datalist>
+      </label>}
+      <label className="studio-field">
+        <span>{scale ? "Layer scale" : "Alpha"} · {alpha.toFixed(2)}</span>
+        <input type="range" aria-label={scale ? "Layer scale" : "Alpha"} min="0.20" max="2.00" step="0.05"
+          value={alpha} onChange={e => setAlpha(Number(e.target.value))} />
+      </label>
+      <label className="studio-field">{vi ? "Tên đầu ra" : "Output Name"}
+        <input value={output} placeholder={vi ? "Tự động" : "Automatic"} onChange={e => setOutput(e.target.value)} />
+      </label>
+    </div>
+    <div className="wvi-options" aria-live="polite">
+      <label className="wvi-pill"><input type="checkbox" disabled={scale} checked={norm}
+        onChange={e => { setGoal(null); setNorm(e.target.checked); }} />
+        {vi ? "Giữ chuẩn từng hàng" : "Preserve Row Norm"}</label>
+      <span className="wvi-pill">{vi ? "Dự kiến lượng tử hóa" : "Quant-Safe Plan"} · {rules.length}
+        {vi ? " mô-đun" : " modules"} · {alpha > 1 ? (vi ? "Cường độ cao" : "High strength") : alpha.toFixed(2)}</span>
+    </div>
+    {goal === "quant" && <span>{vi ? "Xem quy tắc Q8_0 và MLX 6 bit bên dưới. Chạy chỉnh sửa không tự lượng tử hóa." :
+      "Preview Q8_0 and MLX 6-bit rules below. Applying surgery does not quantize the model."}</span>}
+    <details ref={expert}>
+      <summary>{t("viewTuning.advanced")}</summary>
+      <div className="ft-layout ft-surface-box">
+        <label><input type="checkbox" disabled={sae || guarded || norm} checked={scale}
+          onChange={e => { setGoal(null); setScale(e.target.checked); }} />
+          {vi ? "Nhân trọng số lớp" : "Scale layer weights"} (layer_scale)</label>
+        <div className="wvi-options">
+          <label>{vi ? "Lớp" : "Layer"} <select value={layer} onChange={e => setLayer(Number(e.target.value))}>
+            {checkpoint.layer_indices.map(n => <option key={n}>{n}</option>)}
+          </select></label>
+          {modules.map(m => <label key={m}>
+            <input type="checkbox" checked={targets.includes(m)} disabled={guarded && !/(^|\.)o_proj$/.test(m)}
+              onChange={e => setSelected(e.target.checked ? [...selected, m] : selected.filter(x => x !== m))} />
+            {m}</label>)}
+        </div>
+        <div className="wvi-options">
+          <label className="studio-field">{vi ? "Đầu truy xuất được bảo vệ" : "Protected Retrieval Heads"} (CSV · o_proj)
+            <input disabled={sae || scale} placeholder="0, 3" value={heads} onChange={e => setHeads(e.target.value)} />
+          </label>
+          {guarded && <label className="studio-field">{vi ? "Tổng số đầu" : "Total heads"}
+            <input type="number" min="1" value={count} onChange={e => setCount(e.target.value)} />
+          </label>}
+        </div>
+        <label><input type="checkbox" disabled={guarded || scale} checked={sae} onChange={e => { setGoal(null); setSae(e.target.checked); }} />
+          {vi ? "Không gian con đa véc-tơ SAE" : "SAE Multi-Vector Subspace Mode"}</label>
+        {sae ? <label className="studio-field">{vi ? "Ít nhất hai véc-tơ cùng chiều" : "Two or more equal-length vectors"} (JSON)
+          <textarea value={raw} onChange={e => setRaw(e.target.value)} placeholder="[[1,0],[0,1]]" />
+        </label> : null}
+        {invalidHeads ? <span role="alert">{vi ? "Chỉ số từ 0, cần để lại ít nhất một đầu để sửa." :
+          "Use zero-based indices and leave at least one head editable."}</span> :
+          !targets.length || layer == null ? <span>{vi ? "Chọn lớp và mô-đun phù hợp." : "Select a layer and a compatible module."}</span> :
+          valid ?
+            <textarea readOnly aria-label="StudioService.weights_stream_bake JSON" value={JSON.stringify(payload, null, 2)} rows={6} /> :
+            sae && raw && <span role="alert">{vi ? "Véc-tơ không hợp lệ" : "Invalid vectors"}</span>}
+        <label className="studio-field">{vi ? "Xem trước hợp nhất phổ LoRA" : "LoRA Spectral Merge preview"}
+          <select>{["Iso-C (ICML 2025)", "TSV-M (CVPR 2025)", "TIES", "DARE"].map(m => <option key={m}>{m}</option>)}</select>
+        </label>
+        <strong>{vi ? "Giữ độ chính xác khi lượng tử hóa" : "Quant Preservation"} · GGUF --tensor-type-file · MLX mixed_4_6</strong>
+        <span>{vi ? "Tên dự kiến theo cấu trúc model.layers. Kiểm tra lại sau khi chỉnh sửa." :
+          "Assumes model.layers names. Verify against the surgery receipt."}</span>
+        {layer != null && rules.length > 0 && <pre>{rules.join("\n")}</pre>}
+      </div>
+    </details>
+    <strong className="wvi-step">{t("viewTuning.guard")}</strong>
+    <span>{vi ? "Lớp" : "Layer"} {layer} · {targets.join(", ")} · {payload.mode}</span>
+    {!valid && <span>{vi ? "Chọn lớp, mô-đun và nhập mã véc-tơ hoặc chọn layer_scale." :
+        "Select a layer and modules, then enter a vector ID or choose layer_scale."}</span>}
+    <div className="d5-actions">
+      <button className="primary-action" type="button" disabled={!valid || applying || busy}
+        onClick={() => void apply()}>{t("viewTuning.apply")}</button>
+    </div>
+    {applying && <span role="status">{vi ? "Đang áp dụng…" : "Applying…"}</span>}
+    {receipt && <span role="status">{vi ? "Đã lưu" : "Saved"} · {receipt}</span>}
+    {error && <span role="alert">{error}</span>}
+  </fieldset>;
+}
+
 type WeightInspectorProps = {
+  vectors?: StudioVector[];
+  onBakeBusy?: (busy: boolean) => void;
   runs: StudioRun[];
   selectedAdapterRunId: string;
   droppedWeightPath?: string | null;
@@ -550,6 +809,8 @@ type WeightInspectorProps = {
 };
 
 export const WeightInspectorSection = memo(function WeightInspectorSection({
+  vectors = [],
+  onBakeBusy,
   runs,
   selectedAdapterRunId,
   droppedWeightPath = null,
@@ -572,6 +833,7 @@ export const WeightInspectorSection = memo(function WeightInspectorSection({
     }
   }, [droppedWeightPath]);
   const [inspection, setInspection] = useState<StudioWeightsInspectResult | null>(null);
+  const [inspectionVersion, setInspectionVersion] = useState(0);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -681,6 +943,7 @@ export const WeightInspectorSection = memo(function WeightInspectorSection({
         trimmedPath ? { path: trimmedPath } : { runId: targetRunId },
       );
       if (sourceKeyRef.current !== sourceKey) return;
+      setInspectionVersion(version => version + 1);
       setInspection(res);
       setInspectedSourceKey(sourceKey);
       setSelectedCell(isCheckpointDirectoryInspection(res) ? null : findFirstPopulatedCell(res));
@@ -781,6 +1044,7 @@ export const WeightInspectorSection = memo(function WeightInspectorSection({
       await onOverviewChanged();
       if (sourceKeyRef.current !== sourceKey) return;
       const afterNorm = computeTotalEffectiveNorm(res.inspection);
+      setInspectionVersion(version => version + 1);
       setInspection(res.inspection);
       setSelectedCell(findFirstPopulatedCell(res.inspection));
       setLayerScales({});
@@ -890,6 +1154,14 @@ export const WeightInspectorSection = memo(function WeightInspectorSection({
         </label>
       </div>
 
+      {inspection && inspectedSourceKey === sourceKey && (
+        <SuperWeightGuard key={`guard-${inspectionVersion}`} inspection={inspection} />
+      )}
+      {checkpointInspection && inspectedSourceKey === sourceKey && (
+        <SurgeryWorkbench key={inspectionVersion} checkpoint={checkpointInspection} vectors={vectors}
+          busy={busy || loading || saving} onApplied={onOverviewChanged}
+          onBakeBusy={value => { setSaving(value); onBakeBusy?.(value); }} />
+      )}
       {checkpointInspection && (
         <div className="studio-stack" data-testid="checkpoint-directory-summary">
           <div className="wvi-kpi-row">

@@ -7,7 +7,8 @@ import type {
 } from "./desktopIpc";
 
 export type StudioCellTab = "all" | "runtime" | "models" | "finetune" | "steering" | "runs";
-export type EvalCellTab = "all" | "adapters" | "surgery" | "steering" | "export" | "rubrics" | "impact";
+export const evalCellIds = ["behavior", "adapters", "surgery", "steering", "export", "rubrics"] as const;
+export type EvalCellTab = "all" | typeof evalCellIds[number];
 
 export type StudioDraft = {
   activeCell?: StudioCellTab;
@@ -167,7 +168,14 @@ export function flushStudioDraft(wsKey: string): void {
 }
 
 export function loadEvalDraft(wsKey: string): EvalDraft {
-  return readDraft(`${EVAL_PREFIX}${wsKey}`);
+  const draft: EvalDraft = readDraft(`${EVAL_PREFIX}${wsKey}`);
+  if (draft.activeCell && draft.activeCell !== "all" && !evalCellIds.includes(draft.activeCell)) {
+    draft.activeCell = "adapters";
+  }
+  if (Array.isArray(draft.collapsedCells)) {
+    draft.collapsedCells = draft.collapsedCells.filter(id => evalCellIds.some(cell => cell === id));
+  }
+  return draft;
 }
 
 export function saveEvalDraft(wsKey: string, partial: Partial<EvalDraft>, debounce = false): void {

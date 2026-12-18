@@ -27,8 +27,8 @@ from .weights import (
     inspect_checkpoint_directory,
     inspect_steering_vector,
     inspect_weights_artifact,
-    stream_bake_checkpoint_weights,
 )
+from .weights_streaming import stream_bake_checkpoint_weights
 
 
 def resolve_weights_target(
@@ -193,6 +193,10 @@ def weights_stream_bake(
     output_name: str = "",
     vector_id: str | None = None,
     alpha: float = 1.0,
+    preserve_norm: bool = False,
+    protect_direction: Sequence[float] | None = None,
+    head_surgery: Mapping[str, Any] | None = None,
+    subspace_directions: Sequence[Sequence[float]] | None = None,
     layer_indices: Sequence[int] | None = None,
     target_submodules: Sequence[str] = ("o_proj", "down_proj"),
     layer_scale: float = 1.0,
@@ -222,7 +226,7 @@ def weights_stream_bake(
             raw_dir = vec_payload.get("direction") if isinstance(vec_payload, Mapping) else None
         if isinstance(raw_dir, list) and raw_dir:
             direction = [float(x) for x in raw_dir]
-    if clean_mode in {"orthogonalize", "bias_shift"} and not direction:
+    if clean_mode in {"orthogonalize", "bias_shift"} and not direction and subspace_directions is None:
         raise StudioError(
             "DF618",
             f"Streaming {clean_mode} requires a vector_id with dense steering weights",
@@ -240,6 +244,10 @@ def weights_stream_bake(
         mode=clean_mode,
         direction=direction,
         alpha=float(alpha) if not isinstance(alpha, bool) else float("nan"),
+        preserve_norm=preserve_norm,
+        protect_direction=protect_direction,
+        head_surgery=head_surgery,
+        subspace_directions=subspace_directions,
         layer_indices=layer_indices,
         target_submodules=target_submodules,
         layer_scale=layer_scale,

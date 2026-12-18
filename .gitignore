@@ -40,3 +40,4 @@ __pycache__/
 *.pem
 .codex/
 .claude/
+benchmarks/wave4_colab/results/*.zip

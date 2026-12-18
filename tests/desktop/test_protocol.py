@@ -75,7 +75,7 @@ def test_multiple_frames_are_read_sequentially() -> None:
 
 def test_utf8_frames_distinguish_clean_eof_from_every_partial_second_frame() -> None:
     # Mirror lib_tests.rs: the length counts bytes, not characters.
-    payload = '{"text":"Việt🙂"}'.encode("utf-8")
+    payload = '{"text":"Việt🙂"}'.encode()
     frame = encode_frame(payload)
     assert frame == b"\x00\x00\x00\x15" + payload
 
@@ -153,10 +153,12 @@ def test_windows_artifact_pinning_distinguishes_missing_paths(monkeypatch, error
     monkeypatch.setattr(artifact_paths.ctypes, "get_last_error", get_last_error, raising=False)
     path = PureWindowsPath(r"C:\artifacts\missing")
 
-    with artifact_paths._windows_artifact_handles() as (pin, _):
-        with pytest.raises(OSError) as error:
-            with pin(path):
-                pytest.fail("pin unexpectedly succeeded")
+    with (
+        artifact_paths._windows_artifact_handles() as (pin, _),
+        pytest.raises(OSError) as error,
+        pin(path),
+    ):
+        pytest.fail("pin unexpectedly succeeded")
     if error_code in (2, 3):
         assert isinstance(error.value, FileNotFoundError)
         assert error.value.errno == error_code
@@ -197,9 +199,8 @@ def test_windows_directory_pinning_allows_write_sharing_without_delete_sharing(m
     assert all(mode == 3 for mode in dir_share_modes)
 
     kernel.CreateFileW.reset_mock()
-    with artifact_paths._windows_artifact_handles() as (pin, _):
-        with pin(target):
-            pass
+    with artifact_paths._windows_artifact_handles() as (pin, _), pin(target):
+        pass
     assert kernel.CreateFileW.call_args.args[2] == 1
 
 
@@ -790,3 +791,61 @@ def test_colab_configure_rejects_invalid_fallback_orders(order):
     with pytest.raises(ProtocolFault) as error:
         _phase_one_request("studio.colab.configure", colab_gpu_fallback_order=order)
     assert error.value.code == "DF618"
+
+
+def _stream_bake_request(**options: object) -> bytes:
+    payload = {
+        "workspace": str(Path.cwd()),
+        "source_path": str(Path.cwd() / "model.safetensors"),
+        "mode": "orthogonalize",
+        **options,
+    }
+    return json.dumps(_request(method="studio.weights.stream_bake", payload=payload)).encode()
+
+
+@pytest.mark.parametrize("preserve", ["true", "false", ""])
+def test_stream_bake_options_reach_service(monkeypatch: pytest.MonkeyPatch, preserve: str) -> None:
+    from dataforge_workbench.desktop.adapter import DesktopAdapter
+
+    heads = {"num_heads": 2, "protected_heads": [0, 0]}
+    directions = [[1, 0], [0, -0.5]]
+    request = parse_request(_stream_bake_request(
+        preserve_norm=preserve,
+        head_surgery=json.dumps(heads) if preserve else "",
+        subspace_directions=json.dumps(directions) if preserve else "",
+    ))
+    service = Mock()
+    monkeypatch.setattr("dataforge_workbench.studio.StudioService", Mock(return_value=service))
+    adapter = DesktopAdapter(start_workers=False)
+    monkeypatch.setattr(adapter, "_require_workspace", Mock())
+    adapter._studio_request(request.method, request.payload)
+    kwargs = service.weights_stream_bake.call_args.kwargs
+    assert kwargs["preserve_norm"] is (preserve == "true")
+    assert kwargs["head_surgery"] == (heads if preserve else None)
+    assert kwargs["subspace_directions"] == (directions if preserve else None)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("preserve_norm", "True"),
+    ("preserve_norm", "0"),
+    ("preserve_norm", True),
+    ("head_surgery", "{"),
+    ("head_surgery", "[]"),
+    ("head_surgery", '{"num_heads":2}'),
+    ("head_surgery", '{"num_heads":2,"protected_heads":[],"extra":0}'),
+    ("head_surgery", '{"num_heads":true,"protected_heads":[]}'),
+    ("head_surgery", '{"num_heads":1,"protected_heads":[]}'),
+    ("head_surgery", '{"num_heads":2,"protected_heads":0}'),
+    ("head_surgery", '{"num_heads":2,"protected_heads":[false]}'),
+    ("head_surgery", '{"num_heads":2,"protected_heads":[-1]}'),
+    ("head_surgery", '{"num_heads":2,"protected_heads":[2]}'),
+    ("head_surgery", '{"num_heads":2,"protected_heads":[0,1]}'),
+    *(("subspace_directions", raw) for raw in (
+        "[", "{}", "[]", "[[1]]", "[[],[]]", "[1,2]", "[[1],[1,2]]",
+        "[[0],[1]]", "[[true],[1]]", '[[1],["2"]]', "[[NaN],[1]]", "[[1],[1e999]]",
+    )),
+])
+def test_invalid_stream_bake_option(field: str, value: object) -> None:
+    with pytest.raises(ProtocolFault) as exc:
+        parse_request(_stream_bake_request(**{field: value}))
+    assert exc.value.code == "DF618"

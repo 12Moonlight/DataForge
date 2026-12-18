@@ -1,1 +1,2 @@
 *.pdf binary
+.github/workflows/private-linux-deb-qa.yml text eol=lf

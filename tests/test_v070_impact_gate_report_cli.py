@@ -71,7 +71,11 @@ def test_gate_xray_checks_override_stale(xray):
     result = evaluate_impact_gate(_metrics(status="STALE"), xray=xray)
     assert result["verdict"] == "FAIL"
     assert result["reasons"][0].startswith("xray_nan_inf:")
-    assert evaluate_impact_gate(_metrics(), xray=xray, policy=ImpactGatePolicy(reject_xray_nan_inf=False))["exit_code"] == 0
+    assert evaluate_impact_gate(
+        _metrics(),
+        xray=xray,
+        policy=ImpactGatePolicy(reject_xray_nan_inf=False, require_exact_release_artifact=False),
+    )["exit_code"] == 0
 
 
 @pytest.mark.parametrize(("metrics", "policy", "reason"), [
@@ -98,7 +102,10 @@ def test_gate_regression_rate_two_percent_boundary():
             matrix={"pass_to_pass": 80 - losses, "fail_to_pass": 6, "pass_to_fail": losses, "fail_to_fail": 14},
             candidate_pass_rate=(86 - losses) / 100, pass_rate_delta=(6 - losses) / 100,
         )
-        result = evaluate_impact_gate(metrics, policy=ImpactGatePolicy(max_regression_rate=0.02))
+        result = evaluate_impact_gate(
+            metrics,
+            policy=ImpactGatePolicy(max_regression_rate=0.02, require_exact_release_artifact=False),
+        )
         assert (result["verdict"], result["exit_code"]) == expected
         if losses == 3:
             assert any("regression" in reason for reason in result["reasons"])
@@ -111,9 +118,17 @@ def test_gate_distinguishes_uncertainty_from_threshold_failures():
     assert evaluate_impact_gate(_metrics(), candidate_eval=candidate)["exit_code"] == 2
     assert evaluate_impact_gate(
         _metrics(status="CONTAMINATION_UNKNOWN"), candidate_eval=candidate,
-        policy=ImpactGatePolicy(allow_contamination_unknown=True, allow_report_only=True),
+        policy=ImpactGatePolicy(
+            allow_contamination_unknown=True,
+            allow_report_only=True,
+            require_exact_release_artifact=False,
+        ),
     )["exit_code"] == 0
-    policy = ImpactGatePolicy(require_stat_sig_improvement=True, max_relative_weight_delta=0.5)
+    policy = ImpactGatePolicy(
+        require_stat_sig_improvement=True,
+        max_relative_weight_delta=0.5,
+        require_exact_release_artifact=False,
+    )
     assert evaluate_impact_gate(_metrics(), xray={"max_relative_delta": 0.5}, policy=policy)["exit_code"] == 0
     assert evaluate_impact_gate(_metrics(), xray={"max_relative_delta": 0.6}, policy=policy)["exit_code"] == 1
 
@@ -181,7 +196,7 @@ def test_service_binds_metadata_and_reimport_invalidates_saved_comparison(tmp_pa
         comparison = svc.compare_evals(*eval_ids)
         assert comparison["status"] == "COMPARABLE"
         policy = ImpactGatePolicy(allow_report_only=True)
-        assert svc.run_gate(comparison["comparison_id"], policy=policy)["verdict"] == "PASS"
+        assert svc.run_gate(comparison["comparison_id"], release_artifact_id=after["artifact_id"], policy=policy)["verdict"] == "PASS"
         contaminated = svc.ingest_eval(before["artifact_id"], report, split="held_out", train_sample_digests=["heldout-0"])
         overlap = svc.compare_evals(contaminated["eval_run"]["eval_id"], eval_ids[1])
         assert overlap["contamination_status"] == "CONTAMINATED"
@@ -233,7 +248,7 @@ def test_cli_pass_fail_and_inconclusive_still_print_json(tmp_path, capsys):
         assert (code, gate["verdict"], gate["exit_code"]) == (expected_code, verdict, expected_code)
     code, listed = cli("list")
     assert code == 0 and len(listed["eval_runs"]) == len(listed["artifacts"]) == 2
-    code, exported = cli("report", comparison_id, "--allow-report-only")
+    code, exported = cli("report", comparison_id, "--release-artifact-id", artifact_ids[1], "--allow-report-only")
     assert code == 0 and exported["report"]["gate"]["verdict"] == "PASS"
 
 
@@ -344,7 +359,11 @@ def test_all_impact_subcommands_require_workspace_and_accept_json(args):
 
 @pytest.mark.parametrize("delta", [0.015, 0.02, -0.02, 0])
 def test_impact_aa_noise_band_includes_boundary(delta):
-    policy = ImpactGatePolicy(aa_noise_band=0.02, require_stat_sig_improvement=True)
+    policy = ImpactGatePolicy(
+        aa_noise_band=0.02,
+        require_stat_sig_improvement=True,
+        require_exact_release_artifact=False,
+    )
     result = evaluate_impact_gate(_metrics(pass_rate_delta=delta), policy=policy)
     assert (result["verdict"], result["exit_code"]) == ("INCONCLUSIVE", 2)
     assert "WITHIN_AA_NOISE_BAND" in result["reasons"]
@@ -360,7 +379,7 @@ def test_impact_gate_rejects_selected_trial_and_requires_coverage():
                                   policy=ImpactGatePolicy(require_stat_sig_improvement=True))
     assert result["verdict"] != "PASS"
     assert "BEST_OF_N_DETECTED" in result["reasons"]
-    policy = ImpactGatePolicy(min_coverage_ratio=1)
+    policy = ImpactGatePolicy(min_coverage_ratio=1, require_exact_release_artifact=False)
     for metrics in (_metrics(), _metrics(expected_samples=10, completed_samples=9)):
         result = evaluate_impact_gate(metrics, policy=policy)
         assert result["verdict"] == "INCONCLUSIVE"
@@ -402,3 +421,42 @@ def test_impact_saved_trial_evidence_and_export(tmp_path):
         assert "speed_delta" not in saved["comparison"]["metrics"]
         assert saved["pass_to_fail"] == {"count": 1, "sample_ids": ["0"]}
         assert saved["fail_to_pass"] == {"count": 1, "sample_ids": ["1"]}
+
+
+@pytest.mark.parametrize("metric", ["ppl_delta", "kl_divergence"])
+def test_collateral_damage_limits(metric):
+    evidence = {"release_artifact": "digest", "candidate_eval": {"artifact_digest": "digest"}}
+    key = "max_" + metric
+    policy = ImpactGatePolicy(**{key: 0.1})
+    assert evaluate_impact_gate(_metrics(), policy=policy, **evidence)["verdict"] == "PASS"
+    assert evaluate_impact_gate(_metrics(**{metric: 0.1}), policy=policy, **evidence)["verdict"] == "PASS"
+    for changes in ({metric: 0.11}, {"baseline": {metric: 0.11}}, {"metrics": {metric: 0.11}}):
+        comparison = _metrics(**changes)
+        assert evaluate_impact_gate(comparison, **evidence)["verdict"] == "PASS"
+        result = evaluate_impact_gate(comparison, policy=policy, **evidence)
+        assert result["verdict"] == "FAIL"
+        assert result["reasons"][0].startswith("COLLATERAL_DAMAGE_EXCEEDED: " + metric)
+    with pytest.raises(ValueError):
+        ImpactGatePolicy(**{key: float("nan")})
+
+
+def test_gate_inference_provenance_fail_closed():
+    from dataforge_workbench.studio.eval_provenance import (
+        build_inference_provenance_lock,
+    )
+
+    evidence = {"release_artifact": "digest", "candidate_eval": {"artifact_digest": "digest"}}
+    base = build_inference_provenance_lock(seed=7)
+    changed = build_inference_provenance_lock(seed=8)
+    assert "comparable" not in evaluate_impact_gate(_metrics(), **evidence)
+    assert evaluate_impact_gate(
+        _metrics(), base_provenance=base, candidate_provenance=base, **evidence,
+    )["verdict"] == "PASS"
+    for candidate in (changed, None):
+        result = evaluate_impact_gate(
+            _metrics(status_reasons=["INSUFFICIENT_COVERAGE"]),
+            base_provenance=base, candidate_provenance=candidate, **evidence,
+        )
+        assert result["verdict"] == "FAIL" and result["exit_code"] != 0
+        assert result["status"] == "NOT_COMPARABLE" and "seed" in result["mismatched_fields"]
+        assert "NOT_COMPARABLE" in result["reasons"][0]

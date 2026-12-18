@@ -33,12 +33,15 @@ class ImpactGatePolicy:
     max_relative_weight_delta: float | None = None
     aa_noise_band: float | None = None
     min_coverage_ratio: float | None = None
+    max_ppl_delta: float | None = None
+    max_kl_divergence: float | None = None
 
     def __post_init__(self) -> None:
-        for field in ("max_regression_rate", "min_pass_rate", "max_relative_weight_delta",
-                      "aa_noise_band", "min_coverage_ratio"):
+        optional = ("max_relative_weight_delta", "aa_noise_band", "min_coverage_ratio",
+                    "max_ppl_delta", "max_kl_divergence")
+        for field in ("max_regression_rate", "min_pass_rate", *optional):
             value = getattr(self, field)
-            if field in ("max_relative_weight_delta", "aa_noise_band", "min_coverage_ratio") and value is None:
+            if field in optional and value is None:
                 continue
             if not _is_finite_number(value) or value < 0:
                 raise ValueError(f"{field} must be finite and non-negative")
@@ -103,16 +106,30 @@ def _xray_failures(xray: dict[str, Any], policy: ImpactGatePolicy) -> list[str]:
 def evaluate_impact_gate(
     comparison: dict[str, Any], *, policy: ImpactGatePolicy | None = None,
     xray: dict[str, Any] | None = None, release_artifact: Any = None, candidate_eval: Any = None,
+    base_provenance: Mapping[str, Any] | None = None,
+    candidate_provenance: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return the verdict and all applicable policy reasons for a comparison."""
     policy = policy or ImpactGatePolicy()
     metrics = _flatten_comparison(comparison)
     failures, inconclusive = [], []
 
+    provenance = {}
+    if base_provenance is not None or candidate_provenance is not None:
+        from ..studio.eval_provenance import compare_inference_provenance
+
+        provenance = compare_inference_provenance(base_provenance, candidate_provenance)
+        if not provenance["comparable"]:
+            failures.append("NOT_COMPARABLE: inference provenance mismatch in "
+                            + ", ".join(provenance["mismatched_fields"]))
+
     release_digest = _artifact_digest(release_artifact)
     candidate_digest = _artifact_digest(candidate_eval)
     verified = release_digest is not None and release_digest == candidate_digest
-    if release_artifact is not None and not verified and (candidate_digest or policy.require_exact_release_artifact):
+    if release_digest is None:
+        if policy.require_exact_release_artifact:
+            inconclusive.append("MISSING_RELEASE_ARTIFACT")
+    elif not verified and (candidate_digest or policy.require_exact_release_artifact):
         failures.append("release_artifact_mismatch: cannot infer release quality from a different artifact digest")
     if xray is not None:
         failures.extend(_xray_failures(xray, policy))
@@ -150,6 +167,26 @@ def evaluate_impact_gate(
                 inconclusive.append(f"missing_metric: trial {key}")
         if policy.require_stat_sig_improvement:
             inconclusive.append("missing_metric: paired all-trials significance")
+
+    collateral_failure = False
+    policy_output = asdict(policy)
+    for name in ("ppl_delta", "kl_divergence"):
+        key = f"max_{name}"
+        limit = policy_output[key]
+        if limit is None:
+            del policy_output[key]  # Preserve the original v1 report when disabled.
+            continue
+        baseline = metrics.get("baseline")
+        for source in (metrics, baseline, *(trials or ())):
+            value = _metric(source, name) if source is not None else None
+            if value is None:
+                continue
+            if not _is_finite_number(value):
+                inconclusive.append(f"invalid_metric: {name}")
+            elif value > limit:
+                failures.append(f"COLLATERAL_DAMAGE_EXCEEDED: {name} {value} exceeds {limit}")
+                collateral_failure = True
+                break
 
     matrix = metrics.get("matrix")
     checks = [
@@ -204,12 +241,15 @@ def evaluate_impact_gate(
         inconclusive.append("report_only_unverified: candidate evaluation was ingested from an external report")
 
     # An uncalibrated claim or incomplete benchmark cannot establish an A/B verdict.
-    if "WITHIN_AA_NOISE_BAND" in inconclusive or "INSUFFICIENT_COVERAGE" in inconclusive:
+    if collateral_failure or provenance.get("comparable") is False:
+        verdict = "FAIL"
+    elif "WITHIN_AA_NOISE_BAND" in inconclusive or "INSUFFICIENT_COVERAGE" in inconclusive:
         verdict = "INCONCLUSIVE"
     else:
         verdict = "FAIL" if failures else "INCONCLUSIVE" if inconclusive else "PASS"
     return {
+        **provenance,
         "schema": IMPACT_GATE_SCHEMA, "verdict": verdict, "exit_code": _EXIT_CODES[verdict],
-        "reasons": failures + inconclusive, "policy": asdict(policy),
+        "reasons": failures + inconclusive, "policy": policy_output,
         "release_artifact_verified": verified and not stale and not metrics.get("artifact_issues"),
     }

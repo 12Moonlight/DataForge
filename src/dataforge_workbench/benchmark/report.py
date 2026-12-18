@@ -13,13 +13,14 @@ def to_impact_eval_rows(bundle: dict) -> list[dict]:
         index = run["prompt_index"]
         prompt = spec["prompts"][index]
         identity = [bundle["params"], prompt, index, run["phase"], run["repeat"]]
+        passed = bool(run["completed"]) and run.get("error") is None
         rows.append(
             {
                 "sample_id": stable_digest("trial", identity),
                 "prompt": prompt,
                 "source_group_id": stable_digest("prompt", prompt),
-                "passed": run["completed"],
-                "score": float(run["completed"]),
+                "passed": passed,
+                "score": float(passed),
                 "metadata": {"engine": spec["baseline_engine_label"], **run},
             }
         )

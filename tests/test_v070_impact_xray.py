@@ -458,3 +458,22 @@ def test_unknown_layout_cannot_edit_delta(tmp_path, names):
     with pytest.raises(StudioError, match="layout"):
         edit_adapter_weights(src, dst, global_scale=-1)
     assert not dst.exists()
+
+
+def test_super_weight_warning_outside_visible_rows(tmp_path):
+    name = "z.mlp.down_proj.weight"
+    extreme = ("F32", [10, 10], [1.0] * 99 + [-1000.0])
+    tensors = {f"a{i}": ("F32", [1], [1]) for i in range(100)}
+    tensors.update({name: extreme, "q_proj.weight": extreme,
+                    "mlp.down_proj.weight": ("F32", [10, 10], [1, -1] * 50)})
+    result = inspect_model_xray(_write(tmp_path / "weights.safetensors", **tensors))
+    warning, = result["super_weight_warnings"]
+    assert warning["name"] == name and warning["value"] == -1000
+    assert warning["z_score"] == pytest.approx(math.sqrt(99))
+
+
+def test_super_weight_ratio_for_small_tensor(tmp_path):
+    name = "mlp.down_proj.weight"
+    path = _write(tmp_path / "small.safetensors", **{name: ("F32", [2, 2], [1, -1, 1, 1000])})
+    warning, = inspect_model_xray(path)["super_weight_warnings"]
+    assert warning["name"] == name and warning["value"] == 1000

@@ -11,7 +11,7 @@ Please note that this project is governed by our [Code of Conduct](CODE_OF_CONDU
 - **Pick up a starter task:** Browse open [`good first issue`](https://github.com/rikkurea-boop/DataForge/issues?q=is%3Aopen+label%3A%22good+first+issue%22) and [`help wanted`](https://github.com/rikkurea-boop/DataForge/issues?q=is%3Aopen+label%3A%22help+wanted%22) issues. Comment on an issue before starting so maintainers can assign it and help scope the change.
 - **Report bugs or test installers:** Use the [Bug Report form](https://github.com/rikkurea-boop/DataForge/issues/new?template=bug_report.yml) and specify your OS, compute mode (`local_mlx`, `mps`, `cuda`, `cpu`, `ssh_remote`, or Colab), and DataForge version.
 - **Share setups, questions & RFCs:** Open a thread in [GitHub Discussions](https://github.com/rikkurea-boop/DataForge/discussions) or submit a [Feature Request](https://github.com/rikkurea-boop/DataForge/issues/new?template=feature_request.yml).
-- **Improve docs & examples:** Updates to [`README.md`](README.md), [`README.vi.md`](README.vi.md), [`AGENTS.md`](AGENTS.md), [`docs/ROADMAP.md`](docs/ROADMAP.md), and [`examples/`](examples/README.md) are always appreciated.
+- **Improve docs & examples:** Updates to [`README.md`](README.md), [`README.vi.md`](README.vi.md), [`docs/ROADMAP.md`](docs/ROADMAP.md), and [`examples/`](examples/README.md) are always appreciated.
 
 ---
 

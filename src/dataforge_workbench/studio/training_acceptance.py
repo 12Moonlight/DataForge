@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import struct
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +13,7 @@ from typing import Any
 from dataforge_workbench.security.paths import open_artifact_file, reject_link_ancestors
 
 from .models import StudioError, _workspace_dir
+from .weights_codec import _parse_safetensors_header, _parse_tensor_entries
 
 _WEIGHT_FILENAMES = ("adapter_model.safetensors", "adapters.safetensors")
 _PROCESSOR_FILENAMES = ("tokenizer_config.json", "preprocessor_config.json", "tokenizer.json", "vocab.json")
@@ -63,6 +66,27 @@ def _read_json_mapping(path: Path, label: str) -> Mapping[str, Any]:
     return parsed
 
 
+def _verify_weights_header(path: Path) -> None:
+    with open_artifact_file(path) as handle:
+        total_bytes = os.fstat(handle.fileno()).st_size
+        if total_bytes <= 0:
+            raise StudioError("DF618", f"Adapter weights file is empty: {path.name}")
+        if path.suffix.lower() == ".gguf":
+            spec = struct.Struct("<4sIQQ")
+            raw = handle.read(spec.size)
+            if len(raw) != spec.size:
+                raise StudioError("DF618", f"Truncated GGUF header: {path.name}")
+            magic, version, tensors, keys = spec.unpack(raw)
+            if magic != b"GGUF" or version not in (2, 3) or not 0 < tensors <= 100_000 or keys > 4096:
+                raise StudioError("DF618", f"Invalid GGUF header: {path.name}")
+            return
+        header, data_start = _parse_safetensors_header(handle, total_bytes=total_bytes)
+        entries = _parse_tensor_entries(header)
+        max_end = max((off1 for _, _, _, _, off1 in entries), default=0)
+        if max_end > total_bytes - data_start:
+            raise StudioError("DF618", f"Corrupt safetensors file: tensor data truncated in {path.name}")
+
+
 def run_training_acceptance_gate(
     output_dir: str | Path,
     *,
@@ -107,12 +131,10 @@ def run_training_acceptance_gate(
         errors.append("Missing required adapter safetensors weights")
     else:
         try:
-            with open_artifact_file(weights_path) as handle:
-                header = handle.read(8)
-            if not header:
-                errors.append(f"Adapter weights file is empty: {weights_path.name}")
-            else:
-                checked.append(weights_path.name)
+            _verify_weights_header(weights_path)
+            checked.append(weights_path.name)
+        except StudioError as exc:
+            errors.append(exc.message)
         except (OSError, ValueError) as exc:
             errors.append(f"Unreadable adapter weights {weights_path.name}: {exc}")
 

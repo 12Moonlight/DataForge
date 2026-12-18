@@ -26,6 +26,9 @@ class BehaviorCase:
     case_id: str = field(default_factory=lambda: uuid4().hex)
     created_at: str = field(default_factory=utc_now_iso)
     redaction_count: int = 0
+    context_messages: list[dict[str, Any]] = field(default_factory=list)
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    tool_results: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.source not in SOURCES or self.split not in SPLITS or self.status not in STATUSES:
@@ -38,6 +41,9 @@ class BehaviorCase:
             self.expected_rule is not None and not isinstance(self.expected_rule, dict)
         ):
             raise ValueError("Expected JSON objects for attestation and rubric")
+        for items in (self.context_messages, self.tool_calls, self.tool_results):
+            if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+                raise ValueError("Expected JSON object lists for context_messages, tool_calls, and tool_results")
         if self.corrected_output is not None and (
             not isinstance(self.corrected_output, str) or not self.corrected_output.strip()
         ):

@@ -247,7 +247,33 @@ fn expected_runtime_filename() -> &'static str {
     }
 }
 
-fn validate_runtime_binary_path(path: &Path) -> Result<PathBuf, DesktopDiagnostic> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ValidatedRuntimeBinary {
+    path: PathBuf,
+    sha256: String,
+}
+
+fn hash_file_sha256(path: &Path) -> Result<String, DesktopDiagnostic> {
+    let mut file = File::open(path)
+        .map_err(|_| diag("DF620", "unable to open runtime binary for digest check"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|_| diag("DF620", "failed reading runtime binary for digest check"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn validate_runtime_binary_with_digest(
+    path: &Path,
+    expected_sha256: Option<&str>,
+) -> Result<ValidatedRuntimeBinary, DesktopDiagnostic> {
     let expected_name = expected_runtime_filename();
     let name_matches = path
         .file_name()
@@ -273,21 +299,33 @@ fn validate_runtime_binary_path(path: &Path) -> Result<PathBuf, DesktopDiagnosti
             return Err(diag("DF620", "runtime binary lacks execute permission"));
         }
     }
-    Ok(path.to_path_buf())
+    let observed = hash_file_sha256(path)?;
+    if let Some(expected) = expected_sha256 {
+        validate_hex64(expected)
+            .map_err(|_| diag("DF620", "invalid pinned runtime binary sha256"))?;
+        if !ct_eq(observed.as_bytes(), expected.as_bytes()) {
+            return Err(diag("DF620", "runtime binary sha256 mismatch"));
+        }
+    }
+    Ok(ValidatedRuntimeBinary {
+        path: path.to_path_buf(),
+        sha256: observed,
+    })
 }
 
-fn resolve_runtime_binary_from(
+fn resolve_runtime_binary_from_pinned(
     resource_dir: Option<&Path>,
     exe_dir: Option<&Path>,
     env_override: Option<&Path>,
-) -> Result<PathBuf, DesktopDiagnostic> {
+    expected_sha256: Option<&str>,
+) -> Result<ValidatedRuntimeBinary, DesktopDiagnostic> {
     let filename = expected_runtime_filename();
     if let Some(res) = resource_dir {
         let pack = res.join("dataforge-local-runtime");
         if ensure_real_dir(&pack) {
             let candidate = pack.join(filename);
             if candidate.symlink_metadata().is_ok() {
-                return validate_runtime_binary_path(&candidate);
+                return validate_runtime_binary_with_digest(&candidate, expected_sha256);
             }
         }
     }
@@ -296,19 +334,31 @@ fn resolve_runtime_binary_from(
         if ensure_real_dir(&pack) {
             let candidate = pack.join(filename);
             if candidate.symlink_metadata().is_ok() {
-                return validate_runtime_binary_path(&candidate);
+                return validate_runtime_binary_with_digest(&candidate, expected_sha256);
             }
         }
     }
     if let Some(override_path) = env_override {
         if !override_path.as_os_str().is_empty() {
-            return validate_runtime_binary_path(override_path);
+            return validate_runtime_binary_with_digest(override_path, expected_sha256);
         }
     }
     Err(diag("DF620", "local llama-server runtime binary not found"))
 }
 
-fn resolve_runtime_binary(app: &tauri::AppHandle) -> Result<PathBuf, DesktopDiagnostic> {
+fn resolve_runtime_binary_from(
+    resource_dir: Option<&Path>,
+    exe_dir: Option<&Path>,
+    env_override: Option<&Path>,
+) -> Result<ValidatedRuntimeBinary, DesktopDiagnostic> {
+    let pinned_sha = std::env::var("DATAFORGE_LOCAL_RUNTIME_SHA256")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    resolve_runtime_binary_from_pinned(resource_dir, exe_dir, env_override, pinned_sha.as_deref())
+}
+
+fn resolve_runtime_binary(app: &tauri::AppHandle) -> Result<ValidatedRuntimeBinary, DesktopDiagnostic> {
     let res = app.path().resource_dir().ok();
     let exe_dir = std::env::current_exe()
         .ok()
@@ -354,16 +404,102 @@ fn parse_proc_memory_texts(smaps_rollup: Option<&str>, status: Option<&str>) -> 
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_ps_rss_kib(output: &str) -> Option<u64> {
+    let trimmed = output.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    trimmed.parse::<u64>().ok()?.checked_mul(1024)
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn parse_windows_working_set_bytes(output: &str) -> Option<u64> {
+    let trimmed = output.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    trimmed.parse::<u64>().ok()
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn run_bounded_pid_query(mut cmd: Command, timeout: Duration) -> Option<String> {
+    const MAX_QUERY_STDOUT_BYTES: u64 = 4096;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().ok()?;
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let stdout = child.stdout.take()?;
+    let mut buf = Vec::new();
+    stdout.take(MAX_QUERY_STDOUT_BYTES).read_to_end(&mut buf).ok()?;
+    String::from_utf8(buf).ok()
+}
+
 fn read_process_memory(pid: u32) -> ProcessMemory {
+    if pid == 0 {
+        return ProcessMemory::default();
+    }
     #[cfg(target_os = "linux")]
     {
         let smaps = fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok();
         let status = fs::read_to_string(format!("/proc/{pid}/status")).ok();
         parse_proc_memory_texts(smaps.as_deref(), status.as_deref())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = pid;
+        let mut cmd = Command::new("ps");
+        cmd.args(["-o", "rss=", "-p", &pid.to_string()]);
+        let rss_bytes = run_bounded_pid_query(cmd, Duration::from_millis(500))
+            .and_then(|out| parse_ps_rss_kib(&out));
+        ProcessMemory {
+            pss_bytes: None,
+            rss_bytes,
+            peak_rss_bytes: None,
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("(Get-Process -Id {pid} -ErrorAction Stop).WorkingSet64"),
+        ])
+        .creation_flags(0x0800_0000);
+        let rss_bytes = run_bounded_pid_query(cmd, Duration::from_millis(1000))
+            .and_then(|out| parse_windows_working_set_bytes(&out));
+        ProcessMemory {
+            pss_bytes: None,
+            rss_bytes,
+            peak_rss_bytes: None,
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
         ProcessMemory::default()
     }
 }
@@ -879,6 +1015,8 @@ impl RuntimeTelemetrySnapshot {
 pub struct ServeStatusSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_telemetry: Option<RuntimeTelemetrySnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_binary_sha256: Option<String>,
     pub runtime_available: bool,
     pub loaded: bool,
     pub owner_epoch: u64,
@@ -927,6 +1065,7 @@ pub struct ChatTurnOutcome {
     pub attempt: u64,
     pub completed: bool,
     pub cancelled: bool,
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1111,6 +1250,7 @@ fn write_stdin_command(program: &str, args: &[&str], content: &str) -> Result<()
 
 struct ActiveWorker {
     telemetry: RuntimeTelemetrySnapshot,
+    runtime_binary_sha256: Option<String>,
     child: Option<ManagedChild>,
     pid: u32,
     endpoint: SocketAddr,
@@ -1334,12 +1474,17 @@ impl LocalServeController {
                 .lock()
                 .map(|t| t.is_some())
                 .unwrap_or(false);
+            let runtime_binary_sha256 = inner
+                .worker
+                .as_ref()
+                .and_then(|w| w.runtime_binary_sha256.clone());
             let runtime_telemetry = inner.worker.as_mut().map(|w| {
                 w.telemetry.sample(mem);
                 w.telemetry.clone()
             });
             ServeStatusSnapshot {
                 runtime_telemetry,
+                runtime_binary_sha256,
                 runtime_available,
                 loaded,
                 owner_epoch: inner.owner_epoch,
@@ -1366,7 +1511,7 @@ impl LocalServeController {
 
     fn load_from_verified(
         &self,
-        exe: &Path,
+        exe: &ValidatedRuntimeBinary,
         artifact: VerifiedModelArtifact,
         ctx_tokens: u32,
     ) -> Result<ServeStatusSnapshot, DesktopDiagnostic> {
@@ -1381,7 +1526,7 @@ impl LocalServeController {
             .map_err(|_| diag("DF621", "unable to inspect worker port"))?;
         let worker_key: SecretString = format!("df_worker_{}", Uuid::new_v4().simple()).into();
         let mut cmd = build_worker_command(
-            exe,
+            &exe.path,
             &artifact.gguf_path,
             endpoint.port(),
             clamped_ctx,
@@ -1424,6 +1569,7 @@ impl LocalServeController {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.owner_epoch = inner.owner_epoch.saturating_add(1);
             inner.worker = Some(ActiveWorker {
+                runtime_binary_sha256: Some(exe.sha256.clone()),
                 child: Some(managed),
                 pid,
                 endpoint,
@@ -1443,6 +1589,7 @@ impl LocalServeController {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.owner_epoch = inner.owner_epoch.saturating_add(1);
         inner.worker = Some(ActiveWorker {
+            runtime_binary_sha256: None,
             child: None,
             pid: std::process::id(),
             endpoint,
@@ -1618,6 +1765,7 @@ impl LocalServeController {
                 attempt: attempt_id,
                 completed: false,
                 cancelled: true,
+                truncated: false,
             });
         }
 
@@ -1679,6 +1827,7 @@ impl LocalServeController {
                         attempt: attempt_id,
                         completed: false,
                         cancelled: true,
+                        truncated: false,
                     });
                 }
                 sink.send_event(ChatStreamEvent::Revoked {
@@ -1714,6 +1863,7 @@ impl LocalServeController {
         let mut had_nonblank = false;
         let mut finish_reason: Option<&'static str> = None;
         let mut wire_error = false;
+        let mut truncated = false;
 
         loop {
             if cancelled.load(Ordering::SeqCst) {
@@ -1758,7 +1908,8 @@ impl LocalServeController {
             {
                 if !delta.is_empty() && !delta.contains('\0') {
                     let delta_len = delta.len();
-                    if delta_len <= MAX_STREAM_DELTA_BYTES
+                    if !truncated
+                        && delta_len <= MAX_STREAM_DELTA_BYTES
                         && total_bytes + delta_len <= MAX_STREAM_TOTAL_BYTES
                         && receipt < 4096
                     {
@@ -1786,6 +1937,8 @@ impl LocalServeController {
                             },
                             ui_state: "receiving",
                         });
+                    } else {
+                        truncated = true;
                     }
                 }
             }
@@ -1831,10 +1984,16 @@ impl LocalServeController {
                 attempt: attempt_id,
                 completed: false,
                 cancelled: was_cancelled,
+                truncated,
             });
         }
 
-        if let Some(terminal_kind) = finish_reason {
+        let effective_terminal = if truncated && receipt > 0 && had_nonblank {
+            Some("length")
+        } else {
+            finish_reason
+        };
+        if let Some(terminal_kind) = effective_terminal {
             if had_nonblank && receipt > 0 && receipt <= 4096 {
                 // LocalChatShell requires `part === prev last_delta` on non-delta snapshots.
                 let stop_receipt = receipt + 1;
@@ -1888,8 +2047,9 @@ impl LocalServeController {
                     runtime_telemetry: Some(telemetry),
                     owner_epoch: target.owner_epoch,
                     attempt: attempt_id,
-                    completed: true,
+                    completed: !truncated,
                     cancelled: false,
+                    truncated,
                 });
             }
         }
@@ -1921,6 +2081,7 @@ impl LocalServeController {
             attempt: attempt_id,
             completed: false,
             cancelled: false,
+            truncated,
         })
     }
 
@@ -3119,5 +3280,159 @@ mod tests {
         assert!(mpsc::channel::<()>().0.send(()).is_ok());
 
         stop_mock_worker(worker_addr, &stop_flag, worker_handle);
+    }
+
+    #[test]
+    fn runtime_binary_computes_sha256_and_enforces_pinned_digest() {
+        let base = std::env::temp_dir().join(format!("df_v121_sha_test_{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&base).unwrap();
+        let bin = base.join(expected_runtime_filename());
+        let payload = b"#!/bin/sh\necho llama\n";
+        fs::write(&bin, payload).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&bin, perms).unwrap();
+        }
+        let expected_sha = format!("{:x}", Sha256::digest(payload));
+
+        // Unpinned mode computes and returns observed SHA-256.
+        let unpinned = resolve_runtime_binary_from_pinned(None, None, Some(&bin), None).unwrap();
+        assert_eq!(unpinned.sha256, expected_sha);
+
+        // Matching pinned digest succeeds.
+        let pinned_ok = resolve_runtime_binary_from_pinned(
+            None,
+            None,
+            Some(&bin),
+            Some(&expected_sha),
+        )
+        .unwrap();
+        assert_eq!(pinned_ok.sha256, expected_sha);
+
+        // Mismatched or malformed pinned digest fails closed.
+        let wrong_sha = "a".repeat(64);
+        assert!(resolve_runtime_binary_from_pinned(None, None, Some(&bin), Some(&wrong_sha)).is_err());
+        assert!(resolve_runtime_binary_from_pinned(None, None, Some(&bin), Some("not-hex")).is_err());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cross_os_memory_parsers_and_fallback() {
+        assert_eq!(parse_ps_rss_kib("  2048 \n"), Some(2048 * 1024));
+        assert_eq!(parse_ps_rss_kib(""), None);
+        assert_eq!(parse_ps_rss_kib("RSS\n2048"), None);
+        assert_eq!(parse_ps_rss_kib("-10"), None);
+
+        assert_eq!(parse_windows_working_set_bytes("  4194304 \r\n"), Some(4194304));
+        assert_eq!(parse_windows_working_set_bytes(""), None);
+        assert_eq!(parse_windows_working_set_bytes("bad"), None);
+
+        // Invalid PID 0 returns unavailable/empty memory, never fabricated VRAM.
+        assert_eq!(read_process_memory(0), ProcessMemory::default());
+        let mut t = RuntimeTelemetrySnapshot::launch(&Command::new("test"));
+        t.sample(ProcessMemory {
+            pss_bytes: None,
+            rss_bytes: Some(8 * 1048576),
+            peak_rss_bytes: None,
+        });
+        assert_eq!(t.peak_rss_mb, Some(8.0));
+        assert_eq!(t.peak_vram_mb, None);
+        assert_eq!(t.memory_status, "unavailable");
+    }
+
+    #[test]
+    fn stream_truncation_marks_outcome_and_emits_length_wire_cut() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let worker_addr = listener.local_addr().unwrap();
+        let worker_key = "worker_trunc_key";
+        let snap_id = "d".repeat(64);
+        let sha = "e".repeat(64);
+
+        let handle = thread::spawn(move || {
+            for idx in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (head, leftover) =
+                    read_http_head(&mut stream, Duration::from_secs(2), MAX_HTTP_HEAD_BYTES).unwrap();
+                let req_len = head.content_length.unwrap_or(0);
+                let mut drained = leftover.len();
+                let mut req_buf = [0u8; 4096];
+                while drained < req_len {
+                    match stream.read(&mut req_buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => drained += n,
+                    }
+                }
+                let head_bytes = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(head_bytes);
+                if idx == 0 {
+                    // Valid first delta followed by an oversized delta (> MAX_STREAM_DELTA_BYTES) and a deceptive "stop".
+                    let big = "A".repeat(MAX_STREAM_DELTA_BYTES + 1);
+                    let c1 = r#"data: {"choices":[{"delta":{"content":"hello"},"finish_reason":null}]}"#;
+                    let c2 = format!(r#"data: {{"choices":[{{"delta":{{"content":"{big}"}},"finish_reason":null}}]}}"#);
+                    let c3 = r#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#;
+                    let body = format!("{c1}\n\n{c2}\n\n{c3}\n\ndata: [DONE]\n\n");
+                    let _ = stream.write_all(body.as_bytes());
+                } else {
+                    // First delta itself exceeds limit -> receipt == 0, Revoked + truncated.
+                    let big = "B".repeat(MAX_STREAM_DELTA_BYTES + 1);
+                    let c1 = format!(r#"data: {{"choices":[{{"delta":{{"content":"{big}"}},"finish_reason":"stop"}}]}}"#);
+                    let body = format!("{c1}\n\ndata: [DONE]\n\n");
+                    let _ = stream.write_all(body.as_bytes());
+                }
+                let _ = stream.flush();
+                let _ = stream.shutdown(Shutdown::Write);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut eof_buf = [0u8; 256];
+                while matches!(stream.read(&mut eof_buf), Ok(n) if n > 0) {}
+            }
+        });
+
+        let clip = Arc::new(MockClipboard::default());
+        let controller = controller_with_clipboard(clip);
+        let epoch = controller.attach_mock_worker(worker_addr, worker_key, &snap_id, &sha);
+
+        // Case 1: Truncation after non-empty delta forces length / wire_cut and truncated=true, completed=false.
+        let sink1 = VecChatSink::new();
+        let outcome1 = controller
+            .chat_send_with_sink(epoch, &snap_id, "hi", 1, &sink1)
+            .unwrap();
+        assert!(outcome1.truncated);
+        assert!(!outcome1.completed);
+        let events1 = sink1.take();
+        assert!(events1.iter().any(|ev| matches!(
+            ev,
+            ChatStreamEvent::Snapshot {
+                view: StreamView { kind: Some("length"), .. },
+                ui_state: "receiving",
+                ..
+            }
+        )));
+        assert!(events1.iter().any(|ev| matches!(
+            ev,
+            ChatStreamEvent::Snapshot {
+                view: StreamView { kind: Some("end"), .. },
+                ui_state: "wire_cut",
+                ..
+            }
+        )));
+        assert!(events1.iter().any(|ev| matches!(
+            ev,
+            ChatStreamEvent::Owner { reason: "length", .. }
+        )));
+
+        // Case 2: First delta exceeds limit -> Revoked and truncated=true, completed=false.
+        let sink2 = VecChatSink::new();
+        let outcome2 = controller
+            .chat_send_with_sink(epoch, &snap_id, "hi", 2, &sink2)
+            .unwrap();
+        assert!(outcome2.truncated);
+        assert!(!outcome2.completed);
+        assert!(matches!(sink2.take().last(), Some(ChatStreamEvent::Revoked { .. })));
+
+        handle.join().unwrap();
     }
 }

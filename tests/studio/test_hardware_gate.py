@@ -69,11 +69,16 @@ def test_direct_first_post(monkeypatch, host, status, fallback):
 
 
 def test_diagnose_hardware_gate_without_workspace(capsys):
-    assert main(["diagnose", "--hardware-gate", "--json"]) == 0
+    assert main(["diagnose", "--hardware-gate", "--json"]) == 1
     result = json.loads(capsys.readouterr().out)
     assert result["schema"] == "dataforge.diagnose.hardware_gate.v1"
     assert result["memory"] == {"memory_status": "unknown", "pss_mb": None, "rss_mb": None}
     assert result["probe"]["first_post_ok"] is None
+    assert result["passed"] is False
+    assert result["reason"] == "no_target_supplied"
+    direct = hw.run_hardware_gate()
+    assert direct["passed"] is False
+    assert direct["reason"] == "no_target_supplied"
     assert main(["diagnose", "--hardware-gate", "--endpoint", "http://192.0.2.1", "--json"]) == 1
     assert "loopback" in json.loads(capsys.readouterr().out)["error"]
 

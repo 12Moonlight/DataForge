@@ -1551,3 +1551,80 @@ fn secrets_and_ssh_cli_shortcuts_enforce_no_argv_secrets() {
         _ => panic!("expected studio.ssh.probe Rpc"),
     }
 }
+
+#[test]
+fn sidecar_cli_passthrough_and_local_serve_status_dispatch_cleanly() {
+    let mut opts = CliGlobalOpts::default();
+    opts.json_output = true;
+    opts.workspace = Some("/tmp/ws-behavior".to_owned());
+
+    match build_command_dispatch("behavior", &["list".into()], &opts).unwrap() {
+        DispatchPlan::SidecarCli { args } => {
+            assert_eq!(
+                args,
+                vec!["behavior", "list", "--workspace", "/tmp/ws-behavior", "--json"]
+            );
+        }
+        other => panic!("expected SidecarCli for behavior, got {other:?}"),
+    }
+
+    for (cmd, args_in, expected) in [
+        (
+            "bench",
+            vec!["prompts.json".to_owned(), "--model".to_owned(), "df-1".to_owned()],
+            vec!["bench", "prompts.json", "--model", "df-1", "--json"],
+        ),
+        (
+            "verify-bundle",
+            vec!["bundle".to_owned(), "manifest.json".to_owned()],
+            vec!["verify-bundle", "bundle", "manifest.json", "--json"],
+        ),
+        (
+            "sandbox",
+            vec!["check".to_owned(), "--policy".to_owned(), "p.json".to_owned()],
+            vec!["sandbox", "check", "--policy", "p.json", "--json"],
+        ),
+        (
+            "diagnose",
+            vec!["--hardware-gate".to_owned()],
+            vec!["diagnose", "--hardware-gate", "--workspace", "/tmp/ws-behavior", "--json"],
+        ),
+    ] {
+        match build_command_dispatch(cmd, &args_in, &opts).unwrap() {
+            DispatchPlan::SidecarCli { args } => assert_eq!(args, expected),
+            other => panic!("expected SidecarCli for {cmd}, got {other:?}"),
+        }
+    }
+
+    // Without --hardware-gate, `diagnose` falls back to diag RPC dispatch.
+    match build_command_dispatch("diagnose", &["status".into()], &opts).unwrap() {
+        DispatchPlan::Rpc { method, .. } => assert_eq!(method, "diagnostics.status"),
+        other => panic!("expected diagnostics.status Rpc, got {other:?}"),
+    }
+
+    // `local-serve status` dispatches cleanly without editing local_serve_owner.rs.
+    assert!(matches!(
+        build_command_dispatch("local-serve", &["status".into()], &opts).unwrap(),
+        DispatchPlan::LocalServeStatus
+    ));
+    assert!(matches!(
+        build_command_dispatch("local-serve", &[], &opts).unwrap(),
+        DispatchPlan::LocalServeStatus
+    ));
+    assert!(build_command_dispatch("local-serve", &["bogus".into()], &opts).is_err());
+
+    let offline = crate::local_serve_bridge::offline_status_json(false);
+    assert_eq!(offline["desktopRunning"], false);
+    assert_eq!(offline["loaded"], false);
+    assert_eq!(offline["httpServing"], false);
+
+    let target = crate::cli_sidecar_passthrough::SidecarCliTarget::Binary(PathBuf::from(
+        "/opt/dataforge/dataforge-sidecar",
+    ));
+    let cmd = crate::cli_sidecar_passthrough::build_sidecar_cli_command(
+        &target,
+        &["behavior".into(), "list".into()],
+    );
+    let argv: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(argv, vec!["--cli", "behavior", "list"]);
+}

@@ -641,6 +641,9 @@ def _urllib_transport(
         raise StudioError("DF099", f"Colab network error: {type(err.reason).__name__}") from None
 
 
+_urllib_transport.supports_runtime_listing = True
+
+
 def _parse_content_range(header_value: str | None) -> tuple[int, int, int | None] | None:
     """Parse HTTP ``Content-Range: bytes <start>-<end>/<total|*>`` header."""
     if not isinstance(header_value, str) or not header_value.strip():
@@ -1237,6 +1240,7 @@ class ColabApiClient:
         transport: HttpTransport | None = None,
         ws_executor: WsExecutor | None = None,
         api_base: str = COLAB_API_BASE,
+        verify_runtime_release: bool | None = None,
     ) -> None:
         if not access_token.strip():
             raise StudioError("DF618", "ColabApiClient requires a non-empty access_token")
@@ -1244,6 +1248,11 @@ class ColabApiClient:
         self._transport = transport or _urllib_transport
         self._ws_executor = ws_executor
         self._is_default_transport = transport is None
+        # Legacy injected transports may implement DELETE but not the account-wide GET.
+        self.verify_runtime_release = (
+            getattr(self._transport, "supports_runtime_listing", False)
+            if verify_runtime_release is None else verify_runtime_release
+        )
         self._api_base = api_base.rstrip("/")
 
     def _request_json(

@@ -8,7 +8,8 @@ import { clearStudioDrafts, loadEvalDraft, loadStudioDraft } from "./studioDraft
 import { notifyAgentPageSubscribers, resetWorkbenchBus } from "./workbenchBus";
 import { LanguageProvider, useI18n } from "./i18n";
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+const { invokeMock, listenMock } = vi.hoisted(() => ({ invokeMock: vi.fn(), listenMock: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: listenMock }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 describe("DataForge v2 Studio & Eval Lab pages", () => {
@@ -198,14 +199,105 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     expect(container.querySelector(".ft-pro-drawer")).not.toBeInTheDocument();
   });
 
+  it("migrates the retired Impact tab without losing other Eval drafts", () => {
+    window.sessionStorage.setItem("dataforge.desktop.evalDraft.v1:__default__", JSON.stringify({
+      activeCell: "impact", collapsedCells: ["impact", "steering"], prompt: "Keep this",
+    }));
+    expect(loadEvalDraft("__default__")).toEqual({
+      activeCell: "adapters", collapsedCells: ["steering"], prompt: "Keep this",
+    });
+  });
+
+  it.each([ModelStudioPage, EvalLabPage])("refreshes the full overview on native run events and cleans up in %s", async Page => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    const dispose = vi.fn();
+    listenMock.mockReset().mockResolvedValue(dispose);
+    try {
+      const view = render(<Page ready />);
+      await waitFor(() => expect(listenMock).toHaveBeenCalledWith("dataforge:studio-runs-changed", expect.any(Function)));
+      const refresh = listenMock.mock.calls.find(([name]) => name === "dataforge:studio-runs-changed")![1];
+      invokeMock.mockClear();
+      await act(async () => { refresh(); });
+      expect(invokeMock.mock.calls.some(([name]) => name === "studio_overview")).toBe(true);
+      view.unmount();
+      expect(dispose).toHaveBeenCalledOnce();
+      invokeMock.mockClear();
+      refresh();
+      fireEvent.focus(window);
+      expect(invokeMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("syncs CLI settings on focus without overwriting unrelated local edits", async () => {
+    const original = invokeMock.getMockImplementation()!;
+    const overview = await original("studio_overview");
+    let colab = overview.colab;
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "studio_local_probe") return { accelerator: "cpu", tier_recommendations: [] };
+      return command === "studio_overview" ? { ...overview, colab } : original(command);
+    });
+    render(<ModelStudioPage ready />);
+    await screen.findByRole("option", { name: "Demo DS (4)" });
+    colab = { ...colab, execution_mode: "local", local_python: "/cli/python", local_device: "cpu" };
+    fireEvent.focus(window);
+    fireEvent.click(await screen.findByRole("button", { name: "Probe Local Hardware" }));
+    const python = await screen.findByLabelText("Local Python executable (optional)");
+    expect(python).toHaveValue("/cli/python");
+    fireEvent.change(python, { target: { value: "/draft/python" } });
+    colab = { ...colab, local_device: "mps" };
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.getByLabelText("Local accelerator")).toHaveValue("mps"));
+    expect(python).toHaveValue("/draft/python");
+
+    colab = { ...colab, execution_mode: "colab_api", active_runtime: { active: true, spec_id: "gpu_t4" } };
+    fireEvent.focus(window);
+    await waitFor(() => expect(loadStudioDraft("__default__")).toMatchObject({
+      gpuPowerOn: true, preferredGpuTarget: "colab:gpu_t4",
+    }));
+    colab = { ...colab, active_runtime: undefined };
+    fireEvent.focus(window);
+    await waitFor(() => expect(loadStudioDraft("__default__")).toMatchObject({
+      gpuPowerOn: false, preferredGpuTarget: "",
+    }));
+  });
+
+  it("polls Eval after focus reveals a running job and stops after the adapter arrives", async () => {
+    const original = invokeMock.getMockImplementation()!;
+    const overview = await original("studio_overview");
+    const run = { run_id: "cli-training", kind: "finetune", base_model: "demo", artifacts: {}, status: "running_training" };
+    let calls = 0;
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command !== "studio_overview") return original(command);
+      if (++calls === 1) return overview;
+      return { ...overview, runs: [calls === 2 ? run : {
+        ...run, status: "completed", artifacts: { adapter_zip_path: "/cli/adapter.zip" },
+      }] };
+    });
+    vi.useFakeTimers();
+    try {
+      render(<EvalLabPage ready />);
+      await act(async () => {});
+      await act(async () => { fireEvent.focus(window); });
+      expect(calls).toBe(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(screen.getByText("/cli/adapter.zip")).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+      expect(calls).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("opens the Rubrics tab and preserves rules and samples when switching tabs", async () => {
     render(<LanguageProvider><EvalLabPage ready /></LanguageProvider>);
 
-    expect(screen.getByRole("tab", { name: "[1] Adapters" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Adapter Eval" })).toHaveAttribute("aria-selected", "true");
     expect(invokeMock).not.toHaveBeenCalledWith("studio_eval_results_list", { limit: 20 });
-    const rubrics = screen.getByRole("tab", { name: "[5] Rubrics" });
+    const rubrics = screen.getByRole("tab", { name: "Rubric Scoring" });
     fireEvent.click(rubrics);
-    const cell = screen.getByRole("region", { name: "[5] Rubrics" });
+    const cell = screen.getByRole("region", { name: "Rubric Scoring" });
     expect(await within(cell).findByRole("heading", { name: "Rubric & Adapter Eval" })).toBeVisible();
     expect(screen.getByText("No Studio runs are available.")).toBeVisible();
     expect(await screen.findByText("No saved evaluations.")).toBeVisible();
@@ -213,7 +305,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     const samples = '{"prompt":"Example","output":"ok"}';
     fireEvent.change(sampleEditor, { target: { value: samples } });
     fireEvent.change(screen.getByLabelText("Rule ID"), { target: { value: "my-rubric" } });
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Adapters" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Adapter Eval" }));
     expect(sampleEditor).not.toBeVisible();
     fireEvent.click(rubrics);
     expect(sampleEditor).toBeVisible();
@@ -235,7 +327,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       return original(command);
     });
     render(<EvalLabPage ready />);
-    fireEvent.click(screen.getByRole("tab", { name: "[5] Rubrics" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Rubric Scoring" }));
     await screen.findByText("No saved evaluations.");
 
     await act(async () => notifyAgentPageSubscribers({
@@ -255,7 +347,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       eval_id: "new", overall_score: 88, pass_rate: 1, passed_count: 1, sample_count: 1, samples: [],
     } : original(command));
     render(<EvalLabPage ready />);
-    fireEvent.click(screen.getByRole("tab", { name: "[5] Rubrics" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Rubric Scoring" }));
     fireEvent.click(screen.getByRole("button", { name: "Load Sample Template" }));
     const samples = screen.getByLabelText<HTMLTextAreaElement>("Samples (JSON or JSON Lines)");
     const input = samples.value;
@@ -444,7 +536,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
 
       const evalPage = render(<EvalLabPage ready />);
       await act(async () => {});
-      fireEvent.click(screen.getByRole("tab", { name: "[3] Steering A/B" }));
+      fireEvent.click(screen.getByRole("tab", { name: "A/B Compare" }));
       fireEvent.change(screen.getByPlaceholderText(/Enter a prompt to test Base vs Steered/), { target: { value: "Latest prompt" } });
       expect(loadEvalDraft("__default__").prompt).toBe("Latest prompt");
       expect(window.sessionStorage.getItem("dataforge.desktop.evalDraft.v1:__default__")).toBeNull();
@@ -533,7 +625,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         <EvalLabPage ready={true} />
       </LanguageProvider>,
     );
-    fireEvent.click(await screen.findByRole("tab", { name: "[3] Steering A/B" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "A/B Compare" }));
     const textarea = await screen.findByPlaceholderText("Enter a prompt to test Base vs Steered behavior…");
     fireEvent.change(screen.getByLabelText(/Steering strength α/), { target: { value: "20" } });
     fireEvent.change(textarea, { target: { value: "Explain LoRA" } });
@@ -1220,7 +1312,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       </LanguageProvider>,
     );
 
-    fireEvent.click(await screen.findByRole("tab", { name: "[3] Steering A/B" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "A/B Compare" }));
     expect(await screen.findByRole("img", { name: "Magnitude Waveform (64 buckets)" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Vector Value Histogram" })).toBeInTheDocument();
     expect(screen.getByText("Raw diff norm")).toBeInTheDocument();
@@ -1666,7 +1758,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "[4] Export" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Model Export" }));
     fireEvent.change(screen.getByLabelText("Steering vector to bake (optional)"), { target: { value: "vec-2" } });
     fireEvent.change(screen.getByLabelText("Output model slug (optional)"), { target: { value: "qwen3-vi" } });
     fireEvent.click(screen.getByRole("button", { name: "Export Standalone Model" }));
@@ -1836,7 +1928,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         <EvalLabPage ready={true} />
       </LanguageProvider>,
     );
-    fireEvent.click(await screen.findByRole("tab", { name: "[2] Weight Surgery" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Weight Surgery" }));
     const ckptInput = await screen.findByLabelText("Local HF checkpoint folder or .safetensors path");
     fireEvent.change(ckptInput, { target: { value: "/tmp/models/qwen32b" } });
     fireEvent.change(screen.getByLabelText("Target layer indices (optional, comma-separated)"), {
@@ -2043,10 +2135,10 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     );
 
     expect(await screen.findByText("Trained LoRA Adapters (Colab Unsloth)")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "[1] Adapters" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Adapter Eval" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByText("Streaming 30B+ Checkpoint Weight Surgery (O(1) RAM)")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "[2] Weight Surgery" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Weight Surgery" }));
     expect(screen.queryByText("Trained LoRA Adapters (Colab Unsloth)")).not.toBeInTheDocument();
     expect(screen.getByText("Streaming 30B+ Checkpoint Weight Surgery (O(1) RAM)")).toBeInTheDocument();
 
@@ -2200,7 +2292,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       </LanguageProvider>,
     );
 
-    fireEvent.click(await screen.findByRole("tab", { name: "[3] Steering A/B" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "A/B Compare" }));
     const promptInput = await screen.findByPlaceholderText(
       "Enter a prompt to test Base vs Steered behavior…",
     );
@@ -2813,7 +2905,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         <EvalLabPage ready />
       </LanguageProvider>,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "[4] Export" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Model Export" }));
     const pushPanel = await screen.findByTestId("hf-hub-push");
     expect(pushPanel).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Artifact kind"), {
@@ -2963,7 +3055,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         <EvalLabPage ready />
       </LanguageProvider>,
     );
-    fireEvent.click(await screen.findByRole("tab", { name: "[4] Export" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Model Export" }));
     const formatSelect = await screen.findByLabelText("Target export format");
     expect(formatSelect).toContainHTML("mlx_4bit");
     expect(formatSelect).toContainHTML("mlx_8bit");

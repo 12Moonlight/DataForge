@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
 from ..impact import MAX_SAMPLES
@@ -46,6 +46,7 @@ class BenchmarkSpec:
     endpoint: str | Callable[[dict], dict] = DEFAULT_ENDPOINT
     requested_runtime: RequestedRuntime | None = None
     baseline_engine_label: str | None = None
+    api_key: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if not isinstance(self.model_id, str) or not self.model_id.strip():
@@ -93,3 +94,10 @@ class BenchmarkSpec:
             and not self.baseline_engine_label.strip()
         ):
             raise ValueError("Missing baseline label")
+        if self.api_key is not None:
+            if not isinstance(self.api_key, str) or any(
+                ch in self.api_key for ch in ("\r", "\n", "\0")
+            ):
+                raise ValueError("Invalid api_key")
+            stripped = self.api_key.strip()
+            object.__setattr__(self, "api_key", stripped or None)

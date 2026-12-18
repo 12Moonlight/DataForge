@@ -188,7 +188,7 @@ describe("frontend medium regressions", () => {
     const { rerender } = render(<EvalLabPage ready workspace={{ state: "valid", displayName: "shared", workspaceId: "a" }} />);
     invokeMock.mockImplementation(async (command: string) => command === "studio_overview" ? overview("b") : {});
     rerender(<EvalLabPage ready workspace={{ state: "valid", displayName: "shared", workspaceId: "b" }} />);
-    fireEvent.click(screen.getByRole("tab", { name: /Steering/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Weight Surgery/ }));
     await screen.findAllByText(/trait-b/);
     await act(async () => old.resolve(overview("a")));
     expect(screen.queryByText(/trait-a/)).not.toBeInTheDocument();

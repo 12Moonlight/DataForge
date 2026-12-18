@@ -24,5 +24,5 @@
 
 - [ ] Default core & desktop sidecar remain pure Python stdlib (no heavy ML dependencies bundled into sidecar builds).
 - [ ] Cross-platform path handling (`pathlib.Path`), file locking, and pipe/subprocess behavior preserved.
-- [ ] Documentation (`README.md`, `README.vi.md`, `AGENTS.md`, `docs/`) updated if user-facing behavior changed.
+- [ ] Documentation (`README.md`, `README.vi.md`, `docs/`) updated if user-facing behavior changed.
 - [ ] No secrets, tokens, or test credentials included.

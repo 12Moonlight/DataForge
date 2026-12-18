@@ -10,6 +10,7 @@ import {
 import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   DesktopIpcError,
+  subscribeStudioRefresh,
   desktopIpc,
   type BackendStatus,
   type DroppedWeightsResult,
@@ -145,6 +146,7 @@ function ModelStudioContent({
   const [whisperDuration, setWhisperDuration] = useState("30000");
   const [hideTelemetryOutputs, setHideTelemetryOutputs] = useState(false);
   const colabInitRef = useRef(false);
+  const lastServerColabSnapshotRef = useRef<StudioOverview["colab"] | null>(null);
   const resourceRef = useRef<HTMLDivElement | null>(null);
 
   // Colab & Local Compute config
@@ -327,15 +329,31 @@ function ModelStudioContent({
             setOverview(ov);
             if (specRes) { setSpecs(specRes.specs); specsConfig.current = configKey; }
             if (pairRes) setPairs(pairRes.pairs);
-            if (!colabInitRef.current) {
-              colabInitRef.current = true;
-              setClientId(ov.colab.client_id);
-              setDefaultSpec(ov.colab.default_spec);
-              if (overviewRef.current || !executionModeEdited.current) setExecutionMode(ov.colab.execution_mode);
-              setAllowGpuFallback(Boolean(ov.colab.allow_gpu_fallback));
-              setLocalPython(ov.colab.local_python || "");
-              setLocalDevice(ov.colab.local_device ?? "auto");
-              setIdleTimeoutMinutes(ov.colab.idle_timeout_minutes ?? 30);
+            const previous = lastServerColabSnapshotRef.current;
+            const colab = ov.colab;
+            const reset = !colabInitRef.current || !previous;
+            colabInitRef.current = true;
+            lastServerColabSnapshotRef.current = colab;
+            // Keep unsaved edits when a background refresh reports the same field.
+            if (reset || previous.client_id !== colab.client_id) setClientId(colab.client_id);
+            if (reset || previous.default_spec !== colab.default_spec) setDefaultSpec(colab.default_spec);
+            if ((reset || previous.execution_mode !== colab.execution_mode) && (previous || !executionModeEdited.current)) {
+              setExecutionMode(colab.execution_mode);
+            }
+            if (reset || previous.allow_gpu_fallback !== colab.allow_gpu_fallback) setAllowGpuFallback(Boolean(colab.allow_gpu_fallback));
+            if (reset || previous.local_python !== colab.local_python) setLocalPython(colab.local_python || "");
+            if (reset || previous.local_device !== colab.local_device) setLocalDevice(colab.local_device ?? "auto");
+            if (reset || previous.idle_timeout_minutes !== colab.idle_timeout_minutes) setIdleTimeoutMinutes(colab.idle_timeout_minutes ?? 30);
+            const runtime = colab.active_runtime;
+            const priorRuntime = previous?.active_runtime;
+            if (runtime?.active && (!priorRuntime?.active || runtime.spec_id !== priorRuntime.spec_id)) {
+              setGpuPowerOn(true);
+              setPreferredGpuTarget(`colab:${runtime.spec_id || colab.default_spec}`);
+            } else if (priorRuntime?.active && !runtime?.active && !gpuPowerChangingRef.current) {
+              setGpuPowerOn(false);
+              setPreferredGpuTarget("");
+            }
+            if (reset || JSON.stringify(previous.ssh_host) !== JSON.stringify(colab.ssh_host)) {
               const ssh = ov.colab.ssh_host;
               setSshHostId(ssh?.host_id || "default");
               setSshHostname(ssh?.hostname || "");
@@ -489,24 +507,10 @@ function ModelStudioContent({
   }, [pendingGpuAction, onConsumePendingGpuAction]);
 
   useEffect(() => {
-    if (!ready || !canListenTauriEvents()) return;
-    let active = true;
-    let unlisten: (() => void) | undefined;
-    void import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen("dataforge:studio-runs-changed", () => {
-          if (active) void refreshAll(false, true).catch(() => undefined);
-        }),
-      )
-      .then((dispose) => {
-        if (active) unlisten = dispose;
-        else dispose();
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-      unlisten?.();
-    };
+    if (!ready) return;
+    return subscribeStudioRefresh(() => {
+      void refreshAll(false, false).catch(() => undefined);
+    }, canListenTauriEvents());
   }, [ready, refreshAll]);
 
   async function cancelActiveRun(runId: string) {

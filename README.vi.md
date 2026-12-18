@@ -9,16 +9,13 @@
 
 **DataForge** giúp bạn chuẩn bị dữ liệu, tinh chỉnh mô hình trên máy cá nhân và kiểm tra kết quả trước khi xuất sang GGUF hoặc Hugging Face.
 
-### Có gì mới ở bản `v1.2.0` (Mới nhất)
+### Có gì mới ở bản `v1.3.0` (Mới nhất)
 
-> Phát triển tiếp trên nền `v1.1.x` Local GGUF Serving & Forge Impact — bổ sung **Behavior Lab (`dforge behavior`), Benchmark xác định (`dforge bench`), Offline Trust Root (`dforge verify-bundle`) và Agent Tool Sandbox (`dforge sandbox`)**:
+- **ViewTuning** hướng dẫn bạn chọn mục tiêu, chỉnh trọng số và kiểm tra xem mô hình có làm kém đi ở tác vụ khác hay không. Weight Surgery hỗ trợ phép chiếu kép, hợp nhất LoRA theo phổ và bảo toàn lượng tử hóa.
+- **Forge Impact** có màn hình riêng. Bạn có thể kéo để sắp xếp các tab và bấm vào số phiên bản ở góc dưới bên phải để kiểm tra cập nhật.
+- **Pillar A** so sánh bảy cấu hình trên hai tác vụ dịch thuật và tạo SQL. Xem [bảng điểm và cách đọc](CHANGELOG.md#pillar-a-multi-task-benchmark).
 
-- **Behavior Lab (`DF-033..037`):** Ghi nhận lỗi thực tế hoặc nhập log hội thoại ngoài đã ẩn thông tin nhạy cảm, chạy thử lại cấu hình prompt/temperature/top-p bằng Eval Lab trước khi huấn luyện, và xuất bộ dữ liệu SFT/preference chống rò rỉ tập kiểm tra (`dforge behavior`; kèm module giao diện EN/VI `BehaviorLabPanel.tsx`).
-- **Offline Trust Root & Benchmark xác định (`DF-082`, `DF-043`):** Xác thực gói ngoại tuyến thuần thư viện chuẩn (`dforge verify-bundle`), đo riêng lượt lạnh/ấm kèm p95 và ghi nhận cấu hình thực chạy `DF-077` vào `Forge Impact` (`dforge bench`), không ngụy tạo thông số GPU/VRAM khi chưa đo thật.
-- **Chống gian lận & Telemetry trung thực (`DF-077`, `DF-078`):** Bổ sung cờ `within_aa_noise_band`, `aa_calibrated`, `prefill_vs_decode_split`, `best_of_n_flagged`, thẻ sao chép nhanh đa client OpenAI-compatible, banner hướng dẫn nhanh tiếng Việt và `dforge diagnose --hardware-gate`.
-- **Agent Tool Sandbox tùy chọn (`DF-032`):** Chính sách mặc định từ chối theo từng công cụ, tách token `chat_only` và `tool_enabled`, cách ly tiến trình con bằng sandbox thật của hệ điều hành (Seatbelt, Landlock, AppContainer) kèm nhật ký đã ẩn thông tin nhạy cảm (`dforge sandbox check|run`).
-
-Xem [CHANGELOG.md](CHANGELOG.md) để theo dõi chi tiết và trang [GitHub Releases (`v1.2.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.2.0) để tải bộ cài cho macOS, Windows và Linux.
+Xem [CHANGELOG.md](CHANGELOG.md) để theo dõi chi tiết và trang [GitHub Releases (`v1.3.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.3.0) để tải bộ cài cho macOS, Windows và Linux.
 
 ### Forge Impact · Mô hình trả lời đúng nhiều hơn, sao vẫn bị chặn?
 
@@ -26,7 +23,7 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 
 [Đọc báo cáo ngay trên GitHub](docs/CASE_STUDIES.md#sample) · [Tải HTML để mở ngoại tuyến](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/docs/assets/forge-impact.html) · [Chạy ví dụ](examples/case_studies/README.md)
 
-[Bản phát hành](https://github.com/rikkurea-boop/DataForge/releases) · [Lộ trình (`ROADMAP.md`)](docs/ROADMAP.md) · [Hướng dẫn MCP](docs/mcp.md) · [Thảo luận (`Discussions`)](https://github.com/rikkurea-boop/DataForge/discussions) · [Ổn định & Hợp đồng](docs/STABILITY.md) · [Ma trận hỗ trợ](docs/SUPPORT_MATRIX.md) · [Hướng dẫn build Desktop](docs/DESKTOP_RELEASE.md) · [Hướng dẫn cho AI Agent](AGENTS.md)
+[Bản phát hành](https://github.com/rikkurea-boop/DataForge/releases) · [Lộ trình (`ROADMAP.md`)](docs/ROADMAP.md) · [Hướng dẫn MCP](docs/mcp.md) · [Thảo luận (`Discussions`)](https://github.com/rikkurea-boop/DataForge/discussions) · [Ổn định & Hợp đồng](docs/STABILITY.md) · [Ma trận hỗ trợ](docs/SUPPORT_MATRIX.md) · [Hướng dẫn build Desktop](docs/DESKTOP_RELEASE.md)
 
 <p align="center">
   <picture>
@@ -49,7 +46,7 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 
 ## Tính năng chính
 
-Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.2.x` (bản hiện tại: `1.2.0`). Các giao diện CLI, Live IPC, MCP và schema `.v1` được khóa theo chính sách SemVer tại [`docs/STABILITY.md`](docs/STABILITY.md).
+Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.3.x` (bản hiện tại: `1.3.0`). Các giao diện CLI, Live IPC, MCP và schema `.v1` được khóa theo chính sách SemVer tại [`docs/STABILITY.md`](docs/STABILITY.md).
 
 | Mức | Phạm vi | Cách sử dụng |
 | --- | --- | --- |
@@ -78,7 +75,7 @@ Các framework lớn từ cộng đồng đã làm rất tốt bài toán huấn
 | **Kích thước & Cài đặt Desktop** | Cây phụ thuộc PyTorch / CUDA / Gradio nặng | Mở từng tab trình duyệt, dễ trôi trạng thái cell | App nhẹ nhưng không train/curate | **App Tauri bản địa ~20 MB** (sidecar chỉ stdlib); thư viện ML nặng nằm tách biệt ở venv ngoài hoặc Colab |
 | **Steering & Sửa trọng số O(1)-RAM** | Tập trung LoRA / SFT / alignment | Hook PyTorch thủ công; dễ tràn RAM khi sửa model | Chỉ chạy model đã quantize | **Steering đối lập trực quan**, abliteration đa tầng & **chỉnh sửa `.safetensors` theo luồng 32 MiB giữ RAM phẳng** |
 | **Chuyển đổi Local + Colab** | Chủ yếu chạy server/YAML cố định | Chỉ chạy trên cloud notebook (copy/paste thủ công) | Chỉ chạy cục bộ | **Một workspace duy nhất** chuyển mượt giữa Apple Silicon MPS / CUDA / CPU và **Colab cá nhân** (OAuth hoặc `.ipynb`) |
-| **Cho AI Agent tự vận hành** | WebUI hoặc YAML phức tạp dễ bấm nhầm | Khó điều khiển ổn định qua notebook UI | Hướng GUI thủ công | **Kèm sẵn [`AGENTS.md`](AGENTS.md)** và CLI `--json` / RPC rõ ràng để AI agent thao tác đáng tin cậy |
+| **Cho AI Agent tự vận hành** | WebUI hoặc YAML phức tạp dễ bấm nhầm | Khó điều khiển ổn định qua notebook UI | Hướng GUI thủ công | **Kèm sẵn `dforge -c agent-brief`** và CLI `--json` / RPC rõ ràng để AI agent thao tác đáng tin cậy |
 
 ---
 
@@ -86,15 +83,15 @@ Các framework lớn từ cộng đồng đã làm rất tốt bài toán huấn
 
 ### Ứng dụng Desktop (macOS, Windows & Linux)
 
-Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v1.2.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.2.0) (hoặc tự build từ mã nguồn):
+Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v1.3.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.3.0) (hoặc tự build từ mã nguồn):
 
 | Nền tảng | Kiến trúc | Bộ cài / Tải trực tiếp | Lưu ý lần chạy đầu |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.2.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_1.2.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_x64-setup.exe) · [`DataForge_1.2.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_1.2.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_amd64.deb) · [`DataForge_1.2.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/DataForge_1.2.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.2.0_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.3.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.3.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_x64-setup.exe) · [`DataForge_1.3.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.3.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_amd64.deb) · [`DataForge_1.3.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.3.0_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
 
-Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.2.0/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
+Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
 
 ### CLI & Gói Python (`dataforge-workbench`)
 
@@ -202,7 +199,6 @@ npm run build:release
 ## Tài liệu & Giấy phép
 
 - [Bộ dữ liệu mẫu chạy thử (`examples/`)](examples/README.md) — Tệp văn bản, SFT JSONL và cặp steering mẫu
-- [Hướng dẫn vận hành cho AI Agent (`AGENTS.md`)](AGENTS.md) — Chỉ dẫn từng tab trên Desktop, lệnh CLI `--json`, API `StudioService` và xử lý mã lỗi
 - [Hướng dẫn máy chủ MCP (`docs/mcp.md`)](docs/mcp.md) — Kết nối Claude Desktop, Cursor, Antigravity, VS Code hoặc Codex qua `dforge mcp`
 - [Chính sách ổn định & Khóa hợp đồng SemVer (`docs/STABILITY.md`)](docs/STABILITY.md)
 - [Ma trận hỗ trợ phần cứng & hệ điều hành (`docs/SUPPORT_MATRIX.md`)](docs/SUPPORT_MATRIX.md)

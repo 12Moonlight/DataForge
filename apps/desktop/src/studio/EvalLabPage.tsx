@@ -1,6 +1,7 @@
-import { Fragment, Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, Fragment, Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   desktopIpc,
+  subscribeStudioRefresh,
   type StudioAdapterComparison,
   type StudioBakeMode,
   type StudioComparison,
@@ -12,10 +13,12 @@ import {
   type StudioStreamSurgeryMode,
   type StudioVector,
 } from "../desktopIpc";
+import { isActiveStudioStatus } from "../runStatus";
+import { canListenTauriEvents } from "./studioHelpers";
 import { InfoPopover } from "../ContextHelp";
-import { impactStrings } from "../impactStrings";
 import { useI18n } from "../i18n";
 import {
+  evalCellIds,
   flushEvalDraft,
   loadEvalDraft,
   saveEvalDraft,
@@ -28,6 +31,7 @@ import {
   subscribeRefreshScopes,
 } from "../workbenchBus";
 import type { StudioPageProps } from "../StudioPages";
+import { usePendingBehaviorFlag } from "../behaviorFlagStore";
 import {
   ColabCell,
   NotebookToolbar,
@@ -37,11 +41,20 @@ import {
 } from "./NotebookWidgets";
 import { isSeq2SeqModelName } from "./modelStudioConstants";
 
+const BehaviorLabWorkspace = /* @__PURE__ */ lazy(() => import("../BehaviorLabWorkspace").then((m) => ({ default: m.BehaviorLabWorkspace })));
 const EvalLabV4Panel = /* @__PURE__ */ lazy(() => import("../EvalLabV4Panel").then((m) => ({ default: m.EvalLabV4Panel })));
-const ForgeImpactPanel = /* @__PURE__ */ lazy(() => import("../ForgeImpactPanel").then((m) => ({ default: m.ForgeImpactPanel })));
 const HuggingFaceHubPushPanel = /* @__PURE__ */ lazy(() => import("../HuggingFaceHubPanel").then((m) => ({ default: m.HuggingFaceHubPushPanel })));
 const VectorInspectorSection = /* @__PURE__ */ lazy(() => import("../WeightVectorInspector").then((m) => ({ default: m.VectorInspectorSection })));
 const WeightInspectorSection = /* @__PURE__ */ lazy(() => import("../WeightVectorInspector").then((m) => ({ default: m.WeightInspectorSection })));
+
+function EvalFormCell({ children, footer, ...cell }: ComponentProps<typeof ColabCell> & { footer?: ReactNode }) {
+  return (
+    <ColabCell {...cell}>
+      <div className="ft-card">{children}</div>
+      {footer}
+    </ColabCell>
+  );
+}
 
 function DiffText({ segments }: { segments: DiffSegment[] }) {
   return (
@@ -80,8 +93,7 @@ function EvalLabContent({
   onChooseWorkspace,
   onInitializeWorkspace,
 }: StudioPageProps) {
-  const { language, t } = useI18n();
-  const impactCopy = impactStrings(language);
+  const { t } = useI18n();
   const tRef = useRef(t);
   tRef.current = t;
   const draftWsKey = workspace?.workspaceId || "__default__";
@@ -129,18 +141,23 @@ function EvalLabContent({
   useEffect(() => { setConfirmedStreamTarget(null); }, [streamTarget, ready]);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const pendingBehaviorFlag = usePendingBehaviorFlag();
   const [activeCell, setActiveCell] = useState<EvalCellTab>(() => {
+    if (pendingBehaviorFlag || readQueryParamFromHash("tab") === "behavior") return "behavior";
     if (readQueryParamFromHash("vector") && !readQueryParamFromHash("run")) return "steering";
     return initialDraft.activeCell ?? "adapters";
   });
+  const showBehavior = activeCell === "all" || activeCell === "behavior";
+  const [behaviorOpened, setBehaviorOpened] = useState(showBehavior);
+  const behaviorTabId = useId();
+  useEffect(() => {
+    if (showBehavior) setBehaviorOpened(true);
+  }, [showBehavior]);
+  useEffect(() => {
+    if (pendingBehaviorFlag) setActiveCell("behavior");
+  }, [pendingBehaviorFlag]);
   const showRubrics = activeCell === "all" || activeCell === "rubrics";
   const [rubricsOpened, setRubricsOpened] = useState(showRubrics);
-  const showImpact = activeCell === "all" || activeCell === "impact";
-  const [impactOpened, setImpactOpened] = useState(showImpact);
-  const impactTabId = useId();
-  useEffect(() => {
-    if (showImpact) setImpactOpened(true);
-  }, [showImpact]);
   const [evalHistoryNonce, setEvalHistoryNonce] = useState(0);
   const [clearNonce, setClearNonce] = useState(0);
   const rubricsTabId = useId();
@@ -195,6 +212,7 @@ function EvalLabContent({
   ]);
   useEffect(() => () => flushEvalDraft(draftWsKey), [draftWsKey]);
 
+  const serverMode = useRef<StudioExecutionMode | null>(null);
   const refreshSequence = useRef(0);
   const refreshEvalOverview = useCallback(async (preserveError = false) => {
     if (!mounted.current) return;
@@ -207,7 +225,10 @@ function EvalLabContent({
       setStudioRuns(ov.runs);
       const ftRuns = ov.runs.filter((run) => run.kind === "finetune");
       setFinetuneRuns(ftRuns);
-      setExecutionMode(ov.colab.execution_mode);
+      if (serverMode.current !== ov.colab.execution_mode) {
+        serverMode.current = ov.colab.execution_mode;
+        setExecutionMode(ov.colab.execution_mode);
+      }
       const hashVector = readQueryParamFromHash("vector");
       setSelectedVectorId((prev) => {
         if (hashVector && ov.vectors.some((v) => v.vector_id === hashVector)) return hashVector;
@@ -242,8 +263,27 @@ function EvalLabContent({
   useEffect(() => {
     if (!ready) return;
     void refreshEvalOverview();
-    return () => { refreshSequence.current += 1; };
+    const unsubscribe = subscribeStudioRefresh(() => void refreshEvalOverview(true), canListenTauriEvents());
+    return () => {
+      unsubscribe();
+      refreshSequence.current += 1;
+    };
   }, [ready, refreshEvalOverview]);
+
+  const hasActiveRun = studioRuns.some(run => isActiveStudioStatus(run.status));
+  useEffect(() => {
+    if (!ready || !hasActiveRun) return;
+    let stopped = false;
+    const poll = async () => {
+      await refreshEvalOverview(true);
+      if (!stopped) timer = window.setTimeout(poll, 5000);
+    };
+    let timer = window.setTimeout(poll, 5000);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [ready, hasActiveRun, refreshEvalOverview]);
 
   useEffect(() => {
     if (!ready) return;
@@ -263,6 +303,9 @@ function EvalLabContent({
 
   useEffect(() => {
     const syncHashParams = () => {
+      if (readQueryParamFromHash("tab") === "behavior") {
+        setActiveCell("behavior");
+      }
       const hashRun = readQueryParamFromHash("run");
       if (hashRun) {
         setSelectedRunId(hashRun);
@@ -482,15 +525,14 @@ function EvalLabContent({
   }
 
   const evalTabs: { id: EvalCellTab; label: string; labelId?: string }[] = [
+    { id: "behavior", label: t("eval.cellBehavior"), labelId: behaviorTabId },
     { id: "adapters", label: t("eval.cellAdapters") },
     { id: "surgery", label: t("eval.cellSurgery") },
     { id: "steering", label: t("eval.cellSteering") },
     { id: "export", label: t("eval.cellExport") },
     { id: "rubrics", label: t("eval.cellRubrics"), labelId: rubricsTabId },
-    { id: "impact", label: impactCopy.tabLabel, labelId: impactTabId },
     { id: "all", label: t("studio.cellAll") },
   ];
-  const evalCellIds = ["adapters", "surgery", "steering", "export", "rubrics", "impact"];
   const allEvalCollapsed = evalCellIds.every((id) => collapsedCells.includes(id));
 
   function toggleEvalCell(id: string) {
@@ -498,7 +540,7 @@ function EvalLabContent({
   }
 
   function toggleCollapseAllEval() {
-    setCollapsedCells(allEvalCollapsed ? [] : evalCellIds);
+    setCollapsedCells(allEvalCollapsed ? [] : [...evalCellIds]);
   }
 
   function clearEvalOutputs() {
@@ -511,7 +553,7 @@ function EvalLabContent({
   }
 
   return (
-    <div className="studio-stack eval-lab">
+    <div className="ft-layout eval-lab">
       <NotebookToolbar
         tabs={evalTabs}
         active={activeCell}
@@ -526,9 +568,25 @@ function EvalLabContent({
         clearOutputsLabel={t("studio.clearOutputs")}
       />
       {errorMsg && <div className="action-error" role="alert">{errorMsg}</div>}
+      {(showBehavior || behaviorOpened) && <div hidden={!showBehavior}>
+        <ColabCell
+          index={0}
+          status={pendingBehaviorFlag ? "active" : "idle"}
+          ariaLabelledBy={behaviorTabId}
+          collapsed={collapsedCells.includes("behavior")}
+          onToggleCollapse={() => toggleEvalCell("behavior")}
+          collapseLabel={t("studio.cellCollapse")}
+          expandLabel={t("studio.cellExpand")}
+          collapsedTitle={t("eval.cellBehavior")}
+        >
+          <Suspense fallback={null}>
+            <BehaviorLabWorkspace workspace={workspace} clearNonce={clearNonce} />
+          </Suspense>
+        </ColabCell>
+      </div>}
       {(activeCell === "all" || activeCell === "adapters") && (
       <>
-      <ColabCell
+      <EvalFormCell
         index={1}
         status={adapterComparison ? "done" : selectableAdapters.length > 0 ? "active" : "idle"}
         ariaLabelledBy="eval-adapters-title"
@@ -541,7 +599,7 @@ function EvalLabContent({
         expandLabel={t("studio.cellExpand")}
         collapsedTitle={t("eval.adaptersTitle")}
       >
-        <h2 id="eval-adapters-title">{t("eval.adaptersTitle")}</h2>
+        <h2 className="ft-card-head" id="eval-adapters-title">{t("eval.adaptersTitle")}</h2>
         {downloadedAdapters.length === 0 ? (
           <p className="d5-subcopy">{t("eval.adaptersEmpty")}</p>
         ) : (
@@ -551,7 +609,7 @@ function EvalLabContent({
                 <li key={run.run_id} className="studio-run-item">
                   <div className="studio-run-meta">
                     <div>
-                      <code>{run.run_id}</code> · <strong>{run.base_model}</strong> · <span>{formatRunStatus(run.status, t)}</span>
+                      <code>{run.run_id}</code> · <strong>{run.base_model}</strong> · <span>{run.status === "interrupted" ? t("studio.runStatus.interrupted") : formatRunStatus(run.status, t)}</span>
                       {run.config_summary?.train_loss !== undefined && (
                         <span> · {t("studio.trainLossLabel")}: <strong>{String(run.config_summary.train_loss)}</strong></span>
                       )}
@@ -567,7 +625,7 @@ function EvalLabContent({
             </ul>
             {selectableAdapters.length > 0 && (
               <div className="studio-stack studio-adapter-compare">
-                <div className="studio-form-grid">
+                <div className="studio-form-grid ft-surface-box">
                   <label className="studio-field">
                     <span>{t("eval.adapterSelect")}</span>
                     <select
@@ -597,7 +655,7 @@ function EvalLabContent({
                     </select>
                   </label>
                 </div>
-                <label className="studio-field studio-span-full">
+                <label className="studio-field ft-surface-box">
                   <span>{t("eval.adapterPromptLabel")}</span>
                   <textarea
                     rows={adapterBatchMode ? 4 : 3}
@@ -731,21 +789,23 @@ function EvalLabContent({
             )}
           </>
         )}
-      </ColabCell>
+      </EvalFormCell>
       <Suspense fallback={null}>
         <WeightInspectorSection
           runs={finetuneRuns}
           selectedAdapterRunId={selectedRunId}
+          vectors={vectors}
+          onBakeBusy={setStreamingBusy}
           droppedWeightPath={droppedWeightPath}
           onOverviewChanged={refreshEvalOverview}
           onAdapterEdited={setSelectedRunId}
-          busy={busy}
+          busy={busy || streamingBusy}
         />
       </Suspense>
       </>
       )}
       {(activeCell === "all" || activeCell === "surgery") && (
-      <ColabCell
+      <EvalFormCell
         index={2}
         status={streamResult ? "done" : streamingBusy ? "active" : "idle"}
         ariaLabelledBy="stream-surgery-title"
@@ -766,7 +826,7 @@ function EvalLabContent({
         expandLabel={t("studio.cellExpand")}
         collapsedTitle={t("eval.streamSurgeryTitle")}
       >
-        <div className="d5-toolbar">
+        <div className="ft-card-head">
           <div className="d5-inline-head">
             <h2 id="stream-surgery-title">{t("eval.streamSurgeryTitle")}</h2>
             <InfoPopover label={t("studio.infoPopoverLabel")} text={t("eval.streamSurgerySubtitle")} />
@@ -776,7 +836,7 @@ function EvalLabContent({
         <p className="d5-subcopy studio-boundary-note" data-testid="eval-surgery-boundary-note">
           {t("eval.surgeryBoundaryNote")}
         </p>
-        <div className="studio-form-grid">
+        <div className="studio-form-grid ft-surface-box">
           <label className="studio-field studio-span-full">
             <span>{t("eval.streamSourcePath")}</span>
             <input
@@ -857,7 +917,7 @@ function EvalLabContent({
             />
           </label>
         </div>
-        <div className="wvi-submodules-block">
+        <div className="wvi-submodules-block ft-surface-box">
           <span className="wvi-visual-label">{t("eval.streamSubmodules")}</span>
           <div className="wvi-submodule-checks">
             {["o_proj", "down_proj", "c_proj", "q_proj", "k_proj", "v_proj", "gate_proj", "up_proj"].map((sub) => (
@@ -925,11 +985,11 @@ function EvalLabContent({
             )}
           </div>
         )}
-      </ColabCell>
+      </EvalFormCell>
       )}
       {(activeCell === "all" || activeCell === "steering") && (
       <>
-      <ColabCell
+      <EvalFormCell
         index={3}
         status={comparison ? "done" : selectedVectorId ? "active" : "idle"}
         ariaLabelledBy="eval-controls-title"
@@ -942,8 +1002,8 @@ function EvalLabContent({
         expandLabel={t("studio.cellExpand")}
         collapsedTitle={t("eval.controlsTitle")}
       >
-        <h2 id="eval-controls-title">{t("eval.controlsTitle")}</h2>
-        <div className="studio-form-grid">
+        <h2 className="ft-card-head" id="eval-controls-title">{t("eval.controlsTitle")}</h2>
+        <div className="studio-form-grid ft-surface-box">
           <label className="studio-field">
             <span>{t("eval.vector")}</span>
             <select
@@ -984,7 +1044,7 @@ function EvalLabContent({
             </select>
           </label>
         </div>
-        <label className="studio-field studio-span-full">
+        <label className="studio-field ft-surface-box">
           <span>{t("eval.promptLabel")}</span>
           <textarea
             rows={steeringBatchMode ? 4 : 3}
@@ -1019,7 +1079,7 @@ function EvalLabContent({
             {t("eval.runCompare")}
           </button>
         </div>
-      </ColabCell>
+      </EvalFormCell>
       <Suspense fallback={null}>
         <VectorInspectorSection
           selectedVectorId={selectedVectorId}
@@ -1142,7 +1202,7 @@ function EvalLabContent({
       )}
 
       {(activeCell === "all" || activeCell === "export") && (
-      <ColabCell
+      <EvalFormCell
         index={4}
         status={exportResult ? "done" : exportRunId || effectiveExportVectorId ? "active" : "idle"}
         ariaLabelledBy="eval-export-title"
@@ -1154,14 +1214,19 @@ function EvalLabContent({
         collapseLabel={t("studio.cellCollapse")}
         expandLabel={t("studio.cellExpand")}
         collapsedTitle={t("eval.exportTitle")}
+        footer={
+          <Suspense fallback={null}>
+            <HuggingFaceHubPushPanel ready={ready} runs={studioRuns} vectors={vectors} />
+          </Suspense>
+        }
       >
-        <div className="d5-toolbar">
+        <div className="ft-card-head">
           <div className="d5-inline-head">
             <h2 id="eval-export-title">{t("eval.exportTitle")}</h2>
             <InfoPopover label={t("studio.infoPopoverLabel")} text={t("eval.exportSubtitle")} />
           </div>
         </div>
-        <div className="studio-form-grid">
+        <div className="studio-form-grid ft-surface-box">
           <label className="studio-field">
             <span>{t("eval.exportAdapterLabel")}</span>
             <select
@@ -1288,11 +1353,7 @@ function EvalLabContent({
             </div>
           </div>
         )}
-
-        <Suspense fallback={null}>
-          <HuggingFaceHubPushPanel ready={ready} runs={studioRuns} vectors={vectors} />
-        </Suspense>
-      </ColabCell>
+      </EvalFormCell>
       )}
       {(showRubrics || rubricsOpened) && <div hidden={!showRubrics}>
         <ColabCell
@@ -1307,21 +1368,6 @@ function EvalLabContent({
         >
           <Suspense fallback={null}>
             <EvalLabV4Panel runs={studioRuns} busy={busy} clearNonce={clearNonce} evalHistoryNonce={evalHistoryNonce} />
-          </Suspense>
-        </ColabCell>
-      </div>}
-      {(showImpact || impactOpened) && <div hidden={!showImpact}>
-        <ColabCell
-          index={6}
-          ariaLabelledBy={impactTabId}
-          collapsed={collapsedCells.includes("impact")}
-          onToggleCollapse={() => toggleEvalCell("impact")}
-          collapseLabel={t("studio.cellCollapse")}
-          expandLabel={t("studio.cellExpand")}
-          collapsedTitle={impactCopy.tabLabel}
-        >
-          <Suspense fallback={null}>
-            <ForgeImpactPanel clearNonce={clearNonce} />
           </Suspense>
         </ColabCell>
       </div>}

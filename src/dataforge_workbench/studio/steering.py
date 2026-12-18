@@ -17,6 +17,7 @@ from .finetune import (
     build_ipynb_notebook,
     is_seq2seq_translation_model,
 )
+from .lora_surgery import _qr
 from .models import (
     BakeMode,
     StudioError,
@@ -75,13 +76,43 @@ def project_score(activation: Sequence[float], direction: Sequence[float]) -> fl
     return float(sum(float(a) * float(d) for a, d in zip(activation, direction, strict=True)))
 
 
+def _protected_unit(unit: Sequence[float], protect: Sequence[float]) -> list[float]:
+    """Remove the protected component. Parallel directions imply no safe edit."""
+    if isinstance(protect, (str, bytes)) or len(protect) != len(unit):
+        raise StudioError("DF618", "Protected direction must match steering dimension")
+    try:
+        norm = math.hypot(*protect)
+    except (TypeError, OverflowError) as exc:
+        raise StudioError("DF618", "Protected direction must contain finite numbers") from exc
+    if not math.isfinite(norm) or norm == 0:
+        raise StudioError("DF618", "Protected direction must have finite positive norm")
+    p = [x / norm for x in protect]
+    dot = project_score(unit, p)
+    residual = [x - dot * y for x, y in zip(unit, p, strict=True)]
+    length = math.hypot(*residual)
+    return [x / length for x in residual] if length > 1e-12 else [0.0] * len(unit)
+
+
+def _restore_row_norm(original: Sequence[float], edited: list[float]) -> list[float]:
+    before, after = math.hypot(*original), math.hypot(*edited)
+    # A fully removed row has no direction to rescale. Avoid amplifying roundoff.
+    if before == 0 or after <= 1e-12 * before:
+        return list(original)
+    return [x * (before / after) for x in edited]
+
+
 def orthogonalize_weight_matrix(
     matrix: Sequence[Sequence[float]],
     direction: Sequence[float],
     *,
     strength: float = 1.0,
+    preserve_norm: bool = False,
+    protect_direction: Sequence[float] | None = None,
 ) -> list[list[float]]:
-    """Bake trait suppression/orthogonalization permanently: W' = W - strength * v (v^T W)."""
+    """Project along the unprotected part of the steering direction.
+
+    Optional row rescaling follows projection and can change exact orthogonality.
+    """
     if not matrix:
         raise StudioError("DF618", "Weight matrix cannot be empty")
     norm_sq = sum(float(v) * float(v) for v in direction)
@@ -91,16 +122,94 @@ def orthogonalize_weight_matrix(
     unit = [float(v) * inv_sqrt for v in direction]
     if len(matrix) != len(unit):
         raise StudioError("DF618", "Matrix row count must match steering direction dimension")
+    if protect_direction is not None:
+        unit = _protected_unit(unit, protect_direction)
     cols = len(matrix[0])
     for row in matrix:
         if len(row) != cols:
             raise StudioError("DF618", "Weight matrix rows must have uniform length")
 
     vt_w = [sum(unit[r] * float(matrix[r][c]) for r in range(len(unit))) for c in range(cols)]
-    return [
+    edited = [
         [float(matrix[r][c]) - float(strength) * unit[r] * vt_w[c] for c in range(cols)]
         for r in range(len(unit))
     ]
+    if preserve_norm:
+        return [_restore_row_norm(row, edit) for row, edit in zip(matrix, edited, strict=True)]
+    return edited
+
+
+def _projection_inputs(weights, directions, strength):
+    if not weights or not weights[0] or not directions or not math.isfinite(strength):
+        raise StudioError("DF618", "Expected weights, directions and finite strength")
+    if any(len(row) != len(weights[0]) or not all(map(math.isfinite, row)) for row in weights):
+        raise StudioError("DF618", "Expected finite rectangular weights")
+    for direction in directions:
+        norm = math.hypot(*direction)
+        if len(direction) != len(weights) or not math.isfinite(norm) or not norm:
+            raise StudioError("DF618", "Expected nonzero finite directions matching output rows")
+
+
+def orthogonalize_subspace_matrix(
+    weights: Sequence[Sequence[float]],
+    directions: Sequence[Sequence[float]],
+    *,
+    strength: float = 1.0,
+    preserve_norm: bool = False,
+) -> list[list[float]]:
+    """Left-project W[out, in] as W - strength * Q Q^T W.
+
+    Each SAE feature is one output-space vector. Ignore dependent features.
+    Optional row rescaling follows the entire projection and may weaken it.
+    """
+    _projection_inputs(weights, directions, strength)
+    basis, _ = _qr(directions)
+    edited = [list(row) for row in weights]
+    for unit in basis:
+        for col in range(len(weights[0])):
+            coefficient = strength * math.fsum(u * row[col] for u, row in zip(unit, weights, strict=True))
+            for u, row in zip(unit, edited, strict=True):
+                row[col] -= u * coefficient
+    if preserve_norm:
+        return [_restore_row_norm(row, edit) for row, edit in zip(weights, edited, strict=True)]
+    return edited
+
+
+def orthogonalize_attention_heads(
+    weights: Sequence[Sequence[float]],
+    direction: Sequence[float],
+    *,
+    num_heads: int,
+    target_heads: Sequence[int] | None = None,
+    protected_heads: Sequence[int] = (),
+    strength: float = 1.0,
+    preserve_norm: bool = False,
+    protect_direction: Sequence[float] | None = None,
+) -> list[list[float]]:
+    """Left-project selected o_proj column blocks using an output-row direction.
+
+    Head indices are zero-based. Protection wins over selection. Restore norms
+    per row within each edited block, leaving retrieval heads untouched.
+    """
+    _projection_inputs(weights, [direction], strength)
+    cols = len(weights[0])
+    if type(num_heads) is not int or num_heads <= 0 or cols % num_heads:
+        raise StudioError("DF618", "Head count must divide the input width")
+    targets = range(num_heads) if target_heads is None else target_heads
+    for heads in (targets, protected_heads):
+        if any(type(h) is not int or not 0 <= h < num_heads for h in heads):
+            raise StudioError("DF618", "Invalid attention head index")
+    width = cols // num_heads
+    edited = [list(row) for row in weights]
+    for head in sorted(set(targets).difference(protected_heads)):
+        block = slice(head * width, (head + 1) * width)
+        projected = orthogonalize_weight_matrix(
+            [row[block] for row in weights], direction, strength=strength,
+            preserve_norm=preserve_norm, protect_direction=protect_direction,
+        )
+        for row, values in zip(edited, projected, strict=True):
+            row[block] = values
+    return edited
 
 
 def _safe_trait_slug(trait: str) -> str:
@@ -526,6 +635,7 @@ def write_steering_notebook(
         trait=trait,
         layer_fraction=layer_fraction,
     )
+    pip_pkgs = " ".join((*_steering_required_packages(base_model), "torch"))
     safe_trait = _safe_trait_slug(trait)
     compare_code = render_steering_compare_script(
         base_model=base_model,
@@ -548,7 +658,7 @@ def write_steering_notebook(
             "code",
             (
                 "!nvidia-smi\n"
-                "%pip install -q transformers accelerate safetensors torch\n"
+                f"%pip install -q {pip_pkgs}\n"
             ),
         ),
         (

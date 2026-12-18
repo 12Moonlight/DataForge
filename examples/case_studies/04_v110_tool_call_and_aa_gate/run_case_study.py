@@ -44,7 +44,8 @@ def run():
 
     baseline = grade({})
     policy = ImpactGatePolicy(min_samples=6, require_stat_sig_improvement=True,
-                              allow_report_only=True, allow_contamination_unknown=True)
+                              allow_report_only=True, allow_contamination_unknown=True,
+                              require_exact_release_artifact=False)
 
     def compare(label, band=None):
         return compare_eval_runs(

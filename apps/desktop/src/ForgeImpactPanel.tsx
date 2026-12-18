@@ -44,6 +44,75 @@ function ImpactTable({ label, children }: { label: string; children: ReactNode }
   );
 }
 
+interface ImpactEvidence {
+  ppl_delta?: number;
+  kl_divergence?: number;
+  collateral_status?: "PASS" | "COLLATERAL_DAMAGE_EXCEEDED";
+  provenance_status?: "COMPARABLE" | "NOT_COMPARABLE";
+  comparable?: boolean;
+  mismatched_fields?: string[];
+  target_gain?: number;
+  collateral_cost?: number;
+  pareto_status?: string;
+  underpowered?: boolean;
+}
+
+function CollateralGate({ copy, language, gate, comparison, metrics }: {
+  copy: ImpactCopy;
+  language: "en" | "vi";
+  gate: (ImpactGateResult & { metrics?: ImpactEvidence }) | null;
+  comparison: ImpactInventory["comparisons"][number] | ImpactComparison;
+  metrics: ImpactPairedMetrics | null;
+}) {
+  // Saved comparisons carry metrics separately. A newer gate takes precedence.
+  const data = { ...metrics, ...comparison, ...gate?.metrics, ...gate } as ImpactEvidence;
+  const fields = Array.isArray(data.mismatched_fields)
+    ? data.mismatched_fields.filter((field) => typeof field === "string") : [];
+  const mismatch = fields.length > 0 || data.comparable === false || data.provenance_status === "NOT_COMPARABLE";
+  const provenance = mismatch ? "NOT_COMPARABLE"
+    : data.comparable === true || data.provenance_status === "COMPARABLE" ? "COMPARABLE" : null;
+  const exceeded = data.collateral_status === "COLLATERAL_DAMAGE_EXCEEDED"
+    || gate?.reasons.some((reason) => reason.startsWith("COLLATERAL_DAMAGE_EXCEEDED"));
+  const threshold = exceeded ? "COLLATERAL_DAMAGE_EXCEEDED" : data.collateral_status === "PASS" ? "PASS" : null;
+  const decimal = new Intl.NumberFormat(language, { maximumSignificantDigits: 5 });
+  const { ppl_delta: ppl, kl_divergence: kl, collateral_cost: cost } = data;
+  const hasCost = cost != null && Number.isFinite(cost);
+  const costs = [
+    ppl != null && Number.isFinite(ppl) && `${copy.pplDelta} ${decimal.format(ppl)}`,
+    kl != null && Number.isFinite(kl) && `${copy.klDivergence} ${decimal.format(kl)}`,
+  ].filter(Boolean).join(" · ");
+  if (!threshold && !costs && !provenance && !Array.isArray(data.mismatched_fields)) return null;
+
+  const gain = data.target_gain ?? metrics?.pass_rate_delta;
+  const underpowered = data.underpowered || data.pareto_status === "UNDERPOWERED"
+    || metrics?.insufficient_discordant || metrics?.n_paired === 0
+    || [...(metrics?.status_reasons ?? []), ...(gate?.reasons ?? [])].some((reason) => reason.startsWith("UNDERPOWERED"));
+  return (
+    <section className="wvi-kpi-card" aria-label={copy.collateralGate}>
+      <h4>{copy.collateralGate}</h4>
+      {(threshold || costs) && <div>
+        <strong>{copy.collateralProbe}</strong>{" "}
+        {threshold && <span className={exceeded ? "action-error" : "wvi-success"}>{copy[threshold]}</span>}
+        {hasCost && costs && <div>{costs}</div>}
+      </div>}
+      {(provenance || data.mismatched_fields) && <div>
+        <strong>{copy.provenanceLock}</strong>{" "}
+        <span className={mismatch ? "action-error" : "d5-badge"}>{provenance ? copy[provenance] : copy.unavailable}</span>
+        {fields.length > 0 && <div>{copy.mismatchedFields} — {fields.join(", ")}</div>}
+      </div>}
+      {(threshold || costs || hasCost) && <>
+        <h5>{copy.pareto}</h5>
+        <dl className="wvi-kpi-row">
+          <div><dt>{copy.targetGain}</dt><dd>{gain != null && Number.isFinite(gain) ? decimal.format(gain) : copy.unavailable}</dd></div>
+          <div><dt>{copy.collateralCost}</dt><dd>{hasCost
+            ? decimal.format(cost) : costs || copy.unavailable}</dd></div>
+        </dl>
+      </>}
+      {underpowered && <p className="wvi-notice">{copy.underpowered}</p>}
+    </section>
+  );
+}
+
 function PairedMetrics({ copy, metrics, language, noiseBand }: {
   noiseBand?: number | null;
   copy: ImpactCopy; metrics: ImpactPairedMetrics; language: "en" | "vi";
@@ -180,11 +249,11 @@ function ImpactStep({ number, title, hasArtifacts, prerequisite, children }: {
 
   return (
     <details className="d5-panel impact-step" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>
+      <summary className="ft-card-head">
         {number}. {title}
         {!hasArtifacts && <span className="impact-prerequisite">{prerequisite}</span>}
       </summary>
-      <div className="impact-step-body">{children}</div>
+      <div className="ft-card impact-step-body">{children}</div>
     </details>
   );
 }
@@ -397,16 +466,16 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
   const staleArtifacts = new Set(evals.filter((item) => item.stale).map((item) => item.artifact_id));
 
   return (
-    <div className="studio-stack">
+    <div className="impact-page ft-layout">
       {busy && <p className="d5-subcopy" role="status">{copy.busy}</p>}
       {(inputError || error) && <p className="action-error" role="alert">
         {inputError ? copy[inputError] : formatStudioError(error?.cause, t)}
       </p>}
 
       <section className="d5-panel">
-        <h2><span aria-hidden="true">1. </span>{copy.importTitle}</h2>
-        <form className="studio-stack" onSubmit={(event) => submit(event, importArtifact)}>
-          <div className="studio-form-grid">
+        <h2 className="ft-card-head"><span aria-hidden="true">1. </span>{copy.importTitle}</h2>
+        <form className="ft-card" onSubmit={(event) => submit(event, importArtifact)}>
+          <div className="studio-form-grid ft-surface-box">
             <Field label={copy.artifactPath}><input name="path" required /></Field>
             <Field label={copy.kind}><select name="kind"><option value="">{copy.auto}</option>
               {artifactKinds.map((kind) => <option key={kind} value={kind}>{copy[kind]}</option>)}
@@ -450,7 +519,7 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
         <p className="d5-subcopy">{copy.xrayHelp}</p>
         <form className="studio-stack" onSubmit={(event) => submit(event, runXray)}>
           <datalist id={artifactTargets}>{artifactOptions}</datalist>
-          <div className="studio-form-grid">
+          <div className="studio-form-grid ft-surface-box">
             <Field label={copy.xrayBaseline}><input name="baseline" list={artifactTargets} /></Field>
             <Field label={copy.xrayTarget}><input name="target" list={artifactTargets} required /></Field>
           </div>
@@ -461,8 +530,8 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
 
       <ImpactStep number={3} title={copy.regressionTitle} {...stepPrerequisites}>
         <form className="studio-stack" onSubmit={(event) => submit(event, ingestEvaluation)}>
-          <h3>{copy.ingestTitle}</h3>
-          <div className="studio-form-grid">
+          <h3 className="ft-card-head">{copy.ingestTitle}</h3>
+          <div className="studio-form-grid ft-surface-box">
             <Field label={copy.artifactId}><select name="artifact" required><option value="">{copy.choose}</option>{artifactOptions}</select></Field>
             <Field label={copy.reportPath}><input name="reportPath" required /></Field>
             <Field label={copy.platform}><input name="platform" /></Field>
@@ -478,7 +547,7 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
         {sampleCount !== null && <p className="d5-subcopy" role="status">{copy.sampleCount} ({sampleCount})</p>}
 
         <form className="studio-stack" onSubmit={(event) => submit(event, compare)}>
-          <div className="studio-form-grid">
+          <div className="studio-form-grid ft-surface-box">
             <Field label={language === "vi" ? "Biên nhiễu A/A (tùy chọn)" : "A/A noise band (optional)"}>
               <input type="number" min="0" step="any" value={band} disabled={busy}
                 onChange={(event) => { setBand(event.target.value); setGate(null); }} />
@@ -514,7 +583,8 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
             noiseBand={gate?.policy?.aa_noise_band ?? metrics.aa_noise_band} />
         </>}
 
-        <h3>{copy.gateTitle}</h3>
+        {selected && <CollateralGate copy={copy} language={language} gate={gate} comparison={selected} metrics={metrics} />}
+        <h3 className="ft-card-head">{copy.gateTitle}</h3>
         <label><input type="checkbox" checked={significance} disabled={busy}
           onChange={(event) => { setSignificance(event.target.checked); setGate(null); }} />
           {language === "vi" ? "Yêu cầu cải thiện có ý nghĩa thống kê" : "Require statistically significant improvement"}
@@ -532,7 +602,7 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
       <ImpactStep number={4} title={copy.sweepTitle} {...stepPrerequisites}>
         <p className="d5-subcopy">{copy.sweepNotice}</p>
         <form className="studio-stack" onSubmit={(event) => submit(event, runSweep)}>
-          <div className="studio-form-grid">
+          <div className="studio-form-grid ft-surface-box">
             <Field label={copy.sweepArtifact}><select name="artifact" required onChange={(event) => {
               const adapter = artifacts.find((item) => item.artifact_id === event.target.value);
               setSweepEnabled(adapter?.adapter_enabled ?? true);
@@ -555,7 +625,7 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
 
       <ImpactStep number={5} title={copy.reportTitle} {...stepPrerequisites}>
         <form className="studio-stack" onSubmit={(event) => submit(event, exportReport)}>
-          <div className="studio-form-grid">
+          <div className="studio-form-grid ft-surface-box">
             <Field label={copy.reportOutputDir}><input name="outputDir" /></Field>
             <Field label={copy.reportStem}><input name="stem" /></Field>
           </div>

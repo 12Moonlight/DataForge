@@ -1,4 +1,5 @@
-import { useId, useState } from "react";
+import { translationCatalogs } from "./i18n";
+import { createContext, useContext, useId, useState } from "react";
 
 type Split = "train" | "holdout";
 type Capture = { prompt: string; bad_output: string; split: Split };
@@ -21,6 +22,7 @@ export interface BehaviorLabPanelProps {
   diffs?: Diff[];
   busy?: boolean;
   error?: string;
+  onSendToSurgery?: (summary: { caseCount: number; failureCluster: string }) => void;
   onCapture: (item: Capture) => void;
   onImport: (file: File, split: Split) => void;
   onReview: (id: string, status: Failure["status"], correction?: string) => void;
@@ -28,6 +30,8 @@ export interface BehaviorLabPanelProps {
   /** Invoke build_dataset on the full workspace, including reserved holdouts. */
   onBuildDataset: (format: "sft" | "preference") => void;
 }
+
+export const SurgeryNavigation = createContext<BehaviorLabPanelProps["onSendToSurgery"]>(undefined);
 
 const copy = {
   en: {
@@ -65,7 +69,10 @@ function promptKey(text: string) {
 
 export function BehaviorLabPanel(props: BehaviorLabPanelProps) {
   const { language, cases, diffs = [] } = props;
+  const navigate = useContext(SurgeryNavigation);
+  const send = props.onSendToSurgery ?? navigate;
   const t = copy[language];
+  const headings = translationCatalogs()[language];
   const title = useId();
   const [split, setSplit] = useState<Split>("train");
   const [file, setFile] = useState<File>();
@@ -80,8 +87,9 @@ export function BehaviorLabPanel(props: BehaviorLabPanelProps) {
   return <section lang={language} aria-labelledby={title} aria-busy={props.busy}>
     <h2 id={title}>{t.title}</h2>
     {props.error && <p role="alert" className="action-error">{props.error}</p>}
-    <fieldset disabled={props.busy} className="studio-stack" style={{ border: 0, minWidth: 0, padding: 0 }}>
-      <div className="d5-panel studio-stack">
+    <fieldset disabled={props.busy} className="ft-layout" style={{ border: 0, minWidth: 0, padding: 0 }}>
+      <div className="ft-card">
+        <h3 className="ft-card-head">{headings["eval.behaviorCapture"]}</h3>
         <label className="studio-field">{t.split}
           <select value={split} onChange={e => setSplit(e.target.value as Split)}>
             <option value="train">{t.train}</option><option value="holdout">{t.holdout}</option>
@@ -93,21 +101,25 @@ export function BehaviorLabPanel(props: BehaviorLabPanelProps) {
           const prompt = String(data.get("prompt"));
           if (prompt.trim()) props.onCapture({ prompt, bad_output: String(data.get("bad")), split });
         }}>
-          <div className="studio-form-grid">
+          <div className="ft-grid-2 ft-surface-box">
             <label className="studio-field">{t.prompt}<textarea name="prompt" required /></label>
             <label className="studio-field">{t.bad}<textarea name="bad" /></label>
           </div>
-          <button type="submit">{t.capture}</button>
+          <div className="d5-actions">
+            <button className="primary-action" type="submit">{t.capture}</button>
+          </div>
         </form>
-        <label className="studio-field">{t.file}
+        <label className="studio-field ft-surface-box">{t.file}
           <input type="file" accept=".json,.jsonl" onChange={e => setFile(e.target.files?.[0])} />
         </label>
-        <button type="button" disabled={!file} onClick={() => file && props.onImport(file, split)}>{t.import}</button>
+        <div className="d5-actions">
+          <button className="secondary-action" type="button" disabled={!file} onClick={() => file && props.onImport(file, split)}>{t.import}</button>
+        </div>
       </div>
-      <div className="d5-panel studio-stack">
-        <h3>{t.review} ({cases.length})</h3>
+      <div className="ft-card">
+        <h3 className="ft-card-head">{t.review} ({cases.length})</h3>
         <p role="status">{t.redacted}: {cases.reduce((n, c) => n + c.redaction_count, 0)}</p>
-        {cases.map(c => <details key={c.case_id} style={{ overflowWrap: "anywhere" }}>
+        {cases.map(c => <details className="ft-surface-box" key={c.case_id} style={{ overflowWrap: "anywhere" }}>
           <summary>{t[c.split]} · {t[c.status]} · {c.prompt}</summary>
           <p style={{ whiteSpace: "pre-wrap" }}>{t.bad}: {c.bad_output}</p>
           <p>{t.redacted}: {c.redaction_count}</p>
@@ -120,13 +132,16 @@ export function BehaviorLabPanel(props: BehaviorLabPanelProps) {
               <textarea key={c.corrected_output} name="answer" defaultValue={c.corrected_output ?? ""}
                 readOnly={c.status === "approved"} required />
             </label>
-            {c.status === "approved"
-              ? <button type="button" onClick={() => props.onReview(c.case_id, "pending")}>{t.undo}</button>
-              : <button type="submit">{t.approve}</button>}
+            <div className="d5-actions">
+              {c.status === "approved"
+                ? <button className="secondary-action" type="button" onClick={() => props.onReview(c.case_id, "pending")}>{t.undo}</button>
+                : <button className="primary-action" type="submit">{t.approve}</button>}
+            </div>
           </form>
         </details>)}
       </div>
-      <div className="d5-panel studio-stack">
+      <div className="ft-card">
+        <h3 className="ft-card-head">{headings["eval.behaviorReplay"]}</h3>
         <form className="studio-stack" onSubmit={e => {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
@@ -134,11 +149,13 @@ export function BehaviorLabPanel(props: BehaviorLabPanelProps) {
             top_p: Number(data.get("topP")) });
         }}>
           <label className="studio-field">{t.system}<textarea name="system" /></label>
-          <div className="studio-form-grid">
+          <div className="ft-grid-2 ft-surface-box">
             <label className="studio-field">{t.temperature}<input name="temp" type="number" min="0" step="any" defaultValue="0" required /></label>
             <label className="studio-field">{t.topP}<input name="topP" type="number" min="0" max="1" step="any" defaultValue="1" required /></label>
           </div>
-          <button disabled={!cases.length} type="submit">{t.replay}</button>
+          <div className="d5-actions">
+            <button className="primary-action" disabled={!cases.length} type="submit">{t.replay}</button>
+          </div>
         </form>
         {!!diffs.length && <div className="eval-batch-table-wrap d5-table-wrap">
           <table className="eval-batch-table" aria-label={t.replay}>
@@ -150,7 +167,8 @@ export function BehaviorLabPanel(props: BehaviorLabPanelProps) {
           </table>
         </div>}
       </div>
-      <div className="d5-panel studio-stack">
+      <div className="ft-card">
+        <h3 className="ft-card-head">{headings["eval.behaviorBuild"]}</h3>
         <p>{t.guard}</p>
         {(overlap || missing) && <p role="alert">{overlap ? t.overlap : t.missing}</p>}
         <label className="studio-field">{t.format}
@@ -158,8 +176,14 @@ export function BehaviorLabPanel(props: BehaviorLabPanelProps) {
             <option value="sft">SFT</option><option value="preference">{t.preference}</option>
           </select>
         </label>
-        <button type="button" disabled={!approved.length || overlap || missing}
-          onClick={() => props.onBuildDataset(format)}>{t.build}</button>
+        <div className="d5-actions">
+          <button className="primary-action" type="button" disabled={!approved.length || overlap || missing}
+            onClick={() => props.onBuildDataset(format)}>{t.build}</button>
+          {send && <button className="secondary-action" type="button" disabled={!approved.length || overlap || missing}
+            onClick={() => send({ caseCount: approved.length, failureCluster: "approved_training_failures" })}>
+            {language === "vi" ? "Gửi đến Phẫu thuật trọng số" : "Send to Weight Surgery"}
+          </button>}
+        </div>
       </div>
     </fieldset>
   </section>;

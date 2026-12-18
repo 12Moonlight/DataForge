@@ -23,6 +23,12 @@ from typing import Any, BinaryIO
 from dataforge_workbench.security.supply_chain import assert_model_artifact_safe
 
 from .models import StudioError, atomic_write_text
+from .steering import (
+    _protected_unit,
+    _restore_row_norm,
+    orthogonalize_attention_heads,
+    orthogonalize_subspace_matrix,
+)
 from .weights_codec import (
     _DTYPE_SIZES,
     _EDITABLE_FLOAT_DTYPES,
@@ -590,6 +596,7 @@ def _stream_orthogonalize_tensor(
     unit_direction: Sequence[float],
     alpha: float,
     np_mod: Any | None,
+    preserve_norm: bool = False,
 ) -> None:
     if rows <= 0 or cols <= 0:
         return
@@ -597,7 +604,7 @@ def _stream_orthogonalize_tensor(
     row_bytes = cols * elem_size
     nbytes = rows * row_bytes
 
-    if np_mod is not None:
+    if np_mod is not None and not preserve_norm:
         u = np_mod.asarray(unit_direction, dtype=np_mod.float32)
         block_rows = max(1, min(rows, _NUMPY_BLOCK_BYTES // max(1, cols * 4)))
         if block_rows >= rows:
@@ -665,6 +672,8 @@ def _stream_orthogonalize_tensor(
         else:
             row_vals = _decode_float_slice(row_raw, dtype)
             updated = [row_vals[c] - scale_r * dots[c] for c in range(cols)]
+            if preserve_norm:
+                updated = _restore_row_norm(row_vals, updated)
             f_out.write(_encode_float_slice(updated, dtype))
 
 
@@ -737,6 +746,28 @@ def _apply_scale_tensor(raw: bytes, *, dtype: str, scale: float, np_mod: Any | N
     return _encode_float_slice([v * scale for v in vals], dtype)
 
 
+def _project_tensor(f_in, f_out, rows, cols, dtype, nbytes, unit, heads, directions, alpha, preserve):
+    stride = cols * _DTYPE_SIZES[dtype]
+    if nbytes != rows * stride:
+        raise StudioError("DF618", "Invalid projection tensor size")
+    matrix = []
+    for _ in range(rows):
+        raw = f_in.read(stride)
+        if len(raw) != stride:
+            raise StudioError("DF618", "Truncated projection tensor")
+        matrix.append(_decode_float_slice(raw, dtype))
+    if heads is not None:
+        edited = orthogonalize_attention_heads(
+            matrix, unit, **heads, strength=alpha, preserve_norm=preserve,
+        )
+    else:
+        edited = orthogonalize_subspace_matrix(
+            matrix, directions, strength=alpha, preserve_norm=preserve,
+        )
+    for row in edited:
+        f_out.write(_encode_float_slice(row, dtype))
+
+
 def stream_bake_checkpoint_weights(
     *,
     source_path: str | Path,
@@ -744,6 +775,10 @@ def stream_bake_checkpoint_weights(
     mode: str = "orthogonalize",
     direction: Sequence[float] | None = None,
     alpha: float = 1.0,
+    preserve_norm: bool = False,
+    protect_direction: Sequence[float] | None = None,
+    head_surgery: Mapping[str, Any] | None = None,
+    subspace_directions: Sequence[Sequence[float]] | None = None,
     layer_indices: Sequence[int] | None = None,
     target_submodules: Sequence[str] = _DEFAULT_SURGERY_SUBMODULES,
     layer_scale: float = 1.0,
@@ -757,6 +792,34 @@ def stream_bake_checkpoint_weights(
     if clean_mode not in {"orthogonalize", "bias_shift", "layer_scale"}:
         raise StudioError("DF618", "Streaming weight surgery mode must be orthogonalize, bias_shift, or layer_scale")
 
+    structured = head_surgery is not None or subspace_directions is not None
+    if structured and clean_mode != "orthogonalize":
+        raise StudioError("DF618", "Head and subspace surgery require orthogonalize mode")
+    if head_surgery is not None:
+        if not isinstance(head_surgery, Mapping) or "num_heads" not in head_surgery or (
+            set(head_surgery) - {"num_heads", "target_heads", "protected_heads"}
+        ):
+            raise StudioError("DF618", "Invalid head_surgery options")
+        head_surgery = dict(head_surgery)
+        for key in ("target_heads", "protected_heads"):
+            if key not in head_surgery or (key == "target_heads" and head_surgery[key] is None):
+                continue
+            if not isinstance(head_surgery[key], (list, tuple)):
+                raise StudioError("DF618", f"Invalid {key}")
+            head_surgery[key] = list(head_surgery[key])
+    if subspace_directions is not None:
+        if head_surgery is not None or direction is not None or protect_direction is not None:
+            raise StudioError("DF618", "Use subspace_directions alone for subspace surgery")
+        if not subspace_directions or not subspace_directions[0]:
+            raise StudioError("DF618", "Expected nonempty subspace directions")
+        for vector in subspace_directions:
+            if (len(vector) != len(subspace_directions[0])
+                    or any(type(x) not in (int, float) or not math.isfinite(x) for x in vector)
+                    or not math.hypot(*vector)):
+                raise StudioError("DF618", "Expected matching finite nonzero subspace directions")
+
+    if clean_mode != "orthogonalize" and (preserve_norm or protect_direction is not None):
+        raise StudioError("DF618", "Direction protection and norm preservation require orthogonalize mode")
     if isinstance(alpha, bool):
         raise StudioError("DF618", "alpha must be finite numeric")
     try:
@@ -774,7 +837,7 @@ def stream_bake_checkpoint_weights(
 
     unit_dir: list[float] = []
     delta_vec: list[float] = []
-    if clean_mode in {"orthogonalize", "bias_shift"}:
+    if clean_mode in {"orthogonalize", "bias_shift"} and subspace_directions is None:
         if not direction or isinstance(direction, (str, bytes)):
             raise StudioError("DF618", f"{clean_mode} mode requires a dense non-empty steering direction vector")
         raw_dir: list[float] = []
@@ -792,6 +855,8 @@ def stream_bake_checkpoint_weights(
         if norm <= 1e-12:
             raise StudioError("DF618", "direction vector norm must be non-zero")
         unit_dir = [v / norm for v in raw_dir]
+        if protect_direction is not None:
+            unit_dir = _protected_unit(unit_dir, protect_direction)
         delta_vec = [alpha_val * v for v in raw_dir]
 
     target_layers: frozenset[int] | None = None
@@ -842,7 +907,10 @@ def stream_bake_checkpoint_weights(
         for _orig_idx, name, *_rest in entries:
             all_tensor_names.add(name)
 
-    np_mod = (_numpy_importer or _try_import_numpy)()
+    output_rows = len(subspace_directions[0]) if subspace_directions is not None else len(unit_dir)
+    edited_tensors: list[str] = []
+    # The optional NumPy workers do not implement structured projections.
+    np_mod = None if preserve_norm or structured else (_numpy_importer or _try_import_numpy)()
     modified_tensors = 0
     synthesized_biases = 0
     skipped_shape_mismatches = 0
@@ -856,7 +924,11 @@ def stream_bake_checkpoint_weights(
 
     surgery_meta = {
         "mode": clean_mode,
+        **({"head_surgery": head_surgery} if head_surgery is not None else {}),
+        **({"subspace_direction_count": len(subspace_directions)} if subspace_directions is not None else {}),
         "alpha": alpha_val,
+        **({"preserve_norm": True} if preserve_norm else {}),
+        **({"direction_protected": True} if protect_direction is not None else {}),
         "layer_scale": scale_val,
         "layer_indices": sorted(target_layers) if target_layers is not None else "all",
         "target_submodules": sorted(sub_set),
@@ -887,7 +959,9 @@ def stream_bake_checkpoint_weights(
 
             if clean_mode == "orthogonalize":
                 if lora_side == "weight" and len(shape) == 2:
-                    if shape[0] == len(unit_dir):
+                    if head_surgery is not None and submodule.split(".")[-1] != "o_proj":
+                        continue
+                    if shape[0] == output_rows:
                         ops[name] = ("orthogonalize", shape[0], shape[1], dtype)
                         op_layers[name] = layer_idx
                     else:
@@ -935,6 +1009,8 @@ def stream_bake_checkpoint_weights(
                 )
             continue
 
+        edited_tensors.extend(ops)
+        edited_tensors.extend(item[0] for item in synthetic_biases)
         # Build complete new header upfront so tensor payloads stream straight to temp file in 1 pass.
         new_header: dict[str, Any] = {}
         old_meta = hdr.get("__metadata__")
@@ -975,7 +1051,7 @@ def stream_bake_checkpoint_weights(
     executed_with_local_python = False
     used_numpy_fastpath = bool(np_mod is not None)
     worker_report: dict[str, Any] | None = None
-    if modified_plans and np_mod is None:
+    if modified_plans and np_mod is None and not preserve_norm and not structured:
         ext_numpy_py = _resolve_external_numpy_python(numpy_python)
         if ext_numpy_py is not None:
             worker_tasks = [
@@ -1054,7 +1130,12 @@ def stream_bake_checkpoint_weights(
 
                         peak_tensor_bytes = max(peak_tensor_bytes, nbytes)
                         op_kind, dim0, dim1, dtype = op_info
-                        if op_kind == "orthogonalize":
+                        if structured:
+                            _project_tensor(
+                                f_in, f_out, dim0, dim1, dtype, nbytes, unit_dir,
+                                head_surgery, subspace_directions, alpha_val, preserve_norm,
+                            )
+                        elif op_kind == "orthogonalize":
                             _stream_orthogonalize_tensor(
                                 f_in,
                                 f_out,
@@ -1063,6 +1144,7 @@ def stream_bake_checkpoint_weights(
                                 rows=dim0,
                                 cols=dim1,
                                 unit_direction=unit_dir,
+                                preserve_norm=preserve_norm,
                                 alpha=alpha_val,
                                 np_mod=np_mod,
                             )
@@ -1177,12 +1259,16 @@ def stream_bake_checkpoint_weights(
         "output_dir": str(out_dir),
         "mode": clean_mode,
         "alpha": alpha_val,
+        **({"preserve_norm": True} if preserve_norm else {}),
+        **({"direction_protected": True} if protect_direction is not None else {}),
         "layer_scale": scale_val,
         "is_sharded": is_sharded,
         "shard_count": len(shards),
         "modified_shards": modified_shards,
         "copied_untouched_shards": copied_untouched_shards,
         "modified_tensors": modified_tensors,
+        "edited_tensors": edited_tensors,
+        "surgery_receipt": {**surgery_meta, "edited_tensors": edited_tensors, "tensor_count": modified_tensors},
         "synthesized_biases": synthesized_biases,
         "skipped_shape_mismatches": skipped_shape_mismatches,
         "modified_layers": sorted(modified_layers_set),

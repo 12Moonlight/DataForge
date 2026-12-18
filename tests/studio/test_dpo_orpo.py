@@ -11,6 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from dataforge_workbench.studio.checkpoint_manifest import (
+    build_checkpoint_manifest,
+    write_checkpoint_manifest,
+)
 from dataforge_workbench.studio.finetune import (
     FinetuneJobConfig,
     render_unsloth_training_script,
@@ -114,6 +118,16 @@ def test_resume_checkpoint_rejects_links_and_distinguishes_missing_fallback(tmp_
     monkeypatch.chdir(tmp_path)
     checkpoint = tmp_path / "checkpoint" / "1"
     checkpoint.mkdir(parents=True)
+    (checkpoint / "adapter_model.safetensors").write_bytes(b"\x02\x00\x00\x00\x00\x00\x00\x00{}")
+    manifest = build_checkpoint_manifest(
+        checkpoint,
+        step=1,
+        recipe_id="text.causal.v1",
+        base_model="Qwen/Qwen2.5-0.5B-Instruct",
+    )
+    write_checkpoint_manifest(checkpoint, manifest)
+    empty_ckpt = tmp_path / "checkpoint" / "empty"
+    empty_ckpt.mkdir(parents=True)
     try:
         (tmp_path / "linked-parent").symlink_to(checkpoint.parent, target_is_directory=True)
         (tmp_path / "linked-checkpoint").symlink_to(checkpoint, target_is_directory=True)
@@ -125,6 +139,9 @@ def test_resume_checkpoint_rejects_links_and_distinguishes_missing_fallback(tmp_
     resolve = namespace["resolve_resume_checkpoint"]
     config["fallback_resume_checkpoint"] = "previous-vm/checkpoint"
     assert resolve() is None
+    config["fallback_resume_checkpoint"] = "checkpoint/empty"
+    with pytest.raises(ValueError, match="Missing required checkpoint_manifest.json"):
+        resolve()
     config["fallback_resume_checkpoint"] = "checkpoint/1"
     assert resolve() == str(checkpoint.resolve())
     config["resume_from_checkpoint"] = "previous-vm/checkpoint"
@@ -187,6 +204,16 @@ def test_generated_training_uses_checkpoint_and_trainer_compatibility(tmp_path, 
     monkeypatch.chdir(tmp_path)
     existing_checkpoint = tmp_path / "existing" / "checkpoint-50"
     existing_checkpoint.mkdir(parents=True)
+    (existing_checkpoint / "adapter_model.safetensors").write_bytes(b"\x02\x00\x00\x00\x00\x00\x00\x00{}")
+    write_checkpoint_manifest(
+        existing_checkpoint,
+        build_checkpoint_manifest(
+            existing_checkpoint,
+            step=50,
+            recipe_id="text.causal.v1",
+            base_model="Qwen/Qwen2.5-0.5B-Instruct",
+        ),
+    )
     Path("training.jsonl").write_text('{"prompt":"Question","chosen":"Yes","rejected":"No"}\n', encoding="utf-8")
     calls = []
     model = SimpleNamespace(

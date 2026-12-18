@@ -58,6 +58,7 @@ const VALID_ROUTES: &[&str] = &[
     "export",
     "studio",
     "eval",
+    "impact",
     "diagnostics",
     "settings",
 ];
@@ -594,6 +595,9 @@ const P_WEIGHTS_STREAM_BAKE: &[ParamSpec] = &[
     p_opt("alpha", "number", Some("1.0"), "Steering multiplier alpha"),
     p_opt("layer_indices", "array", None, "Target transformer layer indices"),
     p_opt("layer_scale", "number", Some("1.0"), "Per-layer scale factor"),
+    p_opt("preserve_norm", "boolean", Some("false"), "Preserve weight norms"),
+    p_opt("head_surgery", "object", None, "Attention head count and protected head indices"),
+    p_opt("subspace_directions", "array", None, "Two or more equal-length direction vectors"),
     p_opt("target_submodules", "array", None, "Target linear submodules (default o_proj, down_proj)"),
 ];
 const P_VECTOR_ID: &[ParamSpec] = &[p_req("vector_id", "string", "Steering vector ID")];
@@ -1818,6 +1822,13 @@ fn dispatch_live_op_internal(
                 Err(detail) => err_reply_detail(id, detail),
             }
         }
+        "live.local_serve.status" => match target.app_handle() {
+            Some(app) => match crate::local_serve_bridge::status_from_app(app) {
+                Ok(status) => ok_reply(id, status),
+                Err(msg) => err_reply(id, msg),
+            },
+            None => ok_reply(id, crate::local_serve_bridge::offline_status_json(false)),
+        },
         _ => err_reply(id, format!("unsupported live op: {op}")),
     }
 }
@@ -4311,6 +4322,16 @@ mod tests {
         let methods = doc["methods"].as_array().unwrap();
         assert_eq!(methods.len(), RPC_METHODS.len());
         assert_eq!(methods.len(), 91);
+        assert!(doc["routes"].as_array().unwrap().iter().any(|route| route == "impact"));
+        let bake = find_method_spec("studio.weights.stream_bake").unwrap();
+        for (name, kind, default) in [
+            ("preserve_norm", "boolean", Some("false")),
+            ("head_surgery", "object", None),
+            ("subspace_directions", "array", None),
+        ] {
+            let field = bake.params.iter().find(|p| p.name == name).unwrap();
+            assert_eq!((field.param_type, field.required, field.default), (kind, false, default));
+        }
         let added = [
             "studio.estimate_vram",
             "studio.export_training_preset",
@@ -4337,6 +4358,9 @@ mod tests {
             assert!(method.get("readOnly").is_none());
             assert!(find_method_spec(name).is_some());
             let params: Vec<Value> = method["params"].as_array().unwrap().iter()
+                .filter(|p| !(name == "studio.weights.stream_bake" && matches!(
+                    p["name"].as_str(), Some("preserve_norm" | "head_surgery" | "subspace_directions")
+                )))
                 .filter(|p| !(
                     p["name"] == "pro_config" && matches!(
                         name, "studio.finetune.launch" | "studio.notebook.export" | "studio.vlm.finetune.launch",

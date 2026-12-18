@@ -1,4 +1,5 @@
 pub mod cli_fast;
+mod cli_sidecar_passthrough;
 pub mod mcp;
 mod live_ipc;
 mod discovery;
@@ -8,10 +9,12 @@ mod multimodal_commands;
 mod hf_browser_commands;
 mod local_runtime;
 mod managed_llama;
+mod local_serve_bridge;
 mod local_serve_owner;
 mod local_profile_clipboard;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod local_chat_v11;
+mod behavior_commands;
 mod impact_commands;
 #[cfg(unix)]
 mod process_tree;
@@ -2692,6 +2695,11 @@ pub fn run() {
             impact_commands::impact_gate,
             impact_commands::impact_export_report,
             impact_commands::impact_lora_sweep,
+            behavior_commands::behavior_list,
+            behavior_commands::behavior_capture,
+            behavior_commands::behavior_approve,
+            behavior_commands::behavior_replay,
+            behavior_commands::behavior_export,
             studio_steering_extract,
             studio_steering_compare,
             studio_adapter_compare,

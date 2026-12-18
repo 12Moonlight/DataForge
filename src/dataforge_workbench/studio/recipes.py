@@ -272,9 +272,18 @@ class _LegacyTextRecipeBase:
         if notebook_destination is not None:
             writer(bundle, notebook_destination)
 
-        bundle_digest = str(options.get("dataset_digest") or "").strip() or (
-            f"sha256:{hashlib.sha256(bundle.sft_jsonl_path.encode('utf-8')).hexdigest()}"
-        )
+        bundle_digest = str(options.get("dataset_digest") or "").strip()
+        if not bundle_digest:
+            dataset_path_raw = str(bundle.sft_jsonl_path or "").strip()
+            if not dataset_path_raw:
+                raise StudioError("DF618", "Dataset file path is required to compute dataset digest")
+            try:
+                bundle_digest, _ = _stream_sha256_file(Path(dataset_path_raw))
+            except (OSError, ValueError) as exc:
+                raise StudioError(
+                    "DF618",
+                    f"Dataset file missing or unreadable for digest: {exc}",
+                ) from exc
         plan_opts = {
             "base_model": bundle.base_model,
             "epochs": bundle.epochs,

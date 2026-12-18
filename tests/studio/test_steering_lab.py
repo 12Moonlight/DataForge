@@ -11,6 +11,8 @@ import pytest
 from dataforge_workbench.studio.models import StudioError
 from dataforge_workbench.studio.steering import (
     extract_mean_diff_direction,
+    orthogonalize_attention_heads,
+    orthogonalize_subspace_matrix,
     orthogonalize_weight_matrix,
     project_score,
     render_steering_compare_script,
@@ -250,3 +252,68 @@ def test_steering_extract_script_preserves_u2028_u2029_in_pairs_jsonl(tmp_path: 
     ]
     assert loaded == rows
 
+
+
+def test_protected_projection_and_row_norms():
+    matrix = [[3., 4.], [1., 0.], [0., 0.]]
+    result = orthogonalize_weight_matrix(matrix, [1, 1, 1], protect_direction=[2, 0, 0])
+    assert result[0] == pytest.approx(matrix[0])
+    assert result[1] == pytest.approx([0.5, 0])
+    assert result[2] == pytest.approx([-0.5, 0])
+    preserved = orthogonalize_weight_matrix(matrix, [1, 1, 0], preserve_norm=True)
+    assert preserved[0] == pytest.approx([5**0.5, 2 * 5**0.5])
+    assert preserved[1] == pytest.approx([-1 / 5**0.5, -2 / 5**0.5])
+    assert preserved[2] == [0, 0]
+    assert orthogonalize_weight_matrix(matrix, [1, 0, 0], preserve_norm=True) == matrix
+    assert orthogonalize_weight_matrix(matrix, [1, 1, 1], protect_direction=[2, 2, 2]) == matrix
+    for invalid in ([0, 0, 0], [1, 2]):
+        with pytest.raises(StudioError):
+            orthogonalize_weight_matrix(matrix, [1, 1, 1], protect_direction=invalid)
+
+
+def test_sae_subspace_left_projection() -> None:
+    weights = [[1, 2], [3, 4], [5, 6]]
+    features = [[1, 1, 0], [1, 0, 0], [2, 2, 0]]
+    result = orthogonalize_subspace_matrix(weights, features, strength=0.5)
+    for row, expected in zip(result, [[0.5, 1], [1.5, 2], [5, 6]], strict=True):
+        assert row == pytest.approx(expected)
+    assert weights[0] == [1, 2]
+    assert orthogonalize_subspace_matrix(weights, [[1, 0, 0]], preserve_norm=True) == weights
+
+
+def test_retrieval_head_guard() -> None:
+    weights = [[1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12]]
+    result = orthogonalize_attention_heads(
+        weights, [1, 1], num_heads=3, target_heads=[0, 1], protected_heads=[1],
+        protect_direction=[0, 1], strength=0.5,
+    )
+    assert result[0] == pytest.approx([0.5, 1, 3, 4, 5, 6])
+    assert result[1] == pytest.approx(weights[1])
+    assert orthogonalize_attention_heads(weights, [1, 0], num_heads=3, target_heads=[]) == weights
+    assert weights[0][0] == 1
+
+
+def test_head_norm_restoration_is_local() -> None:
+    weights = [[3, 4, 7, 8], [0, 2, 9, 10]]
+    result = orthogonalize_attention_heads(
+        weights, [1, 1], num_heads=2, protected_heads=[1], preserve_norm=True,
+    )
+    for row, original in zip(result, weights, strict=True):
+        assert row[2:] == original[2:]
+        assert sum(x*x for x in row[:2]) == pytest.approx(sum(x*x for x in original[:2]))
+    assert result[0][:2] != weights[0][:2]
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"num_heads": 0}, {"num_heads": 3}, {"num_heads": 2, "protected_heads": [-1]},
+    {"num_heads": 2, "target_heads": [2]},
+])
+def test_invalid_head_layout(kwargs) -> None:
+    with pytest.raises(StudioError):
+        orthogonalize_attention_heads([[1, 2]], [1], **kwargs)
+
+
+@pytest.mark.parametrize("features", [[], [[0]], [[1, 2]], [[float("nan")]]])
+def test_invalid_features(features) -> None:
+    with pytest.raises(StudioError):
+        orthogonalize_subspace_matrix([[1, 2]], features)

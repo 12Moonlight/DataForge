@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import time
 from dataclasses import asdict, fields
@@ -18,36 +19,196 @@ from ..studio.runtime_telemetry import (
 from .schema import BenchmarkSpec, endpoint_target
 
 _METRICS = ("latency_ms", "ttft_ms", "prefill_tok_per_s", "decode_tok_per_s")
+_MAX_RESPONSE_BYTES = 4_194_304
 
 
-def _http(endpoint, request):
+def _sanitize_api_key(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or any(ch in value for ch in ("\r", "\n", "\0")):
+        raise ValueError("Invalid api_key")
+    stripped = value.strip()
+    return stripped or None
+
+
+def _token_count(value: object) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def _extract_content_text(data: dict) -> tuple[bool, str | None]:
+    if "content" in data:
+        val = data.get("content")
+        return True, val if isinstance(val, str) else None
+    choices = data.get("choices")
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        msg = choices[0].get("message")
+        if isinstance(msg, dict) and "content" in msg:
+            val = msg.get("content")
+            return True, val if isinstance(val, str) else None
+    return False, None
+
+
+def _parse_json_response(raw: bytes) -> dict:
+    data = json.loads(raw)
+    if not isinstance(data, dict) or data.get("error"):
+        raise ValueError("Completion failed")
+    content = data["choices"][0]["message"]["content"]
+    if not isinstance(content, str):
+        raise TypeError("Invalid completion")
+    timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    return {
+        "ok": True,
+        "content": content,
+        "served_model_id": data.get("model"),
+        "model_sha256": data.get("model_sha256"),
+        "prefill_tok_per_s": timings.get("prompt_per_second"),
+        "decode_tok_per_s": timings.get("predicted_per_second"),
+        "ttft_ms": data.get("ttft_ms"),
+        "prompt_tokens": _token_count(usage.get("prompt_tokens")),
+        "completion_tokens": _token_count(usage.get("completion_tokens")),
+    }
+
+
+def _parse_sse_response(response, first_line: bytes, start_ns: int) -> dict:
+    total_bytes = len(first_line)
+    content_parts: list[str] = []
+    ttft_ms: float | None = None
+    served_model_id = None
+    model_sha256 = None
+    prefill_tok_per_s = None
+    decode_tok_per_s = None
+    prompt_tokens = None
+    completion_tokens = None
+    data_buffer: list[str] = []
+
+    def consume_payload(payload_text: str) -> bool:
+        nonlocal ttft_ms, served_model_id, model_sha256
+        nonlocal prefill_tok_per_s, decode_tok_per_s
+        nonlocal prompt_tokens, completion_tokens
+        stripped = payload_text.strip()
+        if not stripped:
+            return False
+        if stripped == "[DONE]":
+            return True
+        chunk = json.loads(stripped)
+        if not isinstance(chunk, dict) or chunk.get("error"):
+            raise ValueError("Completion failed")
+        if isinstance(chunk.get("model"), str):
+            served_model_id = chunk["model"]
+        if isinstance(chunk.get("model_sha256"), str):
+            model_sha256 = chunk["model_sha256"]
+        timings = chunk.get("timings")
+        if isinstance(timings, dict):
+            if timings.get("prompt_per_second") is not None:
+                prefill_tok_per_s = timings["prompt_per_second"]
+            if timings.get("predicted_per_second") is not None:
+                decode_tok_per_s = timings["predicted_per_second"]
+        usage = chunk.get("usage")
+        if isinstance(usage, dict):
+            pt = _token_count(usage.get("prompt_tokens"))
+            ct = _token_count(usage.get("completion_tokens"))
+            if pt is not None:
+                prompt_tokens = pt
+            if ct is not None:
+                completion_tokens = ct
+        choices = chunk.get("choices")
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            choice = choices[0]
+            delta = choice.get("delta")
+            msg = choice.get("message")
+            piece = None
+            if isinstance(delta, dict) and "content" in delta:
+                piece = delta.get("content")
+            elif isinstance(msg, dict) and "content" in msg:
+                piece = msg.get("content")
+            if isinstance(piece, str) and piece != "":
+                if ttft_ms is None:
+                    ttft_ms = (time.perf_counter_ns() - start_ns) / 1e6
+                content_parts.append(piece)
+        if ttft_ms is None and chunk.get("ttft_ms") is not None:
+            ttft_ms = chunk.get("ttft_ms")
+        return False
+
+    current_line = first_line
+    while current_line:
+        text_line = current_line.decode("utf-8", errors="replace").rstrip("\r\n")
+        if text_line == "":
+            if data_buffer:
+                done = consume_payload("\n".join(data_buffer))
+                data_buffer.clear()
+                if done:
+                    break
+        elif text_line.startswith("data:"):
+            payload = text_line[5:].lstrip()
+            if payload == "[DONE]":
+                if data_buffer:
+                    consume_payload("\n".join(data_buffer))
+                    data_buffer.clear()
+                break
+            data_buffer.append(payload)
+            if len(data_buffer) == 1:
+                try:
+                    done = consume_payload(payload)
+                except json.JSONDecodeError:
+                    pass
+                else:
+                    data_buffer.clear()
+                    if done:
+                        break
+        remaining = _MAX_RESPONSE_BYTES - total_bytes
+        if remaining <= 0:
+            if response.read(1):
+                raise ValueError("Oversized completion")
+            break
+        current_line = response.readline(remaining + 1)
+        total_bytes += len(current_line)
+        if total_bytes > _MAX_RESPONSE_BYTES:
+            raise ValueError("Oversized completion")
+
+    if data_buffer:
+        consume_payload("\n".join(data_buffer))
+
+    return {
+        "ok": True,
+        "content": "".join(content_parts),
+        "served_model_id": served_model_id,
+        "model_sha256": model_sha256,
+        "prefill_tok_per_s": prefill_tok_per_s,
+        "decode_tok_per_s": decode_tok_per_s,
+        "ttft_ms": ttft_ms,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+    }
+
+
+def _http(endpoint, request, *, api_key: str | None = None):
     # Direct numeric connection: no proxy settings, DNS or redirect following.
     host, port, path = endpoint_target(endpoint)
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     connection = HTTPConnection(host, port, timeout=120)
     try:
-        connection.request(
-            "POST", path, json.dumps(request), {"Content-Type": "application/json"}
-        )
+        start_ns = time.perf_counter_ns()
+        connection.request("POST", path, json.dumps(request), headers)
         response = connection.getresponse()
         if response.status != 200:
             raise ValueError("Endpoint error")
-        raw = response.read(4_194_305)
-        if len(raw) > 4_194_304:
+        content_type = (response.getheader("Content-Type") or "").lower()
+        first_line = response.readline(_MAX_RESPONSE_BYTES + 1)
+        if len(first_line) > _MAX_RESPONSE_BYTES:
             raise ValueError("Oversized completion")
-        data = json.loads(raw)
-        if data.get("error"):
-            raise ValueError("Completion failed")
-        if not isinstance(data["choices"][0]["message"]["content"], str):
-            raise TypeError("Invalid completion")
-        timings = data.get("timings", {})
-        return {
-            "ok": True,
-            "served_model_id": data.get("model"),
-            "model_sha256": data.get("model_sha256"),
-            "prefill_tok_per_s": timings.get("prompt_per_second"),
-            "decode_tok_per_s": timings.get("predicted_per_second"),
-            "ttft_ms": data.get("ttft_ms"),
-        }
+        is_sse = "text/event-stream" in content_type or first_line.lstrip().startswith(
+            (b"data:", b"event:", b"id:", b"retry:", b":")
+        )
+        if is_sse:
+            return _parse_sse_response(response, first_line, start_ns)
+        rest = response.read(_MAX_RESPONSE_BYTES - len(first_line) + 1)
+        raw = first_line + rest
+        if len(raw) > _MAX_RESPONSE_BYTES:
+            raise ValueError("Oversized completion")
+        return _parse_json_response(raw)
     finally:
         connection.close()
 
@@ -56,13 +217,13 @@ def _number(value):
     return value if type(value) in (int, float) and 0 <= value < math.inf else None
 
 
-def _trial(spec, request, transport):
+def _trial(spec, request, transport, *, api_key: str | None = None):
     start = time.perf_counter_ns()
     try:
         data = (
             transport(request)
             if transport is not None
-            else _http(spec.endpoint, request)
+            else _http(spec.endpoint, request, api_key=api_key)
         )
         if not isinstance(data, dict):
             raise TypeError("Invalid trial response")
@@ -84,11 +245,21 @@ def _trial(spec, request, transport):
         if "latency_ms" in data:
             error = "invalid_latency"
         metrics["latency_ms"] = elapsed
+    has_content, content_text = _extract_content_text(data)
+    if error is None and has_content and (not isinstance(content_text, str) or not content_text.strip()):
+        error = "empty_completion"
     observed = data.get("model_sha256")
     if not isinstance(observed, str) or not re.fullmatch("[0-9a-f]{64}", observed):
         observed = None
     if spec.model_sha256 is not None and observed != spec.model_sha256:
         error = "unverified_model_digest"
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    prompt_tokens = _token_count(data.get("prompt_tokens"))
+    if prompt_tokens is None:
+        prompt_tokens = _token_count(usage.get("prompt_tokens"))
+    completion_tokens = _token_count(data.get("completion_tokens"))
+    if completion_tokens is None:
+        completion_tokens = _token_count(usage.get("completion_tokens"))
     memory = normalize_memory_telemetry(
         peak_rss_mb=data.get("peak_rss_mb"),
         peak_vram_mb=data.get("peak_vram_mb"),
@@ -105,6 +276,8 @@ def _trial(spec, request, transport):
         **metrics,
         "error": error,
         "completed": error is None,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
         "peak_rss_mb": memory.peak_rss_mb,
         "peak_vram_mb": memory.peak_vram_mb,
         "memory_status": memory.status,
@@ -132,7 +305,34 @@ def _stats(runs):
     return stats
 
 
-def run_benchmark(spec: BenchmarkSpec, transport=None) -> dict:
+def _phase_summary(runs):
+    completed_runs = [row for row in runs if row["completed"]]
+    failed_count = len(runs) - len(completed_runs)
+
+    def values(rows, field):
+        return [row[field] for row in rows if row.get(field) is not None]
+
+    latencies = sorted(values(completed_runs, "latency_ms"))
+    summary = {
+        "total_count": len(runs),
+        "completed_count": len(completed_runs),
+        "failed_count": failed_count,
+        "p95_latency_ms": (
+            latencies[math.ceil(0.95 * len(latencies)) - 1] if latencies else None
+        ),
+    }
+    for key in _METRICS:
+        measured = values(completed_runs, key)
+        summary["median_" + key] = median(measured) if measured else None
+    for key in ("prompt_tokens", "completion_tokens"):
+        measured = values(completed_runs, key)
+        summary["median_" + key] = median(measured) if measured else None
+    for key in ("peak_rss_mb", "peak_vram_mb"):
+        summary[key] = max(values(runs, key), default=None)
+    return summary
+
+
+def run_benchmark(spec: BenchmarkSpec, transport=None, api_key: str | None = None) -> dict:
     """Inject transport(request_dict) returning metrics in ms, tokens/s and MB.
 
     An optional baseline label identifies this engine's bundle for paired comparison.
@@ -142,7 +342,11 @@ def run_benchmark(spec: BenchmarkSpec, transport=None) -> dict:
         if transport is not None:
             raise ValueError("Provide only one transport")
         transport = spec.endpoint
-    params = {"temperature": 0, "seed": 0, "max_tokens": 128, "stream": False}
+    raw_key = api_key if api_key is not None else getattr(spec, "api_key", None)
+    if raw_key is None:
+        raw_key = os.environ.get("DATAFORGE_API_KEY")
+    resolved_key = _sanitize_api_key(raw_key)
+    params = {"temperature": 0, "seed": 0, "max_tokens": 128, "stream": True}
     runs = []
     for phase, count in (("cold", spec.cold_runs), ("warm", spec.warm_runs)):
         for repeat in range(count):
@@ -152,11 +356,15 @@ def run_benchmark(spec: BenchmarkSpec, transport=None) -> dict:
                     "model": spec.model_id,
                     "messages": [{"role": "user", "content": prompt}],
                 }
-                result = _trial(spec, request, transport)
+                result = _trial(spec, request, transport, api_key=resolved_key)
                 runs.append(
                     {"phase": phase, "repeat": repeat, "prompt_index": index, **result}
                 )
-    workload = {f.name: getattr(spec, f.name) for f in fields(spec)}
+    workload = {
+        f.name: getattr(spec, f.name)
+        for f in fields(spec)
+        if f.name != "api_key"
+    }
     workload["requested_runtime"] = asdict(spec.requested_runtime)
     if transport is not None:
         workload["endpoint"] = "injected"
@@ -167,4 +375,7 @@ def run_benchmark(spec: BenchmarkSpec, transport=None) -> dict:
         "params": params,
         "all_runs": runs,
         "stats": _stats(runs),
+        "cold_summary": _phase_summary([r for r in runs if r["phase"] == "cold"]),
+        "warm_summary": _phase_summary([r for r in runs if r["phase"] == "warm"]),
+        "failed_count": sum(1 for r in runs if not r["completed"]),
     }

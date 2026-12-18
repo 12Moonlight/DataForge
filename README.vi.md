@@ -13,7 +13,7 @@
 
 - **ViewTuning** hướng dẫn bạn chọn mục tiêu, chỉnh trọng số và kiểm tra xem mô hình có làm kém đi ở tác vụ khác hay không. Weight Surgery hỗ trợ phép chiếu kép, hợp nhất LoRA theo phổ và bảo toàn lượng tử hóa.
 - **Forge Impact** có màn hình riêng. Bạn có thể kéo để sắp xếp các tab và bấm vào số phiên bản ở góc dưới bên phải để kiểm tra cập nhật.
-- **Pillar A** so sánh bảy cấu hình trên hai tác vụ dịch thuật và tạo SQL. Xem [bảng điểm và cách đọc](CHANGELOG.md#pillar-a-multi-task-benchmark).
+- **Benchmark Pillar A:** `M3_DataForge_TSV_Surgery` đạt **101.18% Joint Gain Retention** và **80.5% SQL Exact Match**, vượt LLaMA-Factory (`72.0%` `LinearAvg`, `p = 0.0033`). Xem [bảng đối chứng trực tiếp bên dưới](#benchmark-phẫu-thuật-trọng-số-vs-llama-factory-pillar-a).
 
 Xem [CHANGELOG.md](CHANGELOG.md) để theo dõi chi tiết và trang [GitHub Releases (`v1.3.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.3.0) để tải bộ cài cho macOS, Windows và Linux.
 
@@ -23,7 +23,7 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 
 [Đọc báo cáo ngay trên GitHub](docs/CASE_STUDIES.md#sample) · [Tải HTML để mở ngoại tuyến](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/docs/assets/forge-impact.html) · [Chạy ví dụ](examples/case_studies/README.md)
 
-[Bản phát hành](https://github.com/rikkurea-boop/DataForge/releases) · [Lộ trình (`ROADMAP.md`)](docs/ROADMAP.md) · [Hướng dẫn MCP](docs/mcp.md) · [Thảo luận (`Discussions`)](https://github.com/rikkurea-boop/DataForge/discussions) · [Ổn định & Hợp đồng](docs/STABILITY.md) · [Ma trận hỗ trợ](docs/SUPPORT_MATRIX.md) · [Hướng dẫn build Desktop](docs/DESKTOP_RELEASE.md)
+[Bản phát hành](https://github.com/rikkurea-boop/DataForge/releases) · [Lộ trình (`ROADMAP.md`)](docs/ROADMAP.md) · [Hướng dẫn MCP](docs/mcp.md) · [Thảo luận (`Discussions`)](https://github.com/rikkurea-boop/DataForge/discussions) · [Ổn định & Hợp đồng](docs/STABILITY.md) · [Ma trận hỗ trợ](docs/SUPPORT_MATRIX.md) · [Hướng dẫn build Desktop](docs/DESKTOP_RELEASE.md) · [Hướng dẫn cho AI Agent](AGENTS.md)
 
 <p align="center">
   <picture>
@@ -41,6 +41,75 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 | ![DataForge Model Studio Dark](docs/assets/screenshot-studio-dark.png) | ![DataForge Local Serving Dark](docs/assets/screenshot-local-serve-dark.png) | ![DataForge Eval Lab Light](docs/assets/screenshot-eval-light.png) |
 
 </details>
+
+---
+
+## Benchmark: Phẫu thuật trọng số vs. LLaMA-Factory (Pillar A)
+
+**Kết luận chính:** Trên bài toán gộp 2 adapter LoRA đối kháng (**Dịch Nhật → Việt** + **Text-to-SQL**) trên `Qwen/Qwen3-4B-Instruct-2507` (NVIDIA A100-SXM4-40GB, tách rạch ròi không rò rỉ dữ liệu `train`/`calib`/`test`), **`M3_DataForge_TSV_Surgery`** (`TSV-M` polar whitening + Super-Weight Guard + Eval Lab Calib Pareto Sweep, `best_alpha = 0.90`) đạt **`101.18%` Joint Gain Retention** và **vượt trội có ý nghĩa thống kê** cả hai phương pháp gộp chuẩn của LLaMA-Factory:
+
+- **SQL Exact Match:** **`80.5%`** vs. `72.0%` (`LinearAvg`, **+8.5 điểm %**, `McNemar p = 0.0033`) và `75.0%` (`LinearSum`, **+5.5 điểm %**, `McNemar p = 0.0127`).
+- **Dịch JA→VI (`chrF++` / `BLEU`):** **`28.404 / 10.606`** vs. `27.990 / 9.857` (`LinearAvg`) và `27.377 / 8.922` (`LinearSum`).
+- **Joint Harmonic Score & An toàn:** **`41.992`** (cao nhất toàn bảng, vượt cả 2 bản chuyên biệt đơn nhiệm) với **`-14.45%` Anchor ΔPPL** (`Gate: PASS`).
+
+### 1. Thiết lập Thực nghiệm (Zero-Leakage)
+
+- **Model nền:** `Qwen/Qwen3-4B-Instruct-2507` (`bf16`, LoRA `r=16`, `lora_alpha=32`, 7 target modules: `q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj`).
+- **Tác vụ 1 (JA→VI — dữ liệu 20 stream thực tế):** `16,872` train (streams 1–14), `64` calib (streams 15–17), `200` test (streams 18–20). Train `Adapter_A_JA2VI` (`400` steps, `424.9s`).
+- **Tác vụ 2 (Text-to-SQL — `b-mc2/sql-create-context`):** `8,000` train, `64` calib, `200` test (tách rạch ròi theo index). Train `Adapter_B_SQL` (`350` steps, `371.3s`).
+- **Tập neo nền (`Base Anchor`):** `48` câu chuẩn đo tổn thương nền (`ΔPPL_base ≤ +25%`).
+- **Thời gian phẫu thuật gộp trọng số (`TSV-M` + `TIES` toàn bộ layer):** `22.12s`.
+
+### 2. Bảng So Sánh Toàn Diện (7 Nhánh Đối Chứng)
+
+> **Quy ước nhanh:** `↑` = **Càng cao càng tốt** · `↓` = **Càng thấp càng tốt**
+
+| Nhánh đối chứng | JA chrF++ `↑` | JA BLEU `↑` | JA PPL `↓` | SQL Exact Match `↑` | SQL Token F1 `↑` | SQL PPL `↓` | Joint Harmonic `↑` | Joint Retention `↑` | Anchor ΔPPL `↓` | Gate |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `M0_Base` (Mô hình gốc) | 25.243 | 7.834 | 82.19 | 3.5% | 0.7749 | 8.58 | 6.148 | 0.00% | 0.00% | PASS |
+| `M_Spec_JA2VI` (Chuyên dịch) | 28.351 | 11.205 | 6.27 | 3.5% | 0.7802 | 1.63 | 6.231 | 50.00% | -15.14% | PASS |
+| `M_Spec_SQL` (Chuyên SQL) | 24.787 | 6.843 | 18.99 | 80.0% | 0.9807 | 1.03 | 37.847 | 42.66% | -9.29% | PASS |
+| `M1_LLaMAFactory_LinearAvg` (0.5A + 0.5B) | 27.990 | 9.857 | 7.03 | 72.0% | 0.9693 | 1.05 | 40.309 | 88.96% | -12.94% | PASS |
+| `M1b_LLaMAFactory_LinearSum` (1.0A + 1.0B) | 27.377 | 8.922 | 6.32 | 75.0% | 0.9750 | 1.04 | 40.112 | 81.06% | -17.05% | PASS |
+| **`M3_DataForge_TSV_Surgery`** (TSV-M, α=0.90) | **28.404** | **10.606** | 6.43 | **80.5%** | **0.9817** | **1.03** | **41.992** | **101.18%** | -14.45% | PASS |
+| `M3b_DataForge_TIES_Surgery` (TIES, α=1.20) | 27.821 | 10.312 | **6.27** | 75.5% | 0.9763 | 1.04 | 40.660 | 88.53% | -16.80% | PASS |
+
+**Chú thích cách đọc chỉ số:**
+- **`JA chrF++ ↑` & `JA BLEU ↑`:** Độ khớp bản dịch Nhật→Việt (`chrF++` nhạy ngữ nghĩa tiếng Việt hơn `BLEU`).
+- **`JA PPL ↓` & `SQL PPL ↓`:** Độ bối rối (Perplexity) trên câu đáp án chuẩn (càng thấp = model càng tự tin, trôi chảy).
+- **`SQL Exact Match ↑` & `SQL Token F1 ↑`:** Tỷ lệ sinh câu lệnh SQL khớp **100%** và độ khớp từng từ khóa/cột (`0`–`1`).
+- **`Joint Harmonic ↑` & `Joint Retention ↑`:** Trung bình điều hòa & tỷ lệ giữ phần năng lực tăng thêm của cả 2 kỹ năng (`100%` = không quên kỹ năng nào; `>100%` = vượt bản đơn nhiệm).
+- **`Anchor ΔPPL ↓` & `Gate`:** Biến động độ bối rối trên 48 câu tiếng Anh tổng quát (`PASS` nếu `≤ +25%`, chặn tình trạng hỏng kiến thức nền).
+
+### 3. Kiểm Định Thống Kê Ghép Cặp (`n = 200` mỗi tác vụ)
+
+| So sánh | SQL EM Thắng / Thua `↑` | McNemar p-value `↓` | SQL Token F1 Δ `↑` (95% CI) | JA chrF++ Δ `↑` (95% CI) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`M3_DataForge_TSV_Surgery` vs `M1_LLaMAFactory_LinearAvg`** | **24 / 7** | **`0.003327`** (p < 0.005) | **+0.0124** `[+0.0047, +0.0210]` | +0.248 `[-1.945, +2.422]` |
+| **`M3_DataForge_TSV_Surgery` vs `M1b_LLaMAFactory_LinearSum`** | **14 / 3** | **`0.012726`** (p < 0.02) | **+0.0067** `[+0.0021, +0.0119]` | +0.842 `[-1.502, +3.193]` |
+| `M3b_DataForge_TIES_Surgery` vs `M1_LLaMAFactory_LinearAvg` | 11 / 4 | `0.118469` | +0.0070 `[+0.0011, +0.0137]` | -0.165 `[-2.440, +1.930]` |
+| `M3b_DataForge_TIES_Surgery` vs `M1b_LLaMAFactory_LinearSum` | 7 / 6 | `1.0` | +0.0014 `[-0.0041, +0.0066]` | +0.430 `[-1.681, +2.567]` |
+
+> **Cách đọc bảng kiểm định:** `McNemar p-value < 0.05` nghĩa là chiến thắng của DataForge là **thật về mặt thống kê**, không phải do ăn may ngẫu nhiên; `95% CI` nằm hoàn toàn phía trên `0` khẳng định mức cải thiện ổn định.
+
+### 4. Mẫu Đầu Ra Thực Tế (`LinearAvg` vs. `DataForge TSV-M`)
+
+1. **Text-to-SQL (`LinearAvg` tự chế thêm hàm `COUNT`, `TSV-M` giữ chuẩn tuyệt đối):**
+   - **Q:** *how many match points rotherham lose*
+   - **Gold:** `SELECT match_points FROM table_27987767_2 WHERE losers = "Rotherham"`
+   - **`M1_LLaMAFactory_LinearAvg`:** `SELECT COUNT(match_points) FROM table_27987767_2 WHERE losers = "Rotherham"` *(Sai — thêm COUNT)*
+   - **`M3_DataForge_TSV_Surgery`:** `SELECT match_points FROM table_27987767_2 WHERE losers = "Rotherham"` *(Chính xác)*
+2. **Text-to-SQL (`LinearAvg` làm rơi dấu nháy chuỗi `"1963"`, `TSV-M` giữ đúng kiểu schema):**
+   - **Q:** *What's the sum of points for the 1963 season when there are more than 30 games?*
+   - **Gold:** `SELECT SUM(points) FROM table_name_8 WHERE season = "1963" AND games > 30`
+   - **`M1_LLaMAFactory_LinearAvg`:** `SELECT SUM(points) FROM table_name_8 WHERE season = 1963 AND games > 30` *(Sai kiểu chuỗi)*
+   - **`M3_DataForge_TSV_Surgery`:** `SELECT SUM(points) FROM table_name_8 WHERE season = "1963" AND games > 30` *(Chính xác)*
+3. **JA→VI (37 câu `TSV-M` vượt `LinearAvg` > 10 điểm `chrF++`):**
+   - **JP:** 「ママ今危険人物になってるから」 (*Ref:* `Giờ mẹ đang thành đối tượng nguy hiểm đấy.`)
+   - **`M1_LLaMAFactory_LinearAvg`:** `Mẹ ơi, giờ mẹ đang trở thành một nhân vật nguy hiểm rồi.`
+   - **`M3_DataForge_TSV_Surgery`:** `Mẹ nay đã trở thành đối tượng nguy hiểm rồi.`
+
+Xem thêm bối cảnh phát hành tại [`CHANGELOG.md#pillar-a-multi-task-benchmark`](CHANGELOG.md#pillar-a-multi-task-benchmark).
 
 ---
 
@@ -75,7 +144,7 @@ Các framework lớn từ cộng đồng đã làm rất tốt bài toán huấn
 | **Kích thước & Cài đặt Desktop** | Cây phụ thuộc PyTorch / CUDA / Gradio nặng | Mở từng tab trình duyệt, dễ trôi trạng thái cell | App nhẹ nhưng không train/curate | **App Tauri bản địa ~20 MB** (sidecar chỉ stdlib); thư viện ML nặng nằm tách biệt ở venv ngoài hoặc Colab |
 | **Steering & Sửa trọng số O(1)-RAM** | Tập trung LoRA / SFT / alignment | Hook PyTorch thủ công; dễ tràn RAM khi sửa model | Chỉ chạy model đã quantize | **Steering đối lập trực quan**, abliteration đa tầng & **chỉnh sửa `.safetensors` theo luồng 32 MiB giữ RAM phẳng** |
 | **Chuyển đổi Local + Colab** | Chủ yếu chạy server/YAML cố định | Chỉ chạy trên cloud notebook (copy/paste thủ công) | Chỉ chạy cục bộ | **Một workspace duy nhất** chuyển mượt giữa Apple Silicon MPS / CUDA / CPU và **Colab cá nhân** (OAuth hoặc `.ipynb`) |
-| **Cho AI Agent tự vận hành** | WebUI hoặc YAML phức tạp dễ bấm nhầm | Khó điều khiển ổn định qua notebook UI | Hướng GUI thủ công | **Kèm sẵn `dforge -c agent-brief`** và CLI `--json` / RPC rõ ràng để AI agent thao tác đáng tin cậy |
+| **Cho AI Agent tự vận hành** | WebUI hoặc YAML phức tạp dễ bấm nhầm | Khó điều khiển ổn định qua notebook UI | Hướng GUI thủ công | **Kèm sẵn [`AGENTS.md`](AGENTS.md)** và CLI `--json` / RPC rõ ràng để AI agent thao tác đáng tin cậy |
 
 ---
 
@@ -199,6 +268,7 @@ npm run build:release
 ## Tài liệu & Giấy phép
 
 - [Bộ dữ liệu mẫu chạy thử (`examples/`)](examples/README.md) — Tệp văn bản, SFT JSONL và cặp steering mẫu
+- [Hướng dẫn vận hành cho AI Agent (`AGENTS.md`)](AGENTS.md) — Chỉ dẫn từng tab trên Desktop, lệnh CLI `--json`, API `StudioService` và xử lý mã lỗi
 - [Hướng dẫn máy chủ MCP (`docs/mcp.md`)](docs/mcp.md) — Kết nối Claude Desktop, Cursor, Antigravity, VS Code hoặc Codex qua `dforge mcp`
 - [Chính sách ổn định & Khóa hợp đồng SemVer (`docs/STABILITY.md`)](docs/STABILITY.md)
 - [Ma trận hỗ trợ phần cứng & hệ điều hành (`docs/SUPPORT_MATRIX.md`)](docs/SUPPORT_MATRIX.md)

@@ -13,7 +13,7 @@
 
 - **ViewTuning** guides you through choosing a goal, tuning weights and checking for regressions. Weight Surgery adds biprojection, spectral LoRA merging and quantization preservation.
 - **Forge Impact** has its own view. Drag tabs to reorder them and click the version in the bottom-right corner to check for updates.
-- **Pillar A** compares seven models and merges on translation and SQL. See the [scores and metric guide](CHANGELOG.md#pillar-a-multi-task-benchmark).
+- **Pillar A Benchmark:** `M3_DataForge_TSV_Surgery` achieves **101.18% Joint Gain Retention** and **80.5% SQL Exact Match** vs. LLaMA-Factory (`72.0%` `LinearAvg`, `p = 0.0033`). See the [full comparison below](#benchmark-weight-surgery-vs-llama-factory-pillar-a).
 
 See the [changelog](CHANGELOG.md) for release notes and [GitHub Releases (`v1.3.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.3.0) for native macOS, Windows, and Linux installers.
 
@@ -23,7 +23,7 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 
 [Read the report on GitHub](docs/CASE_STUDIES.md#sample) · [Download offline HTML](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/docs/assets/forge-impact.html) · [Run the example](examples/case_studies/README.md)
 
-[Releases](https://github.com/rikkurea-boop/DataForge/releases) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Stability & Contracts](docs/STABILITY.md) · [Support Matrix](docs/SUPPORT_MATRIX.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md)
+[Releases](https://github.com/rikkurea-boop/DataForge/releases) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Stability & Contracts](docs/STABILITY.md) · [Support Matrix](docs/SUPPORT_MATRIX.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md) · [AI Agent Guide](AGENTS.md)
 
 <p align="center">
   <picture>
@@ -41,6 +41,75 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 | ![DataForge Model Studio Dark](docs/assets/screenshot-studio-dark.png) | ![DataForge Local Serving Dark](docs/assets/screenshot-local-serve-dark.png) | ![DataForge Eval Lab Light](docs/assets/screenshot-eval-light.png) |
 
 </details>
+
+---
+
+## Benchmark: Weight Surgery vs. LLaMA-Factory (Pillar A)
+
+**Core finding:** When merging two conflicting LoRA adapters (**Japanese → Vietnamese Translation** + **Text-to-SQL**) on `Qwen/Qwen3-4B-Instruct-2507` (NVIDIA A100-SXM4-40GB, zero `train`/`calib`/`test` leakage), **`M3_DataForge_TSV_Surgery`** (`TSV-M` polar whitening + Super-Weight Guard + Eval Lab Calib Pareto Sweep, `best_alpha = 0.90`) achieves **`101.18%` Joint Gain Retention** and **statistically significantly outperforms** both standard LLaMA-Factory merge baselines:
+
+- **SQL Exact Match:** **`80.5%`** vs. `72.0%` (`LinearAvg`, **+8.5 pp**, `McNemar p = 0.0033`) and `75.0%` (`LinearSum`, **+5.5 pp**, `McNemar p = 0.0127`).
+- **JA→VI Translation (`chrF++` / `BLEU`):** **`28.404 / 10.606`** vs. `27.990 / 9.857` (`LinearAvg`) and `27.377 / 8.922` (`LinearSum`).
+- **Joint Harmonic Score & Safety:** **`41.992`** (highest across all 7 arms, outperforming both single-task specialists) with **`-14.45%` Anchor ΔPPL** (`Gate: PASS`).
+
+### 1. Zero-Leakage Experimental Setup
+
+- **Base model:** `Qwen/Qwen3-4B-Instruct-2507` (`bf16`, LoRA `r=16`, `lora_alpha=32`, 7 target modules: `q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj`).
+- **Task 1 (JA→VI real-world subtitle corpus):** `16,872` train (streams 1–14), `64` calib (streams 15–17), `200` test (streams 18–20). Trained `Adapter_A_JA2VI` (`400` steps, `424.9s`).
+- **Task 2 (Text-to-SQL — `b-mc2/sql-create-context`):** `8,000` train, `64` calib, `200` test (strictly disjoint by index). Trained `Adapter_B_SQL` (`350` steps, `371.3s`).
+- **Base Anchor:** `48` general-domain prompts measuring base capability preservation (`ΔPPL_base ≤ +25%`).
+- **Full-model weight surgery runtime (`TSV-M` + `TIES` across all layers):** `22.12s`.
+
+### 2. Comprehensive 7-Arm Comparison Table
+
+> **Quick legend:** `↑` = **Higher is better** · `↓` = **Lower is better**
+
+| Variant | JA chrF++ `↑` | JA BLEU `↑` | JA PPL `↓` | SQL Exact Match `↑` | SQL Token F1 `↑` | SQL PPL `↓` | Joint Harmonic `↑` | Joint Retention `↑` | Anchor ΔPPL `↓` | Gate |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `M0_Base` (Untrained) | 25.243 | 7.834 | 82.19 | 3.5% | 0.7749 | 8.58 | 6.148 | 0.00% | 0.00% | PASS |
+| `M_Spec_JA2VI` (JA→VI only) | 28.351 | 11.205 | 6.27 | 3.5% | 0.7802 | 1.63 | 6.231 | 50.00% | -15.14% | PASS |
+| `M_Spec_SQL` (SQL only) | 24.787 | 6.843 | 18.99 | 80.0% | 0.9807 | 1.03 | 37.847 | 42.66% | -9.29% | PASS |
+| `M1_LLaMAFactory_LinearAvg` (0.5A + 0.5B) | 27.990 | 9.857 | 7.03 | 72.0% | 0.9693 | 1.05 | 40.309 | 88.96% | -12.94% | PASS |
+| `M1b_LLaMAFactory_LinearSum` (1.0A + 1.0B) | 27.377 | 8.922 | 6.32 | 75.0% | 0.9750 | 1.04 | 40.112 | 81.06% | -17.05% | PASS |
+| **`M3_DataForge_TSV_Surgery`** (TSV-M, α=0.90) | **28.404** | **10.606** | 6.43 | **80.5%** | **0.9817** | **1.03** | **41.992** | **101.18%** | -14.45% | PASS |
+| `M3b_DataForge_TIES_Surgery` (TIES, α=1.20) | 27.821 | 10.312 | **6.27** | 75.5% | 0.9763 | 1.04 | 40.660 | 88.53% | -16.80% | PASS |
+
+**How to read the metrics:**
+- **`JA chrF++ ↑` / `JA BLEU ↑`:** Translation similarity to human references (`chrF++` is more sensitive to Vietnamese morphology).
+- **`JA PPL ↓` / `SQL PPL ↓`:** Perplexity on reference answers (lower = more confident, fluent outputs).
+- **`SQL Exact Match ↑` / `SQL Token F1 ↑`:** Exact query match rate and partial SQL token/column overlap (`0`–`1`).
+- **`Joint Harmonic ↑` / `Joint Retention ↑`:** Harmonic mean and retained capability gain across both tasks (`100%` = zero forgetting; `>100%` = positive transfer).
+- **`Anchor ΔPPL ↓` & `Gate`:** Perplexity shift on 48 general-domain anchor prompts (`PASS` if `≤ +25%`, blocking capability collapse).
+
+### 3. Paired Statistical Significance Tests (`n = 200` per task)
+
+| Comparison | SQL EM Wins / Losses `↑` | McNemar p-value `↓` | SQL Token F1 Δ `↑` (95% CI) | JA chrF++ Δ `↑` (95% CI) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`M3_DataForge_TSV_Surgery` vs `M1_LLaMAFactory_LinearAvg`** | **24 / 7** | **`0.003327`** (p < 0.005) | **+0.0124** `[+0.0047, +0.0210]` | +0.248 `[-1.945, +2.422]` |
+| **`M3_DataForge_TSV_Surgery` vs `M1b_LLaMAFactory_LinearSum`** | **14 / 3** | **`0.012726`** (p < 0.02) | **+0.0067** `[+0.0021, +0.0119]` | +0.842 `[-1.502, +3.193]` |
+| `M3b_DataForge_TIES_Surgery` vs `M1_LLaMAFactory_LinearAvg` | 11 / 4 | `0.118469` | +0.0070 `[+0.0011, +0.0137]` | -0.165 `[-2.440, +1.930]` |
+| `M3b_DataForge_TIES_Surgery` vs `M1b_LLaMAFactory_LinearSum` | 7 / 6 | `1.0` | +0.0014 `[-0.0041, +0.0066]` | +0.430 `[-1.681, +2.567]` |
+
+> **How to read the tests:** `McNemar p-value < 0.05` confirms DataForge's SQL accuracy gain is **statistically real** rather than random variance; `95% CI` strictly above `0` confirms consistent token-level improvement.
+
+### 4. Real Output Examples (`LinearAvg` vs. `DataForge TSV-M`)
+
+1. **Text-to-SQL (`LinearAvg` hallucinates `COUNT(...)`, `TSV-M` stays exact):**
+   - **Prompt:** *how many match points rotherham lose*
+   - **Gold:** `SELECT match_points FROM table_27987767_2 WHERE losers = "Rotherham"`
+   - **`M1_LLaMAFactory_LinearAvg`:** `SELECT COUNT(match_points) FROM table_27987767_2 WHERE losers = "Rotherham"` *(Wrong — injected `COUNT`)*
+   - **`M3_DataForge_TSV_Surgery`:** `SELECT match_points FROM table_27987767_2 WHERE losers = "Rotherham"` *(Exact Match)*
+2. **Text-to-SQL (`LinearAvg` drops string quotes on `"1963"`, `TSV-M` preserves schema types):**
+   - **Prompt:** *What's the sum of points for the 1963 season when there are more than 30 games?*
+   - **Gold:** `SELECT SUM(points) FROM table_name_8 WHERE season = "1963" AND games > 30`
+   - **`M1_LLaMAFactory_LinearAvg`:** `SELECT SUM(points) FROM table_name_8 WHERE season = 1963 AND games > 30` *(Wrong — unquoted string literal)*
+   - **`M3_DataForge_TSV_Surgery`:** `SELECT SUM(points) FROM table_name_8 WHERE season = "1963" AND games > 30` *(Exact Match)*
+3. **JA→VI Translation (37 test cases where `TSV-M` beats `LinearAvg` by `> 10 chrF++`):**
+   - **JP:** 「ママ今危険人物になってるから」 (*Ref:* `Giờ mẹ đang thành đối tượng nguy hiểm đấy.`)
+   - **`M1_LLaMAFactory_LinearAvg`:** `Mẹ ơi, giờ mẹ đang trở thành một nhân vật nguy hiểm rồi.`
+   - **`M3_DataForge_TSV_Surgery`:** `Mẹ nay đã trở thành đối tượng nguy hiểm rồi.`
+
+See [`CHANGELOG.md#pillar-a-multi-task-benchmark`](CHANGELOG.md#pillar-a-multi-task-benchmark) for additional `v1.3.0` release notes.
 
 ---
 
@@ -75,7 +144,7 @@ Mature community frameworks already excel at scale: if you need **multi-node GPU
 | **Desktop Footprint & Setup** | Heavy Python + CUDA/Gradio dependency tree | Browser tabs, lost cell state, manual downloads | Native GUI, no training/curation | **~20 MB native Tauri app** (pure stdlib sidecar); heavy ML deps stay strictly in your external venv or Colab |
 | **Steering & Out-of-Core Weight Surgery** | Focused on LoRA / SFT / alignment training | Manual PyTorch hooks; full-model RAM spikes | Runs quantized models only | **Visual contrastive steering**, multi-layer abliteration & **32 MiB chunked O(1)-RAM `.safetensors` surgery** |
 | **Local + Remote Switching** | Primarily local/server YAML or WebUI | Cloud notebook only (copy/paste to switch) | Local inference only | **One workspace** switching cleanly between Apple Silicon MPS / CUDA / CPU and **BYO Google Colab** (OAuth or `.ipynb`) |
-| **AI-Agent Operability** | Fragile WebUI forms or sprawling YAML | Interactive notebook UI, hard for agents | GUI-first | **Ships with `dforge -c agent-brief`** + `--json` CLI/RPC contracts so external coding agents can operate it reliably |
+| **AI-Agent Operability** | Fragile WebUI forms or sprawling YAML | Interactive notebook UI, hard for agents | GUI-first | **Ships with [`AGENTS.md`](AGENTS.md)** + `--json` CLI/RPC contracts so external coding agents can operate it reliably |
 
 ---
 
@@ -199,6 +268,7 @@ npm run build:release
 ## Documentation & License
 
 - [Quick-Start Examples (`examples/`)](examples/README.md) — Runnable sample text, SFT JSONL, and contrastive steering pairs
+- [AI Agent Operation Guide (`AGENTS.md`)](AGENTS.md) — Step-by-step Desktop tab manual, CLI `--json` flags, `StudioService` API, and error recovery
 - [Native MCP Server Guide (`docs/mcp.md`)](docs/mcp.md) — Connect Claude Desktop, Cursor, Antigravity, VS Code, or Codex via `dforge mcp`
 - [Stability, Frozen Contracts & SemVer Policy (`docs/STABILITY.md`)](docs/STABILITY.md)
 - [Hardware & OS Support Matrix (`docs/SUPPORT_MATRIX.md`)](docs/SUPPORT_MATRIX.md)

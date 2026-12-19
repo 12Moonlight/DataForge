@@ -78,6 +78,11 @@ class _MockHfOpener:
         return self._routes(req, raw_data)
 
 
+@pytest.fixture(autouse=True)
+def isolated_model_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATAFORGE_MODEL_STORE_DIR", str(tmp_path / "shared"))
+
+
 def _new_service(tmp_path: Path, opener: _MockHfOpener | None = None) -> StudioService:
     backend = InMemorySecretBackend()
     svc = StudioService(
@@ -256,6 +261,8 @@ def test_hf_pull_blocks_pickle_only_and_cleans_poisoned_staging(tmp_path: Path) 
     with pytest.raises(StudioError) as exc2:
         svc_poison.hf_pull(repo_id="attacker/ssti-model", revision=_PINNED_SHA, kind="model")
     assert exc2.value.code == "DF618"
+    row = json.loads((tmp_path / "poison" / "studio" / "hf" / "downloads.json").read_text())[0]
+    assert row["error_code"] == "DF618" and "CHAT_TEMPLATE_SSTI" in row["error"]
     assert not list((tmp_path / "poison" / "studio" / "hf" / ".staging").glob("*"))
     assert not (tmp_path / "poison" / "studio" / "hf" / "models").exists()
 
@@ -295,6 +302,11 @@ def test_hf_pull_valid_safetensors_and_dataset_and_lfs_mismatch(tmp_path: Path) 
     svc = _new_service(tmp_path, _MockHfOpener(routes_ok))
     pulled_model = svc.hf_pull(repo_id="Qwen/Qwen2.5-0.5B-Instruct", revision=_PINNED_SHA, kind="model")
     model_dir = Path(pulled_model["local_dir"])
+    assert model_dir.parent == tmp_path / "shared"
+    assert svc.list_local_models()["models"][0]["source"] == "global"
+    override = svc.hf_pull(repo_id="Qwen/Qwen2.5-0.5B-Instruct", revision=_PINNED_SHA,
+                           model_store_dir=tmp_path / "override")
+    assert Path(override["local_dir"]).parent == tmp_path / "override"
     assert (model_dir / "model.safetensors").is_file()
     assert (model_dir / "config.json").is_file()
     assert not (model_dir / "trust_me.py").exists()
@@ -303,6 +315,7 @@ def test_hf_pull_valid_safetensors_and_dataset_and_lfs_mismatch(tmp_path: Path) 
 
     pulled_ds = svc.hf_pull(repo_id="demo/sft-vi", revision=_PINNED_SHA, kind="dataset")
     ds_dir = Path(pulled_ds["local_dir"])
+    assert ds_dir.parent == svc.hf_dir / "datasets"
     assert (ds_dir / "train.jsonl").is_file()
     assert not (ds_dir / "loading_script.py").exists()
 
@@ -599,3 +612,188 @@ def test_every_hub_request_validates_https_authority(url):
     with pytest.raises(StudioError) as error:
         HuggingFaceHubClient(opener=opener)._open_request(url)
     assert error.value.code == "DF618"
+
+
+def test_transient_drop_resumes_and_reports_verified_progress(tmp_path, monkeypatch):
+    import hashlib
+    from dataforge_workbench.studio import huggingface as hub
+    from dataforge_workbench.studio.hf_catalog import (
+        list_downloads,
+        record_download_state,
+    )
+
+    body = _minimal_safetensors_bytes()
+    digest = hashlib.sha256(body).hexdigest()
+    states = []
+    ranges = []
+
+    class Dropped(_FakeHttpResponse):
+        def read(self, n=-1):
+            if self._stream.tell():
+                raise ConnectionResetError
+            return super().read(11)
+
+    def opener(req):
+        if "/tree/" in req.full_url:
+            return _FakeHttpResponse(json.dumps([{
+                "type": "file", "path": "model.safetensors", "size": len(body), "lfs": {"oid": digest},
+            }]))
+        ranges.append(req.get_header("Range"))
+        if len(ranges) == 1:
+            return Dropped(body)
+        response = _FakeHttpResponse(body[11:], status=206)
+        response.headers = {"Content-Range": f"bytes 11-{len(body)-1}/{len(body)}"}
+        return response
+
+    def record(*args, **kwargs):
+        states.append(record_download_state(*args, **kwargs))
+        return states[-1]
+
+    scan = hub.assert_model_artifact_safe
+
+    def verify(path):
+        assert list_downloads(tmp_path)[0]["status"] == "verifying"
+        return scan(path)
+
+    monkeypatch.setattr(hub, "record_download_state", record)
+    monkeypatch.setattr(hub, "assert_model_artifact_safe", verify)
+    result = HuggingFaceHubClient(opener=opener).pull("org/model", _PINNED_SHA, tmp_path)
+    assert ranges == [None, "bytes=11-"]
+    assert result["files"][0]["sha256"] == digest
+    assert [row["status"] for row in states[-4:]] == ["downloading", "verifying", "finalizing", "completed"]
+    final = states[-4]
+    assert final["downloaded_bytes"] == final["total_bytes"] == len(body)
+    assert final["speed_bps"] > 0 and final["eta_seconds"] == 0
+    assert final["retry_count"] == 1 and final["updated_at"]
+
+
+def test_retry_exhaustion_removes_partial(tmp_path, monkeypatch):
+    from dataforge_workbench.studio import huggingface as hub
+
+    requests = []
+
+    def opener(req):
+        requests.append(req.get_header("Range"))
+        if len(requests) == 1:
+            response = _FakeHttpResponse(b"abc")
+            response.headers = {"Content-Length": "10"}
+            return response
+        raise urllib.error.URLError(TimeoutError())
+
+    monkeypatch.setattr(hub.time, "sleep", lambda _: None)
+    with pytest.raises(StudioError, match="5 attempts"):
+        HuggingFaceHubClient(opener=opener)._download_one_file(
+            repo_id="org/model", revision=_PINNED_SHA, kind="model", rfilename="m.gguf", dest_path=tmp_path / "m.gguf",
+        )
+    assert requests == [None] + ["bytes=3-"] * 4
+    assert not list(tmp_path.iterdir())
+
+
+def test_cancel_sweeps_only_inactive_staging_across_both_roots(tmp_path):
+    from dataforge_workbench.studio.hf_catalog import cancel_download, list_downloads, record_download_state, staging_prefix
+
+    root, shared = tmp_path / "hf", tmp_path / "shared"
+    target, failed, active = (letter * 64 for letter in "abc")
+    for key, status in [(target, "verifying"), (failed, "failed"), (active, "downloading")]:
+        record_download_state(root, key, status=status)
+    for parent in (root, shared):
+        for key in (target, failed, active):
+            folder = parent / ".staging" / (key[:16] + "--tmp")
+            folder.mkdir(parents=True)
+            (folder / ".file.part").write_bytes(b"abc")
+            (folder / "first.shard").write_bytes(b"done")
+    protected = [shared / ".staging" / (staging_prefix(tmp_path / "other", target) + "tmp"),
+                 shared / ".staging" / (target[:16] + "--tmp.previous"), shared / "final"]
+    for folder in protected:
+        folder.mkdir()
+        (folder / "model.gguf").write_bytes(b"keep")
+    entry = cancel_download(root, target)
+    assert entry["status"] == "cancelled" and entry["freed_bytes"] == 28
+    assert cancel_download(root, target)["freed_bytes"] == 28
+    assert next(row for row in list_downloads(root) if row["download_id"] == target) == entry
+    for parent in (root, shared):
+        for key in (target, failed):
+            assert not (parent / ".staging" / (key[:16] + "--tmp")).exists()
+        assert (parent / ".staging" / (active[:16] + "--tmp") / ".file.part").exists()
+    assert all((folder / "model.gguf").exists() for folder in protected)
+
+
+def test_cancel_during_stream_reclaims_open_partial(tmp_path):
+    from dataforge_workbench.studio.hf_catalog import cancel_download, list_downloads
+
+    shared = tmp_path / "shared"
+    body = _minimal_safetensors_bytes()
+
+    class CancelDuringRead(_FakeHttpResponse):
+        def read(self, n=-1):
+            if self._stream.tell():
+                cancel_download(tmp_path, list_downloads(tmp_path)[0]["download_id"])
+                return b""
+            return super().read(13)
+
+    def opener(req):
+        if "/tree/" in req.full_url:
+            return _FakeHttpResponse(json.dumps([{"path": "model.safetensors", "size": len(body)}]))
+        return CancelDuringRead(body)
+
+    with pytest.raises(StudioError, match="cancelled"):
+        HuggingFaceHubClient(opener=opener).pull("org/model", _PINNED_SHA, tmp_path, model_store_dir=shared)
+    entry = list_downloads(tmp_path)[0]
+    assert entry["status"] == "cancelled" and entry["freed_bytes"] == 13
+    assert not list((shared / ".staging").iterdir())
+    assert not list(shared.rglob("model.safetensors"))
+
+
+def test_download_failure_redaction_and_restart(tmp_path):
+    from dataforge_workbench.studio.hf_catalog import (
+        list_downloads,
+        record_download_state,
+    )
+
+    key = "a" * 64
+    error = "Bad hash\nhf_privateToken " + "x" * 250 + " /Users/alice/model"
+    record_download_state(tmp_path, key, status="failed", error=error, error_code="DF618")
+    row = list_downloads(tmp_path)[0]
+    assert row["error_code"] == "DF618" and len(row["error"]) == 240
+    assert row["error"].startswith("Bad hash ") and "privateToken" not in row["error"]
+    for path in ("/Users/alice/file", "/home/alice/file", r"C:\Users\alice\file"):
+        record_download_state(tmp_path, key, status="failed", error=f"Refused {path}")
+        assert "alice" not in (tmp_path / "downloads.json").read_text()
+    record_download_state(tmp_path, key, status="downloading", restart=True)
+    assert {"error", "error_code"}.isdisjoint(list_downloads(tmp_path)[0])
+
+
+def test_pull_rename_failure_restores_shared_model(tmp_path, monkeypatch):
+    import errno
+    import os
+
+    from dataforge_workbench.studio.hf_catalog import list_downloads
+
+    store = tmp_path / "shared"
+    body = _minimal_safetensors_bytes()
+
+    def opener(req):
+        if "/tree/" in req.full_url:
+            return _FakeHttpResponse(json.dumps([{"path": "model.safetensors", "size": len(body)}]))
+        return _FakeHttpResponse(body)
+
+    client = HuggingFaceHubClient(opener=opener)
+    result = client.pull("org/model", _PINNED_SHA, tmp_path, model_store_dir=store)
+    final = Path(result["manifest_path"]).parent
+    (final / "original").write_text("keep")
+    replace = os.replace
+
+    def fail_publish(src, dst):
+        if dst == final and not src.name.endswith(".previous"):
+            assert src.parent == store / ".staging"
+            raise OSError(errno.EXDEV, "Cross-device rename", str(src))
+        replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_publish)
+    with pytest.raises(OSError, match="Cross-device"):
+        client.pull("org/model", _PINNED_SHA, tmp_path, model_store_dir=store)
+    assert (final / "original").read_text() == "keep"
+    assert not list((store / ".staging").iterdir())
+    row = list_downloads(tmp_path)[0]
+    assert row["status"] == "failed" and row["error"] == "Cross-device rename"
+    assert "error_code" not in row

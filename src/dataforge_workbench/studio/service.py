@@ -53,7 +53,7 @@ from dataforge_workbench.security.supply_chain import (
     validate_hf_revision,
 )
 
-from . import service_eval, service_multimodal, service_training, service_weights
+from . import model_store, service_eval, service_multimodal, service_training, service_weights
 from .bundles import (
     DEFAULT_WHISPER_MAX_DURATION_MS,
     MultimodalBundleStore,
@@ -3672,23 +3672,29 @@ class StudioService:
     def _list_pulled_hf_entries(self, kind: str) -> list[dict[str, Any]]:
         sub = "models" if kind == "model" else "datasets"
         base = self.hf_dir / sub
-        if not base.is_dir():
-            return []
+        bases = {base}
+        if kind == "model":
+            bases.add(Path(model_store.model_store_get_config()["directory"]))
         items: list[dict[str, Any]] = []
-        for manifest_path in sorted(base.glob("*/manifest.json")):
+        for manifest_path in sorted(p for root in bases for p in root.glob("*/manifest.json")):
             try:
-                raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
-            if not isinstance(raw, Mapping):
+                with open_artifact_file(manifest_path) as stream:
+                    body = stream.read(model_store.MAX_JSON + 1)
+                if len(body) > model_store.MAX_JSON:
+                    continue
+                raw = json.loads(body)
+                if not isinstance(raw, Mapping) or not isinstance(raw.get("files", []), list):
+                    continue
+                total_bytes = int(raw.get("total_bytes") or 0)
+            except (OSError, ValueError, TypeError, OverflowError, RecursionError):
                 continue
             items.append(
                 {
                     "repo_id": str(raw.get("repo_id") or ""),
                     "kind": str(raw.get("kind") or kind),
                     "revision": str(raw.get("revision") or ""),
-                    "local_dir": str(raw.get("local_dir") or manifest_path.parent),
-                    "total_bytes": int(raw.get("total_bytes") or 0),
+                    "local_dir": str(manifest_path.parent),
+                    "total_bytes": total_bytes,
                     "file_count": len(raw.get("files") or []),
                     "pulled_at": str(raw.get("pulled_at") or ""),
                 }
@@ -3952,6 +3958,15 @@ class StudioService:
             safetensors_only=safetensors_only,
         )
 
+    model_store_get_config = staticmethod(model_store.model_store_get_config)
+    model_store_set_dir = staticmethod(model_store.model_store_set_dir)
+    scan_external_models = staticmethod(model_store.scan_external_models)
+    register_external_model_path = staticmethod(model_store.register_external_model_path)
+    unregister_external_model_path = staticmethod(model_store.unregister_external_model_path)
+
+    def list_local_models(self) -> dict[str, Any]:
+        return model_store.list_local_models(self.hf_dir)
+
     def hf_pull(
         self,
         *,
@@ -3959,8 +3974,9 @@ class StudioService:
         revision: str,
         kind: str = "model",
         files: Sequence[str] | None = None,
+        model_store_dir: str | Path | None = None,
     ) -> dict[str, Any]:
-        """Pull a pinned 40-char Commit-SHA model or dataset safely into `<workspace>/studio/hf/`."""
+        """Keep transfer state local to this workspace, even for shared models."""
         clean_repo = validate_hf_repo_id(repo_id)
         pinned = validate_hf_revision(revision, required=True)
         assert pinned is not None
@@ -3972,6 +3988,7 @@ class StudioService:
             self.hf_dir,
             kind=kind,
             selected_files=files,
+            model_store_dir=model_store.model_root(model_store_dir) if kind == "model" else None,
         )
 
     def hf_push(

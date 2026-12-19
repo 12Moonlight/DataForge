@@ -17,7 +17,12 @@ from dataforge_workbench.security.paths import (
     reject_link_ancestors,
 )
 from dataforge_workbench.security.secrets import redact_secret_text
-from dataforge_workbench.studio.gguf_library import free_disk_bytes, origin_summary, reuse_gguf
+from dataforge_workbench.studio import model_store
+from dataforge_workbench.studio.gguf_library import (
+    free_disk_bytes,
+    origin_summary,
+    reuse_gguf,
+)
 from dataforge_workbench.studio.hf_catalog import (
     build_model_file_catalog,
     cancel_download,
@@ -87,7 +92,13 @@ def _gguf_selection(raw: dict[str, Any]) -> dict[str, tuple[int, str]]:
 
 
 def _pulled_library(hf_dir: Path, kind: str, verify_gguf: str | None = None) -> list[dict[str, Any]]:
-    base = hf_dir / ("models" if kind == "model" else "datasets")
+    bases = [hf_dir / ("models" if kind == "model" else "datasets")]
+    if kind == "model":
+        bases.append(Path(model_store.model_store_get_config()["directory"]))
+    return [item for base in dict.fromkeys(bases) for item in _library_at(base, kind, verify_gguf)]
+
+
+def _library_at(base: Path, kind: str, verify_gguf: str | None) -> list[dict[str, Any]]:
     try:
         reject_link_ancestors(base)
     except (OSError, ValueError):
@@ -172,9 +183,22 @@ def _gguf_worker(action: str, workspace: str, value: str) -> int:
 
 def _hf_command(args: argparse.Namespace, json_output: bool) -> int:
     try:
-        workspace = args.workspace.resolve()
-        hf_dir = workspace / "studio" / "hf"
-        if args.hf_command == "cancel":
+        if hasattr(args, "workspace"):
+            workspace = args.workspace.resolve()
+            hf_dir = workspace / "studio" / "hf"
+        if args.hf_command == "model-store-get-config":
+            result = model_store.model_store_get_config()
+        elif args.hf_command == "model-store-set-dir":
+            result = model_store.model_store_set_dir(args.directory)
+        elif args.hf_command == "list-local-models":
+            result = model_store.list_local_models(hf_dir)
+        elif args.hf_command == "scan-external-models":
+            result = model_store.scan_external_models(args.folder)
+        elif args.hf_command == "register-external-model-path":
+            result = model_store.register_external_model_path(args.path)
+        elif args.hf_command == "unregister-external-model-path":
+            result = model_store.unregister_external_model_path(args.path)
+        elif args.hf_command == "cancel":
             entry = cancel_download(hf_dir, args.download_id, cleanup_partial=args.cleanup_partial)
             result = {"ok": True, "download": entry}
         elif args.hf_command == "tree":
@@ -189,7 +213,7 @@ def _hf_command(args: argparse.Namespace, json_output: bool) -> int:
                 args.repo_id.strip(), args.revision.strip(), entries, kind=args.kind,
                 vram_bytes=vram_bytes, ram_bytes=ram_bytes, unified_memory=args.unified,
             )
-            result["free_disk_bytes"] = free_disk_bytes(hf_dir / ".staging")
+            result["free_disk_bytes"] = free_disk_bytes((model_store.model_root() if args.kind == "model" else hf_dir) / ".staging")
             has_readme = any(
                 isinstance(entry, Mapping)
                 and str(entry.get("path") or entry.get("rfilename") or "").strip().lower() == "readme.md"

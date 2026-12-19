@@ -44,6 +44,7 @@ it("isolates the same GGUF's file verification from an overlapping diagnostic St
   };
   invokeMock.mockImplementation(async (command: string, args?: { action?: string; verifyGguf?: string }) => {
     switch (command) {
+      case "list_local_models": return { models: [], registered_paths: [], truncated: false };
       case "hf_downloads_list":
         return args?.verifyGguf === verifyId ? verification.promise : library;
       case "local_runtime_control":
@@ -95,9 +96,30 @@ it("isolates the same GGUF's file verification from an overlapping diagnostic St
   chatStaysOff();
   expect(libraryView.queryByText("Local serving stopped")).not.toBeInTheDocument();
   expect(onSelectBaseModel).not.toHaveBeenCalled();
-  const permitted = new Set(["hf_downloads_list", "local_runtime_control", "studio_hf_search", "studio_local_probe"]);
+  expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "list_local_models")).toEqual([["list_local_models", {}]]);
+  const permitted = new Set(["list_local_models", "hf_downloads_list", "local_runtime_control", "studio_hf_search", "studio_local_probe"]);
   expect(invokeMock.mock.calls.filter(([cmd]) => !permitted.has(cmd))).toEqual([]);
   const diagnosticActions = invokeMock.mock.calls
     .filter(([cmd, args]) => cmd === "local_runtime_control" && args?.action !== "status");
   expect(diagnosticActions).toEqual([["local_runtime_control", { action: "stop" }]]);
+});
+
+it("shows transfer metrics, stale connections, verification and reclaimed space", async () => {
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+  const downloads = [
+    { download_id: "a", status: "downloading", downloaded_bytes: 25, total_bytes: 100,
+      updated_at: new Date(Date.now() - 11000).toISOString(), speed_bps: 13002342, eta_seconds: 135, retry_count: 2 },
+    { download_id: "b", status: "verifying", downloaded_bytes: 100, total_bytes: 100 },
+    { download_id: "d", status: "failed", error_code: "DF618", error: "SHA-256 mismatch" },
+    { download_id: "e", status: "failed" },
+    { download_id: "c", status: "cancelled", freed_bytes: 2 ** 31 },
+  ];
+  invokeMock.mockImplementation(async (command: string) => command === "hf_downloads_list"
+    ? { downloads, pulled_models: [], pulled_datasets: [] } : { results: [] });
+  render(<LanguageProvider><HuggingFaceHubSearchPullPanel ready onSelectBaseModel={vi.fn()} /></LanguageProvider>);
+  fireEvent.click(await screen.findByRole("tab", { name: labels.downloadsTab + " (2)" }));
+  for (const detail of ["DF618", "SHA-256 mismatch", "No reason recorded. Check Diagnostics.", "12.4 MiB/s", "~2m 15s", labels.stalled, labels.verifying, labels.verifyDetail,
+    "Reconnecting (attempt 2/5)…", "Cancelled & freed 2.00 GiB"]) {
+    expect(screen.getByText(detail)).toBeVisible();
+  }
 });

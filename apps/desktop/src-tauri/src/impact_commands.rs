@@ -20,6 +20,7 @@ const RUNTIME_ENV: &[&str] = &[
     "WINDIR",
     "APPDATA",
     "LOCALAPPDATA",
+    "DATAFORGE_MODEL_STORE_DIR",
     "TMPDIR",
     "TEMP",
     "TMP",

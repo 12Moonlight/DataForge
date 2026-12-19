@@ -23,7 +23,7 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 
 [Read the report on GitHub](docs/CASE_STUDIES.md#sample) · [Download offline HTML](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/docs/assets/forge-impact.html) · [Run the example](examples/case_studies/README.md)
 
-[Releases](https://github.com/rikkurea-boop/DataForge/releases) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Stability & Contracts](docs/STABILITY.md) · [Support Matrix](docs/SUPPORT_MATRIX.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md) · [AI Agent Guide](AGENTS.md)
+[Releases](https://github.com/rikkurea-boop/DataForge/releases) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Stability & Contracts](docs/STABILITY.md) · [Support Matrix](docs/SUPPORT_MATRIX.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md)
 
 <p align="center">
   <picture>
@@ -144,7 +144,7 @@ Mature community frameworks already excel at scale: if you need **multi-node GPU
 | **Desktop Footprint & Setup** | Heavy Python + CUDA/Gradio dependency tree | Browser tabs, lost cell state, manual downloads | Native GUI, no training/curation | **~20 MB native Tauri app** (pure stdlib sidecar); heavy ML deps stay strictly in your external venv or Colab |
 | **Steering & Out-of-Core Weight Surgery** | Focused on LoRA / SFT / alignment training | Manual PyTorch hooks; full-model RAM spikes | Runs quantized models only | **Visual contrastive steering**, multi-layer abliteration & **32 MiB chunked O(1)-RAM `.safetensors` surgery** |
 | **Local + Remote Switching** | Primarily local/server YAML or WebUI | Cloud notebook only (copy/paste to switch) | Local inference only | **One workspace** switching cleanly between Apple Silicon MPS / CUDA / CPU and **BYO Google Colab** (OAuth or `.ipynb`) |
-| **AI-Agent Operability** | Fragile WebUI forms or sprawling YAML | Interactive notebook UI, hard for agents | GUI-first | **Ships with [`AGENTS.md`](AGENTS.md)** + `--json` CLI/RPC contracts so external coding agents can operate it reliably |
+| **AI-Agent Operability** | Fragile WebUI forms or sprawling YAML | Interactive notebook UI, hard for agents | GUI-first | **Ships with `dforge -c agent-brief`** + `--json` CLI/RPC contracts so external coding agents can operate it reliably |
 
 ---
 
@@ -268,7 +268,6 @@ npm run build:release
 ## Documentation & License
 
 - [Quick-Start Examples (`examples/`)](examples/README.md) — Runnable sample text, SFT JSONL, and contrastive steering pairs
-- [AI Agent Operation Guide (`AGENTS.md`)](AGENTS.md) — Step-by-step Desktop tab manual, CLI `--json` flags, `StudioService` API, and error recovery
 - [Native MCP Server Guide (`docs/mcp.md`)](docs/mcp.md) — Connect Claude Desktop, Cursor, Antigravity, VS Code, or Codex via `dforge mcp`
 - [Stability, Frozen Contracts & SemVer Policy (`docs/STABILITY.md`)](docs/STABILITY.md)
 - [Hardware & OS Support Matrix (`docs/SUPPORT_MATRIX.md`)](docs/SUPPORT_MATRIX.md)

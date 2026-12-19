@@ -79,6 +79,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const WEIGHTS_OP_TIMEOUT: Duration = Duration::from_secs(60);
 const URL_INSPECT_TIMEOUT: Duration = Duration::from_secs(30);
+const HF_PULL_TIMEOUT: Duration = Duration::from_secs(14_400);
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(900);
 const URL_IMPORT_TIMEOUT: Duration = Duration::from_secs(900);
 const PLUGIN_INSTALL_TIMEOUT: Duration = Duration::from_secs(1800);
@@ -412,6 +413,7 @@ fn sidecar_forwarded_env_keys() -> &'static [&'static str] {
             "COMSPEC",
             "PATHEXT",
             "PATH",
+            "DATAFORGE_MODEL_STORE_DIR",
             "HF_HOME",
             "HUGGINGFACE_HUB_CACHE",
             "SSL_CERT_FILE",
@@ -429,6 +431,7 @@ fn sidecar_forwarded_env_keys() -> &'static [&'static str] {
             "LANG",
             "LC_ALL",
             "USER",
+            "DATAFORGE_MODEL_STORE_DIR",
             "HF_HOME",
             "HUGGINGFACE_HUB_CACHE",
             "SSL_CERT_FILE",
@@ -450,6 +453,7 @@ fn sidecar_forwarded_env_keys() -> &'static [&'static str] {
             "DBUS_SESSION_BUS_ADDRESS",
             "LANG",
             "PATH",
+            "DATAFORGE_MODEL_STORE_DIR",
             "HF_HOME",
             "HUGGINGFACE_HUB_CACHE",
             "SSL_CERT_FILE",
@@ -2711,6 +2715,12 @@ pub fn run() {
             studio_vector_edit,
             studio_runs_list,
             studio_run_cancel,
+            hf_browser_commands::model_store_get_config,
+            hf_browser_commands::model_store_set_dir,
+            hf_browser_commands::list_local_models,
+            hf_browser_commands::scan_external_models,
+            hf_browser_commands::register_external_model_path,
+            hf_browser_commands::unregister_external_model_path,
             hf_browser_commands::hf_model_tree,
             hf_browser_commands::hf_downloads_list,
             hf_browser_commands::hf_import_gguf,

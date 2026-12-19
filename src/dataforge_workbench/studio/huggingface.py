@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import concurrent.futures
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -42,14 +43,21 @@ from dataforge_workbench.state import LocalFileLock
 from dataforge_workbench.studio.gguf_library import _layout, free_disk_bytes, reuse_gguf
 from dataforge_workbench.studio.hf_catalog import (
     _complete_gguf_shard_group,
+    cancel_download,
     gguf_shard_group,
     hf_file_size,
     list_downloads,
     parse_gguf_quant,
     recommend_gguf_quant,
     record_download_state,
+    staging_prefix,
 )
 from dataforge_workbench.studio.models import StudioError, utc_now_iso
+
+
+class _StreamInterrupted(Exception):
+    """Retry only transport errors, never local filesystem errors."""
+
 
 HF_HUB_BASE_URL = "https://huggingface.co"
 HF_ALLOWED_API_HOSTS = frozenset({"huggingface.co", "www.huggingface.co"})
@@ -469,7 +477,7 @@ class HuggingFaceHubClient:
         self._custom_opener = opener is not None
         self._local_avatar_cache: dict[str, str] = {}
         if opener is not None:
-            self._opener = opener
+            self._opener = self._download_opener = opener
             self._avatar_opener = opener
         else:
             allowed_hosts = frozenset(set(HF_ALLOWED_API_HOSTS) | {self._base_host})
@@ -482,6 +490,7 @@ class HuggingFaceHubClient:
                 urllib.request.ProxyHandler({}), PublicHTTPSHandler(), handler
             )
             self._opener = lambda req: url_opener.open(req, timeout=self._timeout_s)
+            self._download_opener = lambda req: url_opener.open(req, timeout=min(18, self._timeout_s))
             self._avatar_opener = lambda req: url_opener.open(req, timeout=2.5)
 
     def __repr__(self) -> str:
@@ -501,6 +510,7 @@ class HuggingFaceHubClient:
         data: Any = None,
         headers: Mapping[str, str] | None = None,
         include_auth: bool = True,
+        streaming: bool = False,
     ) -> Any:
         _validate_https_url(url)
         merged = self._auth_headers(url) if include_auth else {"User-Agent": "DataForge-Studio/1.0.0"}
@@ -508,10 +518,12 @@ class HuggingFaceHubClient:
             merged.update(headers)
         req = urllib.request.Request(url, data=data, headers=merged, method=method)
         try:
-            return self._opener(req)
+            return (self._download_opener if streaming else self._opener)(req)
         except StudioError:
             raise
-        except PluginError:
+        except PluginError as exc:
+            if streaming and exc.kind in {"timeout", "operation_failed"}:
+                raise _StreamInterrupted from None
             raise StudioError("DF618", "Blocked unsafe or unreachable Hugging Face network destination") from None
         except urllib.error.HTTPError as exc:
             # Error bodies, reasons and signed URLs can echo credentials verbatim.
@@ -520,7 +532,9 @@ class HuggingFaceHubClient:
             if exc.code in {401, 403}:
                 raise StudioError("DF618", f"Hugging Face authentication or access denied ({safe_detail})") from None
             raise StudioError("DF099", f"Hugging Face Hub request failed ({safe_detail})") from None
-        except (urllib.error.URLError, OSError, ValueError):
+        except (OSError, http.client.IncompleteRead, ValueError) as exc:
+            if streaming and not isinstance(exc, ValueError):
+                raise _StreamInterrupted from None
             raise StudioError("DF099", "Hugging Face Hub network request failed") from None
 
     def _request_json(
@@ -941,6 +955,9 @@ class HuggingFaceHubClient:
         expected_lfs_oid: str | None = None,
         max_bytes: int = HF_MAX_FILE_BYTES,
         resume: bool = False,
+        on_retry: Callable[[int], None] | None = None,
+        on_verifying: Callable[[int], None] | None = None,
+        managed_staging: bool = False,
         on_progress: Callable[[int, int | None], None] | None = None,
         cancel_check: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
@@ -957,29 +974,30 @@ class HuggingFaceHubClient:
 
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = dest_path.with_name(f".{dest_path.name}.part")
-        digest = hashlib.sha256()
-        metadata = None
-        if resume:
-            try:
-                metadata = tmp_path.lstat()
-            except FileNotFoundError:
-                metadata = None
-            if metadata is not None and (
-                is_link_metadata(metadata) or not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
-            ):
-                raise StudioError("DF618", "Unsafe Hugging Face partial download file")
         owned_tmp = False
-        try:
+
+        def transfer(resume: bool) -> tuple[int, bool]:
+            nonlocal owned_tmp
+            metadata = None
+            if resume:
+                try:
+                    metadata = tmp_path.lstat()
+                except FileNotFoundError:
+                    pass
+                if metadata is not None:
+                    if is_link_metadata(metadata) or not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                        raise StudioError("DF618", "Unsafe Hugging Face partial download file")
+                    owned_tmp = True
             check_cancelled()
             offset = metadata.st_size if resume and metadata and 0 < metadata.st_size < max_bytes else 0
             headers = {"Range": f"bytes={offset}-"} if offset else None
             try:
-                response = self._open_request(url, method="GET", headers=headers)
+                response = self._open_request(url, streaming=True, method="GET", headers=headers)
             except StudioError as exc:
                 if not offset or "HTTP 416" not in exc.message:
                     raise
                 offset = 0
-                response = self._open_request(url, method="GET")
+                response = self._open_request(url, streaming=True, method="GET")
             with response as resp:
                 response_headers = getattr(resp, "headers", None) or {}
                 total_bytes = offset if resume and getattr(resp, "status", 200) == 206 else 0
@@ -987,6 +1005,8 @@ class HuggingFaceHubClient:
                 content_range = response_headers.get("Content-Range")
                 content_length = response_headers.get("Content-Length")
                 expected_total = total_bytes + int(content_length) if content_length and content_length.isdecimal() else None
+                if resumed and not content_range and not expected_lfs_oid:
+                    raise StudioError("DF618", "Missing Hugging Face download range")
                 if content_range:
                     match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range)
                     if not match or int(match[1]) != total_bytes or int(match[2]) + 1 != int(match[3]):
@@ -995,25 +1015,54 @@ class HuggingFaceHubClient:
                 if expected_total is not None and expected_total > max_bytes:
                     raise StudioError("DF618", "Hugging Face download exceeds byte limit")
                 mode = "ab" if resumed else ("wb" if resume else "xb")
-                with tmp_path.open(mode) as out_fh:
+                with tmp_path.open(mode, buffering=0) as out_fh:
                     owned_tmp = True
                     if on_progress:
                         on_progress(total_bytes, expected_total)
                     while True:
                         check_cancelled()
-                        chunk = resp.read(HF_DOWNLOAD_CHUNK_BYTES)
+                        try:
+                            chunk = resp.read(HF_DOWNLOAD_CHUNK_BYTES)
+                        except (OSError, http.client.IncompleteRead):
+                            raise _StreamInterrupted from None
+                        check_cancelled()
                         if not chunk:
                             break
                         total_bytes += len(chunk)
                         if total_bytes > max_bytes:
                             raise StudioError("DF618", "Hugging Face download exceeds byte limit")
-                        out_fh.write(chunk)
+                        if out_fh.write(chunk) != len(chunk):
+                            raise OSError("Short write during Hugging Face download")
                         if not resumed:
                             digest.update(chunk)
                         if on_progress:
                             on_progress(total_bytes, expected_total)
+                if expected_total is None and on_progress:
+                    on_progress(total_bytes, total_bytes)
                 if expected_total is not None and total_bytes != expected_total:
-                    raise StudioError("DF618", "Incomplete Hugging Face download")
+                    if total_bytes < expected_total:
+                        raise _StreamInterrupted
+                    raise StudioError("DF618", "Invalid Hugging Face download size")
+            return total_bytes, resumed
+
+        try:
+            for attempt in range(5):
+                digest = hashlib.sha256()
+                try:
+                    total_bytes, resumed = transfer(resume)
+                    break
+                except _StreamInterrupted:
+                    check_cancelled()
+                    if attempt == 4:
+                        raise StudioError("DF099", "Hugging Face download interrupted after 5 attempts") from None
+                    resume = owned_tmp
+                    if on_retry:
+                        on_retry(attempt + 1)
+                    for _ in range(2 ** attempt):
+                        time.sleep(0.2)
+                        check_cancelled()
+            if on_verifying:
+                on_verifying(total_bytes)
             if resumed:
                 with tmp_path.open("rb") as stream:
                     for chunk in iter(lambda: stream.read(HF_DOWNLOAD_CHUNK_BYTES), b""):
@@ -1029,7 +1078,8 @@ class HuggingFaceHubClient:
             os.replace(tmp_path, dest_path)
             owned_tmp = False
         finally:
-            if owned_tmp or (resume and metadata is not None):
+            # A pull owns the whole tree and counts partial bytes after closing the file.
+            if owned_tmp and not managed_staging:
                 tmp_path.unlink(missing_ok=True)
 
         return {"path": rfilename, "size": total_bytes, "sha256": actual_sha256}
@@ -1042,6 +1092,7 @@ class HuggingFaceHubClient:
         *,
         kind: str = "model",
         selected_files: Sequence[str] | None = None,
+        model_store_dir: Path | None = None,
     ) -> dict[str, Any]:
         """Pull a pinned-SHA repository safely, blocking pickle/remote-code and verifying artifacts."""
         clean_repo = validate_hf_repo_id(repo_id)
@@ -1050,6 +1101,11 @@ class HuggingFaceHubClient:
         if kind not in {"model", "dataset"}:
             raise StudioError("DF618", "kind must be 'model' or 'dataset'")
 
+        kind_dir = Path(dest_root) / ("models" if kind == "model" else "datasets")
+        if kind == "dataset":
+            model_store_dir = None
+        elif model_store_dir is not None:
+            kind_dir = model_store_dir
         selected_set = {str(item).strip() for item in (selected_files or ()) if str(item).strip()}
         if kind == "model" and selected_set and all(name.lower().endswith(".gguf") and not gguf_shard_group(name)
                                                     for name in selected_set):
@@ -1058,7 +1114,7 @@ class HuggingFaceHubClient:
             cache_key = json.dumps([kind, clean_repo, pinned_rev, sorted(selected_set)])
             suffix = hashlib.sha256(cache_key.encode()).hexdigest()[:16]
             label = f"{clean_repo.replace('/', '--')}--{pinned_rev[:12]}--{suffix}"
-            saved = reuse_gguf(Path(dest_root) / "models" / label, clean_repo, pinned_rev,
+            saved = reuse_gguf(kind_dir / label, clean_repo, pinned_rev,
                                {name: (0, None) for name in selected_set})
             if saved:
                 return saved
@@ -1110,54 +1166,68 @@ class HuggingFaceHubClient:
         slug = clean_repo.replace("/", "--")
         key = json.dumps([kind, clean_repo, pinned_rev, sorted(rf for rf, _, _, _ in chosen) if selected_set else []])
         download_id = hashlib.sha256(key.encode()).hexdigest()
-        kind_dir = Path(dest_root) / ("models" if kind == "model" else "datasets")
         suffix = f"--{download_id[:16]}" if selected_set else ""
         final_dir = kind_dir / f"{slug}--{pinned_rev[:12]}{suffix}"
-        if kind == "model" and all(reason == "gguf" for _, reason, _, _ in chosen):
-            # Serialize across competing browser clicks before starting a transfer.
-            expected = {name: (size, oid) for name, _, oid, size in chosen}
-            if selected_set and set(expected) != selected_set:
-                raise StudioError("DF618", "Missing file in GGUF selection")
-            lock_root = Path(dest_root) / ".locks"
-            lock_root.mkdir(parents=True, exist_ok=True)
-            reject_link_ancestors(lock_root)
-            with LocalFileLock(lock_root / f"gguf-{download_id}.lock", timeout=120):
+        gguf_only = kind == "model" and all(reason == "gguf" for _, reason, _, _ in chosen)
+        lock_root = (model_store_dir or Path(dest_root)) / ".locks"
+        lock_root.mkdir(parents=True, exist_ok=True)
+        reject_link_ancestors(lock_root)
+        lock_name = "gguf" if gguf_only else "transfer"
+        with LocalFileLock(lock_root / f"{lock_name}-{download_id}.lock", timeout=120):
+            if gguf_only:
+                expected = {name: (size, oid) for name, _, oid, size in chosen}
+                if selected_set and set(expected) != selected_set:
+                    raise StudioError("DF618", "Missing file in GGUF selection")
                 saved = reuse_gguf(final_dir, clean_repo, pinned_rev, expected)
                 if saved:
                     return saved
-                return self._pull_files(
-                    Path(dest_root), final_dir, clean_repo, pinned_rev, kind, download_id, chosen, skipped,
-                )
-        return self._pull_files(
-            Path(dest_root), final_dir, clean_repo, pinned_rev, kind, download_id, chosen, skipped,
-        )
+            return self._pull_files(
+                Path(dest_root), final_dir, clean_repo, pinned_rev, kind, download_id, chosen, skipped, model_store_dir,
+            )
 
     def _pull_files(
         self, dest_root: Path, final_dir: Path, clean_repo: str, pinned_rev: str,
         kind: str, download_id: str, chosen: list[tuple[str, str, str | None, int]],
-        skipped: list[dict[str, str]],
+        skipped: list[dict[str, str]], model_store_dir: Path | None = None,
     ) -> dict[str, Any]:
-        staging_parent = dest_root / ".staging"
-        staging_parent.mkdir(parents=True, exist_ok=True)
-        if is_link_metadata(staging_parent.lstat()):
-            raise StudioError("DF618", "Unsafe Hugging Face staging directory")
-        if any(reason == "gguf" for _, reason, _, _ in chosen):
-            # Final gate after cache reuse, because free capacity can change since browsing.
-            available = free_disk_bytes(staging_parent)
-            if available is not None and sum(size for _, _, _, size in chosen) > available:
-                raise StudioError("DF618", "Insufficient free space for the selected GGUF transfer")
-        staging_dir = Path(tempfile.mkdtemp(prefix=f"{download_id[:16]}--", dir=staging_parent))
-        if is_link_metadata(staging_dir.lstat()):
-            raise StudioError("DF618", "Unsafe Hugging Face staging directory")
         expected_total = (
             sum(size for _, _, _, size in chosen) if all(size for _, _, _, size in chosen) else None
         )
         record_download_state(
             dest_root, download_id, status="downloading", restart=True, repo_id=clean_repo,
             revision=pinned_rev, kind=kind, file=chosen[0][0], downloaded_bytes=0, total_bytes=expected_total,
+            speed_bps=0, eta_seconds=None, retry_count=0, freed_bytes=0,
         )
+
+        def record_failure(exc: Exception) -> dict[str, Any]:
+            # OSError.__str__ may include both local paths in a failed rename.
+            message = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+            return record_download_state(
+                dest_root, download_id, status="failed", error=message or type(exc).__name__,
+                error_code=exc.code if isinstance(exc, StudioError) else None,
+            )
+
+        try:
+            staging_parent = (model_store_dir or dest_root) / ".staging"
+            staging_parent.mkdir(parents=True, exist_ok=True)
+            if is_link_metadata(staging_parent.lstat()):
+                raise StudioError("DF618", "Unsafe Hugging Face staging directory")
+            if any(reason == "gguf" for _, reason, _, _ in chosen):
+                # Final gate after cache reuse, because free capacity can change since browsing.
+                available = free_disk_bytes(staging_parent)
+                if available is not None and sum(size for _, _, _, size in chosen) > available:
+                    raise StudioError("DF618", "Insufficient free space for the selected GGUF transfer")
+            staging_dir = Path(tempfile.mkdtemp(prefix=staging_prefix(dest_root, download_id), dir=staging_parent))
+            if is_link_metadata(staging_dir.lstat()):
+                raise StudioError("DF618", "Unsafe Hugging Face staging directory")
+        except (OSError, StudioError) as exc:
+            record_failure(exc)
+            raise
         last_check = last_progress = 0.0
         cancelled = False
+        sample_time = time.monotonic()
+        sample_bytes = retries = 0
+        speed = 0.0
 
         def cancel_check() -> bool:
             nonlocal last_check, cancelled
@@ -1170,17 +1240,41 @@ class HuggingFaceHubClient:
                 )
             return cancelled
 
-        def on_progress(size: int, total: int | None) -> None:
-            nonlocal last_progress, cancelled
+        def on_retry(attempt: int) -> None:
+            nonlocal retries
+            retries += 1
+            row = record_download_state(
+                dest_root, download_id, status="downloading", retry_count=retries, retry_attempt=attempt,
+            )
+            if row["status"] == "cancelled":
+                raise StudioError("DF618", "Hugging Face download cancelled")
+
+        def on_progress(size: int, total: int | None, *, finished: bool = False) -> None:
+            nonlocal last_progress, sample_time, sample_bytes, speed
             now = time.monotonic()
-            if now - last_progress >= 0.5:
-                last_progress = now
-                row = record_download_state(
-                    dest_root, download_id, status="downloading", file=rf,
-                    downloaded_bytes=HF_MAX_REPOSITORY_BYTES - remaining_bytes + size,
-                    total_bytes=total if len(chosen) == 1 and total is not None else expected_total,
-                )
-                cancelled = row["status"] == "cancelled"
+            if not finished and size != total and now - last_progress < 0.5:
+                return
+            last_progress = now
+            done = HF_MAX_REPOSITORY_BYTES - remaining_bytes + size
+            target = total if len(chosen) == 1 and total is not None else expected_total
+            if finished and len(downloaded_files) + 1 == len(chosen):
+                target = done
+            if done != sample_bytes and now > sample_time:
+                rate = max(0, done - sample_bytes) / (now - sample_time)
+                speed = 0.75 * speed + 0.25 * rate if speed else rate
+                sample_time, sample_bytes = now, done
+            eta = round(max(0, target - done) / speed) if target is not None and speed else None
+            row = record_download_state(
+                dest_root, download_id, status="downloading", file=rf, downloaded_bytes=done,
+                total_bytes=target, speed_bps=round(speed), eta_seconds=eta, retry_attempt=0,
+            )
+            if row["status"] == "cancelled":
+                raise StudioError("DF618", "Hugging Face download cancelled")
+
+        def on_verifying(size: int) -> None:
+            on_progress(size, size, finished=True)
+            if record_download_state(dest_root, download_id, status="verifying")["status"] == "cancelled":
+                raise StudioError("DF618", "Hugging Face download cancelled")
 
         downloaded_files: list[dict[str, Any]] = []
         base_models: set[str] = set()
@@ -1189,6 +1283,7 @@ class HuggingFaceHubClient:
             remaining_bytes = HF_MAX_REPOSITORY_BYTES
             for rf, reason, lfs_oid, expected_size in chosen:
                 rel_posix = _validate_rfilename(rf)
+                last_progress = 0.0
                 dest_file = contained_destination(staging_dir, rel_posix.as_posix())
                 info = self._download_one_file(
                     repo_id=clean_repo,
@@ -1202,7 +1297,8 @@ class HuggingFaceHubClient:
                         HF_MAX_FILE_BYTES if kind == "dataset" or reason == "gguf" or rf.lower().endswith(".safetensors")
                         else HF_MAX_METADATA_BYTES,
                     ),
-                    on_progress=on_progress,
+                    on_progress=on_progress, on_retry=on_retry, on_verifying=on_verifying,
+                    managed_staging=True,
                     cancel_check=cancel_check,
                 )
                 if reason == "gguf":
@@ -1247,7 +1343,7 @@ class HuggingFaceHubClient:
             )
             final_dir.parent.mkdir(parents=True, exist_ok=True)
             lock_id = hashlib.sha256(str(final_dir.resolve()).encode()).hexdigest()
-            with LocalFileLock(Path(dest_root) / ".locks" / f"pull-{lock_id}.lock", timeout=120):
+            with LocalFileLock((model_store_dir or Path(dest_root)) / ".locks" / f"pull-{lock_id}.lock", timeout=120):
                 row = record_download_state(
                     dest_root, download_id, status="finalizing", downloaded_bytes=total_bytes, total_bytes=total_bytes,
                 )
@@ -1264,11 +1360,14 @@ class HuggingFaceHubClient:
                     raise
                 shutil.rmtree(backup_dir, ignore_errors=True)
         except Exception as exc:
-            shutil.rmtree(staging_dir, ignore_errors=True)
-            row = record_download_state(dest_root, download_id, status="failed")
-            if row["status"] == "cancelled":
-                raise StudioError("DF618", "Hugging Face download cancelled") from exc
-            raise
+            try:
+                row = record_failure(exc)
+                if row["status"] == "cancelled":
+                    cancel_download(dest_root, download_id, model_store_dir=model_store_dir)
+                    raise StudioError("DF618", "Hugging Face download cancelled") from exc
+                raise
+            finally:
+                shutil.rmtree(staging_dir, ignore_errors=True)
         except BaseException:
             shutil.rmtree(staging_dir, ignore_errors=True)
             raise

@@ -10,6 +10,7 @@ export type RouteId =
   | "studio"
   | "eval"
   | "impact"
+  | "local-ai"
   | "diagnostics"
   | "settings";
 
@@ -27,6 +28,7 @@ export const routeKeys: Record<RouteId, { label: TranslationKey; description: Tr
   data: { label: "nav.dataHub", description: "route.data.description", emptyTitle: "empty.data.title", emptyBody: "empty.data.body" },
   studio: { label: "nav.studio", description: "route.studio.description", emptyTitle: "empty.studio.title", emptyBody: "empty.studio.body" },
   eval: { label: "nav.eval", description: "route.eval.description", emptyTitle: "empty.eval.title", emptyBody: "empty.eval.body" },
+  "local-ai": { label: "nav.localAi", description: "help.local-ai.purpose", emptyTitle: "ai.empty", emptyBody: "help.local-ai.before" },
   impact: { label: "nav.impact", description: "route.impact.description", emptyTitle: "empty.impact.title", emptyBody: "empty.impact.body" },
   diagnostics: { label: "nav.diagnostics", description: "route.diagnostics.description", emptyTitle: "empty.diagnostics.title", emptyBody: "empty.diagnostics.body" },
   settings: { label: "nav.settings", description: "route.settings.description", emptyTitle: "empty.settings.title", emptyBody: "empty.settings.body" },
@@ -57,6 +59,7 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
     review: <><path d="M8 4h12v16H8z" /><path d="M4 8H3v12h12v-1" /><path d="m11 12 2 2 4-4" /></>,
     search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></>,
     export: <><path d="M12 15V3" /><path d="m7 8 5-5 5 5" /><path d="M4 14v6h16v-6" /></>,
+    chat: <path d="M4 4h16v13H9l-5 4zM8 9h8M8 13h5" />,
     impact: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><path d="m12 12 7-7" /></>,
     diagnostics: <><path d="M4 12h3l2-6 4 12 2-6h5" /><circle cx="12" cy="12" r="9" /></>,
     settings: <><circle cx="12" cy="12" r="3" /><path d="m19.4 15 .1.1 1.1 1.8-1.7 2.9-2.1-.5a8 8 0 0 1-1.7 1l-.4 2.2h-3.4l-.4-2.2a8 8 0 0 1-1.7-1l-2.1.5-1.7-2.9 1.1-1.8A8 8 0 0 1 6 13l-2-1 1-3.3 2.2-.2a8 8 0 0 1 1-1.7l-.6-2.1 3-1.7 1.7 1.3a8 8 0 0 1 2 0l1.7-1.3 3 1.7-.6 2.1a8 8 0 0 1 1 1.7l2.2.2 1 3.3-2 1a8 8 0 0 1-.3 2Z" transform="translate(-1 -1) scale(.92)" /></>,

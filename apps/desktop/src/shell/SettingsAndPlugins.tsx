@@ -6,6 +6,7 @@ import {
   desktopIpc,
   type CliInstallStatus,
   type LiveIpcStatus,
+  type ModelStoreConfig,
   type PluginInspection,
   type PluginManagerResult,
   type PluginView,
@@ -131,6 +132,58 @@ export function HfTokenSettingsCard({ ready }: { ready: boolean }) {
   );
 }
 
+export function ModelStorageCard() {
+  const { t } = useI18n();
+  const [config, setConfig] = useState<ModelStoreConfig>();
+  const [path, setPath] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(true);
+  const generation = useRef(0);
+
+  async function update(directory?: string | null) {
+    const request = ++generation.current;
+    setBusy(true);
+    setError("");
+    try {
+      const next = directory === undefined ? await desktopIpc.modelStoreGetConfig()
+        : await desktopIpc.modelStoreSetDir(directory);
+      if (request !== generation.current) return;
+      if (!next?.directory || !next.default_directory) throw new Error(t("ai.storageError"));
+      setConfig(next);
+      setPath(next.configured_directory ?? next.default_directory);
+    } catch (err) {
+      if (request === generation.current) setError(err instanceof DesktopIpcError
+        ? redactSensitiveText(err.diagnostic.summary) : t("ai.storageError"));
+    } finally {
+      if (request === generation.current) setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    void update();
+    return () => { generation.current++; };
+  }, []);
+
+  return <article className="settings-card ai-storage" aria-busy={busy}>
+    <div className="settings-section-heading">
+      <h2>{t("ai.storage")}</h2>
+      {config && <span className="d5-badge">{config.source}</span>}
+    </div>
+    {config && <code>{redactSensitiveText(config.directory)}</code>}
+    {config?.source === "env" && <p className="settings-intro">{t("ai.env")}</p>}
+    <form className="d5-actions ai-path" onSubmit={event => {
+      event.preventDefault();
+      if (!busy && path.trim()) void update(path.trim());
+    }}>
+      <input aria-label={t("ai.directory")} value={path} disabled={busy} onChange={e => setPath(e.target.value)} />
+      <button className="primary-action" disabled={busy || !path.trim()}>{t("ai.change")}</button>
+      <button type="button" className="secondary-action" disabled={busy}
+        title={config?.default_directory} onClick={() => void update(null)}>{t("ai.reset")}</button>
+    </form>
+    {error && <p className="action-error" aria-live="polite">{error}</p>}
+  </article>;
+}
+
 export function SettingsPage({
   updater,
   pluginInstallation,
@@ -241,6 +294,7 @@ export function SettingsPage({
           ))}
         </div>
       </article>
+      <ModelStorageCard />
       <article className="settings-card settings-language-card" aria-labelledby="language-title">
         <div className="settings-section-heading"><div><div className="eyebrow">{t("settings.language")}</div><h2 id="language-title">{t("settings.applicationLanguage")}</h2></div><span className="settings-ui-only">{t("settings.thisDevice")}</span></div>
         <p className="settings-intro">{t("settings.languageHelp")}</p>

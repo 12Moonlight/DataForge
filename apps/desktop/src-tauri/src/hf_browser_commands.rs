@@ -129,6 +129,84 @@ pub(super) async fn hf_model_tree(
     workbench_cli_request(app, preferences, move |workspace| command.args(workspace)).await
 }
 
+async fn store_command(
+    app: tauri::AppHandle,
+    action: &'static str,
+    args: Vec<String>,
+) -> Result<Value, DesktopDiagnostic> {
+    let sidecar = super::resource_sidecar_path(&app).ok();
+    super::spawn_ipc(move || {
+        let mut command = vec!["hf".into(), action.into(), "--json".into()];
+        command.extend(args);
+        super::impact_commands::run_workbench_cli(command, sidecar.as_deref())
+    })
+    .await
+}
+
+fn store_path(path: String) -> Result<String, DesktopDiagnostic> {
+    validate_cli_value(&path)?;
+    if !Path::new(&path).is_absolute() {
+        return Err(DesktopDiagnostic::new("DF618"));
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+pub(super) async fn model_store_get_config(app: tauri::AppHandle) -> Result<Value, DesktopDiagnostic> {
+    store_command(app, "model-store-get-config", vec![]).await
+}
+
+#[tauri::command]
+pub(super) async fn model_store_set_dir(
+    app: tauri::AppHandle,
+    directory: Option<String>,
+) -> Result<Value, DesktopDiagnostic> {
+    let args = match directory {
+        Some(path) => vec!["--directory".into(), store_path(path)?],
+        None => vec!["--reset".into()],
+    };
+    store_command(app, "model-store-set-dir", args).await
+}
+
+#[tauri::command]
+pub(super) async fn list_local_models(
+    app: tauri::AppHandle,
+    preferences: Preferences<'_>,
+) -> Result<Value, DesktopDiagnostic> {
+    workbench_cli_request(app, preferences, |workspace| {
+        workbench_cli_args("hf", "list-local-models", workspace, [], [], &[])
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn scan_external_models(
+    app: tauri::AppHandle,
+    folders: Option<Vec<String>>,
+) -> Result<Value, DesktopDiagnostic> {
+    let mut args = Vec::new();
+    for folder in folders.unwrap_or_default() {
+        args.extend(["--folder".into(), store_path(folder)?]);
+    }
+    store_command(app, "scan-external-models", args).await
+}
+
+#[tauri::command]
+pub(super) async fn register_external_model_path(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<Value, DesktopDiagnostic> {
+    store_command(app, "register-external-model-path", vec![store_path(path)?]).await
+}
+
+#[tauri::command]
+pub(super) async fn unregister_external_model_path(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<Value, DesktopDiagnostic> {
+    store_command(app, "unregister-external-model-path", vec![store_path(path)?]).await
+}
+
 enum LibraryTask {
     Import(std::path::PathBuf),
     Verify(String),
@@ -179,6 +257,8 @@ async fn library_request(
             "WINDIR",
             "HOME",
             "USERPROFILE",
+            "LOCALAPPDATA",
+            "DATAFORGE_MODEL_STORE_DIR",
             "TMPDIR",
             "TEMP",
             "TMP",

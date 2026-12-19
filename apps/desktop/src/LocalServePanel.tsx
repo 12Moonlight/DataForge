@@ -1,3 +1,4 @@
+import { translationCatalogs } from "./i18n";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Selection } from "./LocalChatShell";
 
@@ -370,8 +371,8 @@ export function LocalServePanel({ language, selection, owner = null, chatView,
       {view?.port != null && <p>{labels.port}: <code>{view.port}</code></p>}
       <p>{labels.note}</p>
       <div className="d5-actions">
-        <button type="button" disabled={chatView == null || !canQuit(phase) || chatOpen}
-          onClick={() => control.current?.toggleChat(true)}>{labels.chat}</button>
+        {chatView != null && <button type="button" disabled={!canQuit(phase) || chatOpen}
+          onClick={() => control.current?.toggleChat(true)}>{labels.chat}</button>}
         <button type="button" disabled={!canStart(phase)} onClick={() => void control.current?.act("start")}>{labels.serve}</button>
         <button type="button" disabled={phase !== "serving"} onClick={() => void control.current?.act("stop")}>{labels.stop}</button>
         <button type="button" disabled={!canQuit(phase)} onClick={() => void control.current?.act("quit")}>{labels.quit}</button>
@@ -427,9 +428,12 @@ api_key: ${key}
 model: ${model}`,
   ];
 
-  async function copySnippet() {
+  const strings = translationCatalogs()[language];
+  const curl = `curl "${base}/chat/completions" -H "Authorization: Bearer ${key}" -H "Content-Type: application/json" -d '{"model":"${model}","messages":[{"role":"user","content":"Hello"}]}'`;
+
+  async function copySnippet(text = snippets[tab]) {
     try {
-      await navigator.clipboard.writeText(snippets[tab]);
+      await navigator.clipboard.writeText(text);
       setFeedback("copied");
     } catch {
       setFeedback("failed");
@@ -452,6 +456,11 @@ model: ${model}`,
 
   return <section className="studio-stack" aria-label={labels.connect}>
     <h4>{labels.connect}</h4>
+    <div className="d5-actions">
+      <code>{base}</code>
+      <button type="button" onClick={() => void copySnippet(base)}>{strings["ai.endpoint"]}</button>
+      <button type="button" onClick={() => void copySnippet(curl)}>{strings["ai.curl"]}</button>
+    </div>
     <div className="d5-actions">
       <span className="d5-badge">{labels.ready}</span>
       <span className="d5-badge" aria-live="polite">{labels.probe}: {labels[probe]}</span>

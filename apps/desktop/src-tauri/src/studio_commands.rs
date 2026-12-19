@@ -3,7 +3,7 @@ use super::{
     spawn_ipc, validate_checkpoint_or_file_with_exts, validate_regular_file_with_exts,
     workspace_check_for, workspace_data_request_async, workspace_identity, workspace_long_request_async,
     workspace_request_with_timeout, workspace_request_with_timeout_async, Bridge, DesktopDiagnostic,
-    WorkspacePreference, EXPORT_TIMEOUT, URL_INSPECT_TIMEOUT, WEIGHTS_OP_TIMEOUT,
+    WorkspacePreference, EXPORT_TIMEOUT, HF_PULL_TIMEOUT, URL_INSPECT_TIMEOUT, WEIGHTS_OP_TIMEOUT,
 };
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -1319,12 +1319,13 @@ pub(super) async fn studio_hf_pull(
     if let Some(f) = files.filter(|s| !s.trim().is_empty()) {
         payload.insert("files".to_owned(), Value::String(f));
     }
-    workspace_long_request_async(
+    workspace_request_with_timeout_async(
         app,
         Arc::clone(state.inner()),
         Arc::clone(preferences.inner()),
         "studio.hf.pull",
         Value::Object(payload),
+        HF_PULL_TIMEOUT,
     )
     .await
 }

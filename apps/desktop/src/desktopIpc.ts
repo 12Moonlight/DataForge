@@ -61,6 +61,30 @@ export type LocalServeRuntimeTelemetry = {
   fallbackReason: string | null;
 };
 
+export type ModelStoreConfig = {
+  directory: string;
+  default_directory: string;
+  configured_directory: string | null;
+  source: "default" | "config" | "env";
+};
+
+export type LocalModel = {
+  source: "global" | "workspace" | "external";
+  name: string;
+  path: string;
+  size_bytes: number;
+  format: ".gguf" | ".safetensors" | "adapter";
+  quantization: string | null;
+  runnable_gguf: boolean;
+  snapshot_id?: string;
+  model_id?: string;
+  sha256?: string;
+};
+
+export type ModelScanResult = { models: LocalModel[]; truncated: boolean };
+export type LocalModelList = ModelScanResult & { registered_paths: string[] };
+export type RegistrationResult = { path: string; registered: boolean };
+
 export type LocalServeStatusSnapshot = {
   runtimeTelemetry?: LocalServeRuntimeTelemetry | null;
   runtimeAvailable: boolean;
@@ -1246,13 +1270,20 @@ export type StudioHfTreeResult = {
 };
 
 export type StudioHfDownload = {
+  error?: string | null;
+  error_code?: string | null;
   download_id: string;
-  status: "queued" | "downloading" | "finalizing" | "completed" | "failed" | "cancelled";
+  status: "queued" | "downloading" | "verifying" | "finalizing" | "completed" | "failed" | "cancelled";
   repo_id?: string;
   file?: string;
   revision?: string;
   kind?: "model" | "dataset";
   updated_at?: string;
+  speed_bps?: number | null;
+  eta_seconds?: number | null;
+  retry_count?: number;
+  retry_attempt?: number;
+  freed_bytes?: number;
   downloaded_bytes: number | null;
   total_bytes: number | null;
 };
@@ -2380,6 +2411,12 @@ type CommandPayloads = {
   hf_downloads_list: { verifyGguf: string } | undefined;
   hf_import_gguf: undefined;
   local_runtime_control: { action: "status" | "start" | "stop" };
+  model_store_get_config: Record<string, never>;
+  model_store_set_dir: { directory: string | null };
+  list_local_models: Record<string, never>;
+  scan_external_models: { folders?: string[] };
+  register_external_model_path: { path: string };
+  unregister_external_model_path: { path: string };
   local_serve_status: undefined;
   local_serve_load: { snapshotId: string; ctxTokens?: number };
   local_serve_unload: undefined;
@@ -2725,6 +2762,18 @@ export const desktopIpc = {
     call<"hf_model_tree", StudioHfTreeResult>("hf_model_tree", payload),
   localRuntimeControl: (action: "status" | "start" | "stop") =>
     call<"local_runtime_control", LocalRuntimeStatus>("local_runtime_control", { action }),
+  modelStoreGetConfig: () =>
+    call<"model_store_get_config", ModelStoreConfig>("model_store_get_config", {}),
+  modelStoreSetDir: (directory: string | null) =>
+    call<"model_store_set_dir", ModelStoreConfig>("model_store_set_dir", { directory }),
+  listLocalModels: () =>
+    call<"list_local_models", LocalModelList>("list_local_models", {}),
+  scanExternalModels: (folders?: string[]) =>
+    call<"scan_external_models", ModelScanResult>("scan_external_models", folders ? { folders } : {}),
+  registerExternalModelPath: (path: string) =>
+    call<"register_external_model_path", RegistrationResult>("register_external_model_path", { path }),
+  unregisterExternalModelPath: (path: string) =>
+    call<"unregister_external_model_path", RegistrationResult>("unregister_external_model_path", { path }),
   localServeStatus: () =>
     call<"local_serve_status", LocalServeStatusSnapshot>("local_serve_status", undefined),
   localServeLoad: (snapshotId: string, ctxTokens?: number) =>

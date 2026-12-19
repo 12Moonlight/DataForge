@@ -87,6 +87,8 @@ const EvalLabPage = lazy(async () => {
 
 const LEGACY_ROUTE_IDS = new Set<string>(["sources", "jobs", "datasets", "review", "search", "export"]);
 
+const LocalAiPage = lazy(() => import("./LocalAiPage").then(m => ({ default: m.LocalAiPage })));
+
 const routes: Route[] = [
   {
     id: "home",
@@ -112,6 +114,11 @@ const routes: Route[] = [
     id: "impact",
     label: "Forge Impact",
     icon: "impact",
+  },
+  {
+    id: "local-ai",
+    label: "Local AI",
+    icon: "chat",
   },
   {
     id: "settings",
@@ -299,7 +306,7 @@ function UpdateModal({ updater, backendVersion, onClose }: {
   const { t, language } = useI18n();
   const { updateInfo: info, updatePhase: phase, installedVersion, downloaded } = updater;
   const available = info?.updateAvailable;
-  const current = info?.currentVersion || backendVersion || "1.3.0";
+  const current = info?.currentVersion || backendVersion || "1.3.1";
   const target = available && info.latestVersion;
   const published = info?.publishedAt ? new Date(info.publishedAt) : null;
   const busy = phase === "checking" || phase === "installing";
@@ -1702,6 +1709,9 @@ function AppShell() {
           onChangeJob={(jobId, op) => void changeJob(jobId, op)}
         />
       );
+    }
+    if (targetRouteId === "local-ai") {
+      return <LocalAiPage onBrowse={() => navigateTo("studio", "tab=models")} />;
     }
     if (targetRouteId === "studio") {
       return (

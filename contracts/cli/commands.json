@@ -242,6 +242,50 @@
           "subcommands": []
         },
         {
+          "name": "list-local-models",
+          "options": [
+            "--json",
+            "--no-live",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "model-store-get-config",
+          "options": [
+            "--json",
+            "--no-live"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "model-store-set-dir",
+          "options": [
+            "--directory",
+            "--json",
+            "--no-live",
+            "--reset"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "register-external-model-path",
+          "options": [
+            "--json",
+            "--no-live"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "scan-external-models",
+          "options": [
+            "--folder",
+            "--json",
+            "--no-live"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "tree",
           "options": [
             "--json",
@@ -252,6 +296,14 @@
             "--unified",
             "--vram-mb",
             "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "unregister-external-model-path",
+          "options": [
+            "--json",
+            "--no-live"
           ],
           "subcommands": []
         }

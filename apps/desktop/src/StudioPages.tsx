@@ -114,7 +114,9 @@ function ModelStudioContent({
   const [fineTuneConfig, setFineTuneConfig] = useState<"local" | "ssh" | "colab" | null>(null);
   const [colabNeedsClientId, setColabNeedsClientId] = useState(false);
   const [colabConnecting, setColabConnecting] = useState(false);
-  const [activeCell, setActiveCell] = useState<StudioCellTab>(() => (initialDraft.activeCell && initialDraft.activeCell !== "runtime" ? initialDraft.activeCell : "finetune"));
+  const [activeCell, setActiveCell] = useState<StudioCellTab>(() =>
+    new URLSearchParams(window.location.hash.split("?")[1]).get("tab") === "models" ? "models" :
+    (initialDraft.activeCell && initialDraft.activeCell !== "runtime" ? initialDraft.activeCell : "finetune"));
   const [gpuPowerOn, setGpuPowerOn] = useState<boolean>(() => initialDraft.gpuPowerOn ?? true);
   const [preferredGpuTarget, setPreferredGpuTarget] = useState<string>(
     () => initialDraft.preferredGpuTarget ?? "",

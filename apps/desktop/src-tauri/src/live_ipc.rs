@@ -59,6 +59,7 @@ const VALID_ROUTES: &[&str] = &[
     "studio",
     "eval",
     "impact",
+    "local-ai",
     "diagnostics",
     "settings",
 ];
@@ -4322,6 +4323,7 @@ mod tests {
         let methods = doc["methods"].as_array().unwrap();
         assert_eq!(methods.len(), RPC_METHODS.len());
         assert_eq!(methods.len(), 91);
+        assert!(is_valid_route("local-ai"));
         assert!(doc["routes"].as_array().unwrap().iter().any(|route| route == "impact"));
         let bake = find_method_spec("studio.weights.stream_bake").unwrap();
         for (name, kind, default) in [

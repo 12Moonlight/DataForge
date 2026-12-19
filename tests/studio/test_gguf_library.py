@@ -51,6 +51,16 @@ def chat_fixture(entries, version=3):
 
 
 class TestGgufLibrary(unittest.TestCase):
+    def test_ptq1_block_extent(self):
+        from dataforge_workbench.studio.gguf_library import _layout
+
+        header = struct.pack("<4sIQQQ", b"GGUF", 3, 1, 0, 6) + b"weight"
+        header += struct.pack("<IQIQ", 1, 128, 143, 0)
+        model = header.ljust(64, b"\0") + bytes(28)
+        _layout(io.BytesIO(model), len(model), standalone=True)
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            _layout(io.BytesIO(model[:-1]), len(model) - 1, standalone=True)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

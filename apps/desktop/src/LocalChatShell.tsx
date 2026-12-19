@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type KeyboardEvent } from "react";
 
 import type { LocalServeRuntimeTelemetry } from "./desktopIpc";
 import { flagBehaviorResponse, type BehaviorContextTurn } from "./behaviorFlagStore";
@@ -290,6 +290,14 @@ function controller(s: ChatLease, history: TurnHistory, draft: string, publish: 
   }
   return {
     listen, start, cancel, unload,
+    compose(value: string, clear = false) {
+      if (!current() || !(d.phase === "ready" || settled(d.phase))) return;
+      if (clear) settledTurns.length = 0;
+      turn = null;
+      d = { lease: s, phase: "ready", input: value, answer: "", cancel: false };
+      if (clear) report("ready");
+      else start(false);
+    },
     unsentDraft: () => !disposed && d.input && d.phase === "ready" && live(s) && d.phase === "ready" ? d.input : "",
     edit: (value: string) => {
       if (current() && d.phase === "ready") {
@@ -330,14 +338,33 @@ function RuntimeStrip({ lease, copy }: { lease: ChatLease; copy: typeof en }) {
   </>;
 }
 
+export type CanvasChat = {
+  phase: Phase | "unavailable";
+  status: string;
+  idle: boolean;
+  contextTokens: number | null;
+  turns: TurnRecord[];
+  prompt: string;
+  answer: string;
+  actions: ReactNode;
+  telemetry: ReactNode;
+  send: (value: string) => void;
+  clear: () => void;
+  cancel?: () => void;
+  unload?: () => void;
+};
+export const validMessage = (value: string) => nonblank(value) && bytes(value, 65536) >= 0;
+
 type Props = {
+  renderCanvas?: (chat: CanvasChat) => ReactNode;
   language: "en" | "vi";
   selection: Selection;
   session: ChatLease | null;
+  onUnloaded?: () => void;
   previewLabel?: string;
   priorTurns?: ReadonlyArray<TurnRecord>;
 };
-export function LocalChatShell({ language, selection, session, previewLabel, priorTurns }: Props) {
+export function LocalChatShell({ language, selection, session, previewLabel, priorTurns, onUnloaded, renderCanvas }: Props) {
   const copy = language === "vi" ? vi : en;
   const explanation = useId();
   const [display, update] = useState<Display | null>(null);
@@ -405,11 +432,14 @@ export function LocalChatShell({ language, selection, session, previewLabel, pri
   // example transcript, event listener or action is installed by opening it.
   const preview = session === null && !!previewLabel;
   const state = lease && display?.lease === lease ? display : null;
-  if (!state && !preview) return <p role="status">{copy.unavailable}</p>;
+  useLayoutEffect(() => {
+    if (state?.phase === "unloaded") onUnloaded?.();
+  }, [state?.phase, onUnloaded]);
+  if (!renderCanvas && !state && !preview) return <p role="status">{copy.unavailable}</p>;
   const phase = state?.phase ?? "unavailable";
   const answer = state?.answer ?? "";
   const input = state?.input ?? "";
-  if (phase === "lost" || phase === "unloaded") return <p role="status">{copy[phase]}</p>;
+  if (!renderCanvas && (phase === "lost" || phase === "unloaded")) return <p role="status">{copy[phase]}</p>;
   const memory = (n: number | null) => n !== null && Number.isSafeInteger(n) && n >= 0
     ? n.toLocaleString(language === "vi" ? "vi-VN" : "en-US") + " B" : copy.missing;
   const limit = lease?.contextTokens ?? null;
@@ -449,22 +479,15 @@ export function LocalChatShell({ language, selection, session, previewLabel, pri
     });
     setFlagPopoverOpen(false);
   };
-  return (
-    <section aria-label={preview ? previewLabel : copy.title} className="hf-stack" style={{ overflowWrap: "anywhere" }}>
-      <h3>{copy.title}</h3>
-      <code>{selection.model}</code>
+  const telemetry = <>
       <dl>
         <dt>{copy.context}</dt><dd>{limit !== null && Number.isSafeInteger(limit) && limit > 0 ? limit : copy.missing}</dd>
         <dt>{copy.memory}</dt><dd>{memory(lease?.residentBytes ?? null)}</dd>
         <dt>{copy.video}</dt><dd>{memory(lease?.vramBytes ?? null)}</dd>
       </dl>
       {state && <RuntimeStrip lease={state.lease} copy={copy} />}
-      <label>{copy.prompt}
-        <textarea value={input} disabled={!canWrite} aria-describedby={explanation} maxLength={65536}
-          onChange={preview ? undefined : (e) => ref.current?.edit(e.currentTarget.value)} />
-      </label>
-      <p id={explanation} role={preview ? undefined : "status"}>{copy[phase]}</p>
-      <div role="region" aria-label={copy.answer} style={{ whiteSpace: "pre-wrap" }}>{answer}</div>
+  </>;
+  const flags = <>
       {canFlagResponse && (
         <div className="d5-actions">
           <button type="button" className="secondary-action" onClick={openFlagPopover}>
@@ -515,6 +538,40 @@ export function LocalChatShell({ language, selection, session, previewLabel, pri
           </div>
         </div>
       )}
+  </>;
+  if (renderCanvas) {
+    const idle = phase === "ready" || settled(phase);
+    const turns = lease && phase !== "lost" && phase !== "unloaded"
+      ? histories.current.get(lease.epoch)?.settledTurns ?? [] : [];
+    return renderCanvas({
+      phase, status: copy[phase], idle, telemetry,
+      contextTokens: phase === "lost" || phase === "unloaded" ? null : limit,
+      turns: canFlagResponse ? turns.slice(0, -1) : turns,
+      prompt: input, answer,
+      actions: <>
+        {settled(phase) && lease?.canRetry && lease.reserve &&
+          <button type="button" onClick={() => ref.current?.start(true)}>{copy.retry}</button>}
+        {flags}
+      </>,
+      send: value => { if (validMessage(value)) ref.current?.compose(value); },
+      clear: () => { setFlagPopoverOpen(false); ref.current?.compose("", true); },
+      cancel: state?.cancel && (phase === "waiting" || phase === "streaming")
+        ? () => void ref.current?.cancel() : undefined,
+      unload: idle && lease?.canUnload && lease.unload ? () => void ref.current?.unload() : undefined,
+    });
+  }
+  return (
+    <section aria-label={preview ? previewLabel : copy.title} className="hf-stack" style={{ overflowWrap: "anywhere" }}>
+      <h3>{copy.title}</h3>
+      <code>{selection.model}</code>
+      {telemetry}
+      <label>{copy.prompt}
+        <textarea value={input} disabled={!canWrite} aria-describedby={explanation} maxLength={65536}
+          onChange={preview ? undefined : (e) => ref.current?.edit(e.currentTarget.value)} />
+      </label>
+      <p id={explanation} role={preview ? undefined : "status"}>{copy[phase]}</p>
+      <div role="region" aria-label={copy.answer} style={{ whiteSpace: "pre-wrap" }}>{answer}</div>
+      {flags}
       <div className="d5-actions" onKeyDown={preview ? undefined : holdKeys}>
         <button type="button" aria-describedby={explanation} disabled={!canWrite || !nonblank(input) || bytes(input, 65536) < 0}
           onClick={preview ? undefined : () => ref.current?.start(false)}>{copy.send}</button>

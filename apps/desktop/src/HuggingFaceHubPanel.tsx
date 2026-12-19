@@ -1,3 +1,4 @@
+import { LocalModelLibrary } from "./LocalModelLibrary";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   desktopIpc,
@@ -65,7 +66,12 @@ function resultSize(item: StudioHfSearchItem, filter: StarterFilter): number {
 }
 
 function isCancellable(download: StudioHfDownload) {
-  return download.status === "downloading" || download.status === "queued";
+  return download.status === "downloading" || download.status === "verifying" || download.status === "queued";
+}
+
+function formatEta(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  return `~${minutes ? minutes + "m " : ""}${seconds % 60}s`;
 }
 
 type SearchPullProps = {
@@ -583,6 +589,7 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
       {subView === "library" && (
         <section aria-label={labels.pulledLibrary} className="hf-subview-pane">
           <div className="hf-stack">
+            <LocalModelLibrary ramMb={hardware.ramMb} refreshKey={JSON.stringify(pulledModels.map(item => item.local_dir))} />
             <strong>{labels.pulledLibrary}</strong>
             <LocalEngineCheck />
             <button type="button" className="secondary-action" disabled={!ready || pulling}
@@ -640,8 +647,11 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
           <div className="hf-stack">
             <strong>{labels.downloadQueue}</strong>
             {library?.downloads.length ? library.downloads.map((download) => {
+              const transferring = download.status === "downloading";
+              const retryAttempt = download.retry_attempt ?? download.retry_count;
+              const stalled = transferring && download.updated_at && Date.now() - Date.parse(download.updated_at) > 10000;
               const percent = download.downloaded_bytes != null && download.total_bytes && download.total_bytes > 0
-                ? Math.min(100, Math.round((download.downloaded_bytes / download.total_bytes) * 100))
+                ? Math.min(100, Math.floor((download.downloaded_bytes / download.total_bytes) * 100))
                 : null;
               return (
                 <div key={download.download_id} className="hf-card-row">
@@ -650,6 +660,29 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
                       <code>{hfPreview(download.repo_id ?? "")}</code>
                       {download.file && <code className="d5-subcopy">{hfPreview(download.file)}</code>}
                       <span className="d5-badge">{labels[download.status]}</span>
+                    </div>
+                    {download.status === "failed" && (
+                      <div className="d5-error" style={{ overflowWrap: "anywhere" }}>
+                        <strong>{t("studio.hf.failureReason")}</strong>{" "}
+                        {download.error_code && <code>{download.error_code} </code>}
+                        {download.error || t("studio.hf.failureUnknown")}
+                      </div>
+                    )}
+                    <div className="hf-telemetry d5-subcopy">
+                      {transferring && download.speed_bps != null && <span>{formatBytesCompact(download.speed_bps)}/s</span>}
+                      {transferring && download.eta_seconds != null && <span>{formatEta(download.eta_seconds)}</span>}
+                      {transferring && !!retryAttempt && (
+                        <span>{labels.reconnecting.replace("{attempt}", String(retryAttempt))}</span>
+                      )}
+                      {!!download.retry_count && !(transferring && retryAttempt) && (
+                        <span>{labels.retryHistory.replace("{count}", String(download.retry_count))}</span>
+                      )}
+                      {stalled && <strong>{labels.stalled}</strong>}
+                      {download.status === "verifying" && <span>{labels.verifyDetail}</span>}
+                      {download.status === "finalizing" && <span>{labels.finalizeDetail}</span>}
+                      {download.status === "cancelled" && !!download.freed_bytes && (
+                        <span>{labels.freed.replace("{size}", formatBytesCompact(download.freed_bytes))}</span>
+                      )}
                     </div>
                     {download.downloaded_bytes != null && (
                       <div className="d5-subcopy hf-subtitle">

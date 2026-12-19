@@ -99,9 +99,9 @@ fn validate_relative_gguf_path(rel: &str) -> Result<(), DesktopDiagnostic> {
     Ok(())
 }
 
-fn verify_gguf_file(path: &Path, expected_size: u64, expected_sha256: &str) -> Result<(), DesktopDiagnostic> {
+fn verify_gguf_file(path: &Path, expected_size: u64, expected_sha256: Option<&str>) -> Result<String, DesktopDiagnostic> {
     let meta = fs::symlink_metadata(path).map_err(|_| diag("DF476", "gguf artifact missing"))?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
+    if is_link(&meta) || !meta.is_file() {
         return Err(diag("DF106", "gguf artifact must be a regular non-symlink file"));
     }
     if meta.len() != expected_size || expected_size < 24 {
@@ -133,10 +133,10 @@ fn verify_gguf_file(path: &Path, expected_size: u64, expected_sha256: &str) -> R
         hasher.update(&buf[..n]);
     }
     let actual = format!("{:x}", hasher.finalize());
-    if !ct_eq(actual.as_bytes(), expected_sha256.as_bytes()) {
+    if expected_sha256.is_some_and(|sha| !ct_eq(actual.as_bytes(), sha.as_bytes())) {
         return Err(diag("DF106", "gguf sha256 verification failed"));
     }
-    Ok(())
+    Ok(actual)
 }
 
 #[derive(Clone, Debug)]
@@ -146,9 +146,20 @@ struct VerifiedModelArtifact {
     gguf_path: PathBuf,
 }
 
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return true; // FILE_ATTRIBUTE_REPARSE_POINT
+        }
+    }
+    meta.file_type().is_symlink()
+}
+
 fn ensure_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path)
-        .map(|m| !m.file_type().is_symlink() && m.is_dir())
+        .map(|m| !is_link(&m) && m.is_dir())
         .unwrap_or(false)
 }
 
@@ -163,7 +174,11 @@ fn resolve_verified_gguf(
     if !ensure_real_dir(&studio) || !ensure_real_dir(&hf) || !ensure_real_dir(&models_dir) {
         return Err(diag("DF102", "workspace studio hf models directory missing"));
     }
-    let entries = fs::read_dir(&models_dir)
+    resolve_manifest_gguf(&models_dir, snapshot_id)
+}
+
+fn resolve_manifest_gguf(models_dir: &Path, snapshot_id: &str) -> Result<VerifiedModelArtifact, DesktopDiagnostic> {
+    let entries = fs::read_dir(models_dir)
         .map_err(|_| diag("DF102", "unable to enumerate workspace hf models"))?;
 
     let mut matched: Option<VerifiedModelArtifact> = None;
@@ -179,7 +194,7 @@ fn resolve_verified_gguf(
         let Ok(m_meta) = fs::symlink_metadata(&manifest_path) else {
             continue;
         };
-        if m_meta.file_type().is_symlink()
+        if is_link(&m_meta)
             || !m_meta.is_file()
             || m_meta.len() > MAX_MANIFEST_BYTES
         {
@@ -226,7 +241,7 @@ fn resolve_verified_gguf(
         validate_relative_gguf_path(rel_path)?;
         validate_hex64(expected_sha)?;
         let gguf_path = dir_path.join(rel_path);
-        verify_gguf_file(&gguf_path, expected_size, expected_sha)?;
+        verify_gguf_file(&gguf_path, expected_size, Some(expected_sha))?;
 
         matched = Some(VerifiedModelArtifact {
             snapshot_id: snapshot_id.to_owned(),
@@ -237,6 +252,122 @@ fn resolve_verified_gguf(
     }
 
     matched.ok_or_else(|| diag("DF476", "verified GGUF snapshot not found in workspace"))
+}
+
+fn real_path(path: &Path) -> bool {
+    path.is_absolute()
+        && !path.components().any(|c| c == Component::ParentDir)
+        && path.ancestors().all(|p| fs::symlink_metadata(p).is_ok_and(|m| !is_link(&m)))
+}
+
+fn store_json(path: &Path) -> Option<Value> {
+    if !real_path(path) || !path.is_file() || path.metadata().ok()?.len() > MAX_MANIFEST_BYTES {
+        return None;
+    }
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+fn global_models_dir(home: &Path) -> PathBuf {
+    if let Some(path) = std::env::var_os("DATAFORGE_MODEL_STORE_DIR").filter(|s| !s.is_empty()) {
+        return path.into();
+    }
+    let settings = home.join(".dataforge");
+    if let Some(config) = store_json(&settings.join("model_store_config.json")) {
+        if let Some(path) = config["directory"].as_str() {
+            return path.into();
+        }
+    }
+    #[cfg(windows)]
+    return std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join("AppData/Local"))
+        .join("DataForge/models");
+    #[cfg(not(windows))]
+    settings.join("models")
+}
+
+// Only registered roots are searched. No renderer path participates in resolution.
+fn external_candidate(
+    path: &Path,
+    id: &str,
+    depth: usize,
+    budget: &mut usize,
+) -> Option<PathBuf> {
+    if *budget == 0 || !real_path(path) {
+        return None;
+    }
+    if path.is_file() {
+        if !path.extension()?.to_str()?.eq_ignore_ascii_case("gguf") {
+            return None;
+        }
+        let key = format!("external\0{}", path.to_str()?);
+        return (format!("{:x}", Sha256::digest(key.as_bytes())) == id).then(|| path.to_owned());
+    }
+    if depth > 5 {
+        return None;
+    }
+    for entry in fs::read_dir(path).ok()?.flatten() {
+        if *budget == 0 {
+            break;
+        }
+        *budget -= 1;
+        if matches!(entry.file_name().to_str(), Some(".secrets" | ".staging" | ".locks" | ".git")) {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else { continue };
+        if !kind.is_dir() && !(kind.is_file() && entry.file_name().to_string_lossy().to_ascii_lowercase().ends_with(".gguf")) {
+            continue;
+        }
+        if let Some(found) = external_candidate(&entry.path(), id, depth + 1, budget) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn resolve_external(registry: &Path, id: &str) -> Result<VerifiedModelArtifact, DesktopDiagnostic> {
+    let doc = store_json(registry).unwrap_or(Value::Null);
+    let mut budget = 20_000;
+    for root in doc["paths"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if let Some(path) = external_candidate(Path::new(root), id, 0, &mut budget) {
+            let canonical = path.canonicalize().map_err(|_| diag("DF476", "missing external model"))?;
+            if !real_path(&path) || !real_path(&canonical) || !canonical.is_file() {
+                return Err(diag("DF106", "unsafe external model path"));
+            }
+            let size = canonical.metadata().map_err(|_| diag("DF476", "missing model"))?.len();
+            let sha = verify_gguf_file(&canonical, size, None)?;
+            // Hashing large files can take time. Reject a retargeted path before launch.
+            if !real_path(&path) || path.canonicalize().ok().as_ref() != Some(&canonical) {
+                return Err(diag("DF106", "external model path changed"));
+            }
+            return Ok(VerifiedModelArtifact {
+                snapshot_id: id.to_owned(),
+                model_id: format!("df-{sha}"),
+                gguf_path: canonical,
+            });
+        }
+    }
+    Err(diag("DF476", "model is not registered"))
+}
+
+fn resolve_local_model(workspace: &Path, id: &str) -> Result<VerifiedModelArtifact, DesktopDiagnostic> {
+    validate_hex64(id)?;
+    let workspace_result = resolve_verified_gguf(workspace, id);
+    // Only absent stores or unknown IDs may fall through. Preserve integrity errors.
+    if !matches!(&workspace_result, Err(e) if matches!(e.code.as_str(), "DF102" | "DF476")) {
+        return workspace_result;
+    }
+    let Some(home) = super::live_ipc::default_home_dir() else {
+        return workspace_result;
+    };
+    let global = global_models_dir(&home);
+    if real_path(&global) {
+        match resolve_manifest_gguf(&global, id) {
+            Err(e) if matches!(e.code.as_str(), "DF102" | "DF476") => {}
+            result => return result,
+        }
+    }
+    resolve_external(&home.join(".dataforge/model_registry.json"), id)
 }
 
 fn expected_runtime_filename() -> &'static str {
@@ -313,19 +444,26 @@ fn validate_runtime_binary_with_digest(
     })
 }
 
+#[derive(Debug)]
+enum RuntimeLookupError {
+    Missing,
+    Invalid(DesktopDiagnostic),
+}
+
 fn resolve_runtime_binary_from_pinned(
     resource_dir: Option<&Path>,
     exe_dir: Option<&Path>,
     env_override: Option<&Path>,
     expected_sha256: Option<&str>,
-) -> Result<ValidatedRuntimeBinary, DesktopDiagnostic> {
+) -> Result<ValidatedRuntimeBinary, RuntimeLookupError> {
     let filename = expected_runtime_filename();
     if let Some(res) = resource_dir {
         let pack = res.join("dataforge-local-runtime");
         if ensure_real_dir(&pack) {
             let candidate = pack.join(filename);
             if candidate.symlink_metadata().is_ok() {
-                return validate_runtime_binary_with_digest(&candidate, expected_sha256);
+                return validate_runtime_binary_with_digest(&candidate, expected_sha256)
+                    .map_err(RuntimeLookupError::Invalid);
             }
         }
     }
@@ -334,28 +472,43 @@ fn resolve_runtime_binary_from_pinned(
         if ensure_real_dir(&pack) {
             let candidate = pack.join(filename);
             if candidate.symlink_metadata().is_ok() {
-                return validate_runtime_binary_with_digest(&candidate, expected_sha256);
+                return validate_runtime_binary_with_digest(&candidate, expected_sha256)
+                    .map_err(RuntimeLookupError::Invalid);
             }
         }
     }
     if let Some(override_path) = env_override {
         if !override_path.as_os_str().is_empty() {
-            return validate_runtime_binary_with_digest(override_path, expected_sha256);
+            if matches!(override_path.symlink_metadata(), Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
+                return Err(RuntimeLookupError::Missing);
+            }
+            return validate_runtime_binary_with_digest(override_path, expected_sha256)
+                .map_err(RuntimeLookupError::Invalid);
+        }
+    }
+    Err(RuntimeLookupError::Missing)
+}
+
+fn resolve_runtime_fallback(
+    user_root: Option<&Path>,
+    system_dirs: &[&Path],
+    pinned_sha: Option<&str>,
+) -> Result<ValidatedRuntimeBinary, DesktopDiagnostic> {
+    let filename = expected_runtime_filename();
+    if let Some(root) = user_root.filter(|root| root.is_absolute()) {
+        let dir = root.join(if cfg!(windows) { "DataForge" } else { ".dataforge" }).join("runtime");
+        let candidate = dir.join(filename);
+        if ensure_real_dir(&dir) && candidate.symlink_metadata().is_ok() {
+            return validate_runtime_binary_with_digest(&candidate, pinned_sha);
+        }
+    }
+    // Only the fixed system locations may follow links (e.g. Homebrew's Cellar).
+    for dir in system_dirs {
+        if let Ok(canonical) = fs::canonicalize(dir.join(filename)) {
+            return validate_runtime_binary_with_digest(&canonical, pinned_sha);
         }
     }
     Err(diag("DF620", "local llama-server runtime binary not found"))
-}
-
-fn resolve_runtime_binary_from(
-    resource_dir: Option<&Path>,
-    exe_dir: Option<&Path>,
-    env_override: Option<&Path>,
-) -> Result<ValidatedRuntimeBinary, DesktopDiagnostic> {
-    let pinned_sha = std::env::var("DATAFORGE_LOCAL_RUNTIME_SHA256")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    resolve_runtime_binary_from_pinned(resource_dir, exe_dir, env_override, pinned_sha.as_deref())
 }
 
 fn resolve_runtime_binary(app: &tauri::AppHandle) -> Result<ValidatedRuntimeBinary, DesktopDiagnostic> {
@@ -364,7 +517,26 @@ fn resolve_runtime_binary(app: &tauri::AppHandle) -> Result<ValidatedRuntimeBina
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
     let env_bin = std::env::var_os("DATAFORGE_LOCAL_RUNTIME_BIN").map(PathBuf::from);
-    resolve_runtime_binary_from(res.as_deref(), exe_dir.as_deref(), env_bin.as_deref())
+    let pinned_sha = std::env::var("DATAFORGE_LOCAL_RUNTIME_SHA256")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    match resolve_runtime_binary_from_pinned(
+        res.as_deref(), exe_dir.as_deref(), env_bin.as_deref(), pinned_sha.as_deref(),
+    ) {
+        Ok(binary) => return Ok(binary),
+        Err(RuntimeLookupError::Invalid(error)) => return Err(error),
+        Err(RuntimeLookupError::Missing) => {}
+    }
+    #[cfg(windows)]
+    let user_root = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let user_root = app.path().home_dir().ok();
+    #[cfg(unix)]
+    let system_dirs = [Path::new("/opt/homebrew/bin"), Path::new("/usr/local/bin"), Path::new("/usr/bin")];
+    #[cfg(not(unix))]
+    let system_dirs = [];
+    resolve_runtime_fallback(user_root.as_deref(), &system_dirs, pinned_sha.as_deref())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2765,7 +2937,7 @@ pub(crate) async fn local_serve_load(
     let controller = Arc::clone(state.inner());
     spawn_ipc(move || {
         let exe = resolve_runtime_binary(&app)?;
-        let artifact = resolve_verified_gguf(&workspace, &snapshot_id)?;
+        let artifact = resolve_local_model(&workspace, &snapshot_id)?;
         controller.load_from_verified(&exe, artifact, ctx_tokens.unwrap_or(DEFAULT_CTX_TOKENS))
     })
     .await
@@ -3141,13 +3313,67 @@ mod tests {
     }
 
     #[test]
+    fn registered_file_and_folder_require_matching_id_and_valid_header() {
+        let base = std::env::temp_dir().canonicalize().unwrap().join(Uuid::new_v4().to_string());
+        let folder = base.join("external");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("test.gguf");
+        let registry = base.join("model_registry.json");
+        let id = format!("{:x}", Sha256::digest(format!("external\0{}", path.display())));
+        let bytes = [b"GGUF".as_slice(), &3u32.to_le_bytes(), &1u64.to_le_bytes(), &1u64.to_le_bytes()].concat();
+        fs::write(&path, &bytes).unwrap();
+        assert!(resolve_external(&registry, &id).is_err());
+        for root in [&path, &folder] {
+            fs::write(&registry, json!({"paths": [root]}).to_string()).unwrap();
+            let model = resolve_external(&registry, &id).unwrap();
+            assert_eq!(model.model_id, format!("df-{:x}", Sha256::digest(&bytes)));
+            assert_eq!(model.gguf_path, path.canonicalize().unwrap());
+            assert!(resolve_external(&registry, "arbitrary/path.gguf").is_err());
+        }
+        fs::write(&path, [0; 32]).unwrap();
+        assert!(resolve_external(&registry, &id).is_err());
+        fs::write(&path, []).unwrap();
+        assert!(resolve_external(&registry, &id).is_err());
+        #[cfg(unix)]
+        {
+            fs::remove_file(&path).unwrap();
+            fs::write(base.join("outside.gguf"), &bytes).unwrap();
+            std::os::unix::fs::symlink(base.join("outside.gguf"), &path).unwrap();
+            assert!(resolve_external(&registry, &id).is_err());
+        }
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn global_manifest_requires_bound_id_and_matching_content() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let folder = root.join("snapshot");
+        fs::create_dir_all(&folder).unwrap();
+        let bytes = [b"GGUF".as_slice(), &3u32.to_le_bytes(), &1u64.to_le_bytes(), &1u64.to_le_bytes()].concat();
+        let path = folder.join("model.gguf");
+        fs::write(&path, &bytes).unwrap();
+        let manifest = json!({"kind":"model", "files":[{
+            "path":"model.gguf", "size":bytes.len(), "sha256":format!("{:x}", Sha256::digest(&bytes))
+        }]}).to_string();
+        fs::write(folder.join("manifest.json"), &manifest).unwrap();
+        let id = format!("{:x}", Sha256::digest(format!("snapshot\0{manifest}")));
+        assert!(resolve_manifest_gguf(&root, &id).is_ok());
+        assert!(resolve_manifest_gguf(&root, &"a".repeat(64)).is_err());
+        let mut changed = bytes;
+        changed[8] = 2;
+        fs::write(path, changed).unwrap();
+        assert!(resolve_manifest_gguf(&root, &id).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn runtime_binary_resolution_rejects_bad_name_or_missing() {
         let base = std::env::temp_dir().join(format!("df_v11_bin_test_{}", Uuid::new_v4().simple()));
         fs::create_dir_all(&base).unwrap();
         let wrong = base.join("python3");
         fs::write(&wrong, b"not-llama").unwrap();
-        assert!(resolve_runtime_binary_from(None, None, Some(&wrong)).is_err());
-        assert!(resolve_runtime_binary_from(None, None, None).is_err());
+        assert!(resolve_runtime_binary_from_pinned(None, None, Some(&wrong), None).is_err());
+        assert!(resolve_runtime_binary_from_pinned(None, None, None, None).is_err());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -3280,6 +3506,51 @@ mod tests {
         assert!(mpsc::channel::<()>().0.send(()).is_ok());
 
         stop_mock_worker(worker_addr, &stop_flag, worker_handle);
+    }
+
+    #[test]
+    fn runtime_fallback_prefers_user_install_and_checks_digest() {
+        let home = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let dir = home.join(if cfg!(windows) { "DataForge/runtime" } else { ".dataforge/runtime" });
+        fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join(expected_runtime_filename());
+        fs::write(&bin, b"user").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fs::write(home.join(expected_runtime_filename()), b"system").unwrap();
+        let found = resolve_runtime_fallback(Some(&home), &[&home], None).unwrap();
+        assert_eq!(found.path, bin);
+        assert!(resolve_runtime_fallback(Some(&home), &[], Some(&"0".repeat(64))).is_err());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_system_link_requires_named_executable_and_matching_digest() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let base = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let dir = base.join("Cellar");
+        fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("llama-server");
+        let link = base.join("llama-server");
+        fs::write(&bin, b"runtime").unwrap();
+        symlink(&bin, &link).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(resolve_runtime_fallback(None, &[&base], None).is_err());
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let found = resolve_runtime_fallback(None, &[&base], None).unwrap();
+        assert_eq!(found.path, fs::canonicalize(&bin).unwrap());
+        assert!(resolve_runtime_fallback(None, &[&base], Some(&"0".repeat(64))).is_err());
+        assert!(matches!(resolve_runtime_binary_from_pinned(None, None, Some(&link), None),
+            Err(RuntimeLookupError::Invalid(_))));
+        let other = dir.join("other");
+        fs::rename(&bin, &other).unwrap();
+        symlink(&other, &bin).unwrap();
+        assert!(resolve_runtime_fallback(None, &[&base], None).is_err());
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

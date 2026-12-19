@@ -1276,6 +1276,7 @@ def test_studio_ipc_huggingface_hub_roundtrip(tmp_path: Path, monkeypatch) -> No
     from dataforge_workbench.security.secrets import InMemorySecretBackend
     from dataforge_workbench.studio import HuggingFaceHubClient
 
+    monkeypatch.setenv("DATAFORGE_MODEL_STORE_DIR", str(tmp_path / "global_models"))
     ws = tmp_path / "hf_ipc_ws"
     ws.mkdir()
     init_workspace(ws)

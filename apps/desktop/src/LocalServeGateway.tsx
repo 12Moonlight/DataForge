@@ -51,7 +51,7 @@ function usable(gateway: NativeServeGateway | null): gateway is NativeServeGatew
 function captureOwner(owner: LocalServeOwner, picked: Selection): LocalServeOwner | null {
   if (!owner) return null;
   const { model, snapshotId, epoch, isSourceCurrent, watchSourceLoss, observeListener,
-    startServing, stopServing, quitDesktop } = owner;
+    startServing, stopServing, quitDesktop, copyProfile, revokeProfile, probeTools } = owner;
   if (!object(epoch) || !matches({ model, snapshotId }, picked) ||
       typeof isSourceCurrent !== "function" || typeof watchSourceLoss !== "function" ||
       typeof observeListener !== "function" || typeof startServing !== "function" ||
@@ -61,6 +61,9 @@ function captureOwner(owner: LocalServeOwner, picked: Selection): LocalServeOwne
   // code may change the source's current projection or its mutable properties.
   return {
     model, snapshotId, epoch,
+    copyProfile: copyProfile?.bind(owner),
+    revokeProfile: revokeProfile?.bind(owner),
+    probeTools: probeTools?.bind(owner),
     isSourceCurrent: () => isSourceCurrent.call(owner),
     watchSourceLoss: lost => watchSourceLoss.call(owner, lost),
     observeListener: () => observeListener.call(owner),
@@ -112,6 +115,9 @@ export function LocalServeGateway({ gateway = null, selection, language, chatVie
         try { return owner.isSourceCurrent() === true && current(); } catch { close(true); return false; }
       }
       return {
+        copyProfile: owner.copyProfile && (() => live() ? owner.copyProfile!() : Promise.reject()),
+        revokeProfile: owner.revokeProfile && (id => live() ? owner.revokeProfile!(id) : Promise.reject()),
+        probeTools: owner.probeTools && (() => live() ? owner.probeTools!() : Promise.reject()),
         ...picked, epoch: owner.epoch, isSourceCurrent: live,
         watchSourceLoss: lost => owner.watchSourceLoss(lost),
         observeListener: () => live() ? owner.observeListener() : { kind: "unconfirmed" },

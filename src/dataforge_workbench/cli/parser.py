@@ -67,6 +67,20 @@ def _add_hf_commands(commands: argparse._SubParsersAction) -> None:
     cancel = subcommands.add_parser("cancel", help="cancel an active transfer")
     cancel.add_argument("download_id")
     cancel.add_argument("--cleanup-partial", action="store_true", help="remove staged partial files")
+    for name in ("model-store-get-config", "model-store-set-dir", "list-local-models",
+                 "scan-external-models", "register-external-model-path", "unregister-external-model-path"):
+        command = subcommands.add_parser(name)
+        if name == "model-store-set-dir":
+            choice = command.add_mutually_exclusive_group(required=True)
+            choice.add_argument("--directory")
+            choice.add_argument("--reset", action="store_true")
+        elif name == "scan-external-models":
+            command.add_argument("--folder", action="append")
+        elif name == "list-local-models":
+            command.add_argument("--workspace", type=Path, required=True)
+        elif name.endswith("-model-path"):
+            command.add_argument("path")
+        _add_output_options(command)
     for sub in (tree, downloads, cancel):
         sub.add_argument("--workspace", type=Path, required=True)
         _add_output_options(sub)

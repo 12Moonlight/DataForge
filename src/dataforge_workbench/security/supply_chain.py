@@ -70,7 +70,10 @@ _SSTI_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "obfuscated_dunder",
         re.compile(r"['\"]__[a-z_]*['\"]\s*[~+]\s*['\"][a-z_]*__['\"]", re.IGNORECASE),
     ),
-    ("jinja_globals", re.compile(r"\b(?:cycler|joiner|namespace|lipsum)\b\s*(?:\.|\[|\()")),
+    # Chat templates use namespace(...) to carry state across loop iterations.
+    ("jinja_globals", re.compile(
+        r"\b(?:cycler|joiner|lipsum)\b\s*(?:\.|\[|\()|\bnamespace\b\s*(?:\.\s*__|\[\s*)"
+    )),
     ("code_exec_call", re.compile(r"\b(?:os\.popen|os\.system|subprocess\.\w+|eval\s*\(|exec\s*\(|__import__\s*\()")),
 )
 _JINJA_ATTR_ARG = re.compile(r"['\"](?:attr|__\w+__)")

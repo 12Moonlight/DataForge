@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -190,7 +191,7 @@ def build_model_file_catalog(
 _MAX_DOWNLOADS = 100
 _MAX_LEDGER_BYTES = 512 * 1024
 _DOWNLOAD_ID = re.compile(r"[a-f0-9]{64}")
-_ACTIVE = {"queued", "downloading", "finalizing"}
+_ACTIVE = {"queued", "downloading", "verifying", "finalizing"}
 _STATUSES = _ACTIVE | {"completed", "failed", "cancelled"}
 
 
@@ -201,9 +202,19 @@ def _clean_download(entry: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(value := entry.get(key), str)
     }
     row.update(download_id=entry["download_id"], status=entry["status"])
+    if entry["status"] == "failed":
+        # Sanitize both writes and reads of the workspace-controlled ledger.
+        if isinstance(error := entry.get("error"), str):
+            message = " ".join(redact_secret_text(error).split())
+            message = re.sub(r"(?i)https?://\S+|\bhf_[\w-]+|\btoken\s*[:=].*", "[REDACTED]", message)
+            # A local path can contain whitespace, including in the account name.
+            message = re.sub(r"(?<![\w/])(?:[A-Za-z]:[\\/]|/|\\\\|~/).*", "[path]", message)
+            row["error"] = message[:240]
+        if isinstance(code := entry.get("error_code"), str) and re.fullmatch(r"DF[A-Z0-9_]{1,30}", code):
+            row["error_code"] = code
     if entry.get("kind") in ("model", "dataset"):
         row["kind"] = entry["kind"]
-    for key in ("downloaded_bytes", "total_bytes"):
+    for key in ("downloaded_bytes", "total_bytes", "speed_bps", "eta_seconds", "retry_count", "retry_attempt", "freed_bytes"):
         value = entry.get(key)
         if value is None or type(value) is int and 0 <= value < 2**63:
             row[key] = value
@@ -269,48 +280,85 @@ def record_download_state(
         return entry
 
 
-def cancel_download(hf_dir: str | Path, download_id: str, *, cleanup_partial: bool = False) -> dict[str, Any]:
+def staging_prefix(root: Path, download_id: str) -> str:
+    # Identical models can be pulled from different workspaces into one shared store.
+    owner = hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:16]
+    return f"{download_id[:16]}--ws-{owner}--"
+
+
+def _remove_staging(directory: Path, *, partial_only: bool = False) -> int:
+    freed = 0
+    try:
+        with pin_artifact_directory(directory) as fd, os.scandir(fd if fd is not None else directory) as entries:
+            for item in entries:
+                try:
+                    metadata = item.stat(follow_symlinks=False)
+                    if is_link_metadata(metadata):
+                        continue
+                    if item.is_dir(follow_symlinks=False):
+                        freed += _remove_staging(directory / item.name, partial_only=partial_only)
+                    elif item.is_file(follow_symlinks=False) and (not partial_only or item.name.endswith(".part")):
+                        os.unlink(item.name if fd is not None else directory / item.name, dir_fd=fd)
+                        if metadata.st_nlink == 1:
+                            freed += metadata.st_size
+                except OSError:
+                    continue  # The worker may still hold a Windows file handle.
+        if not partial_only:
+            directory.rmdir()
+    except (OSError, ValueError):
+        pass
+    return freed
+
+
+def cancel_download(hf_dir: str | Path, download_id: str, *, cleanup_partial: bool = False,
+                    model_store_dir: Path | None = None) -> dict[str, Any]:
+    """Cleanup is unconditional. Keep cleanup_partial for older CLI callers."""
+    from .model_store import model_root
+
     if not _DOWNLOAD_ID.fullmatch(download_id):
         raise StudioError("DF618", "Invalid Hugging Face download ID")
-    root = Path(hf_dir)
+    root = Path(hf_dir).absolute()
     with LocalFileLock(root / ".locks" / "downloads.lock", timeout=10):
         rows = list_downloads(root)
         entry = next((row for row in rows if row["download_id"] == download_id), None)
         if entry is None:
             raise StudioError("DF618", "Hugging Face download ID was not found")
-        if entry["status"] in {"queued", "downloading"}:
-            entry.update(status="cancelled", updated_at=utc_now_iso())
+        if entry["status"] in {"queued", "downloading", "verifying"}:
+            entry.update(status="cancelled", updated_at=utc_now_iso(), speed_bps=0, eta_seconds=None)
             _write_downloads(root, rows)
-        if cleanup_partial and entry["status"] in {"cancelled", "failed"}:
-            staging_root = root.absolute() / ".staging"
-            pending = [staging_root / download_id]
+        if entry["status"] not in {"cancelled", "failed"}:
+            return entry
+
+        roots = {root}
+        try:
+            roots.add(model_root(model_store_dir))
+        except (OSError, ValueError, StudioError):
+            pass
+        inactive = {row["download_id"][:16]: row for row in rows if row["status"] in {"failed", "cancelled"}}
+        for row in rows:
+            if row["status"] in _ACTIVE:
+                inactive.pop(row["download_id"][:16], None)
+        freed = 0
+        for parent in roots:
+            staging = parent / ".staging"
             try:
-                if staging_root.is_dir() and not is_link_metadata(staging_root.lstat()):
-                    pending.extend(
-                        candidate for candidate in staging_root.iterdir()
-                        if candidate.name.startswith(f"{download_id[:16]}--") and not is_link_metadata(candidate.lstat())
-                    )
-            except OSError:
-                pass
-            while pending:
-                directory = pending.pop()
-                try:
-                    with (
-                        pin_artifact_directory(directory) as fd,
-                        os.scandir(fd if fd is not None else directory) as entries,
-                    ):
-                        for path in entries:
-                            if is_link_metadata(path.stat(follow_symlinks=False)):
-                                continue
-                            if path.is_dir(follow_symlinks=False):
-                                pending.append(directory / path.name)
-                            elif path.name.endswith(".part") and path.is_file(follow_symlinks=False):
-                                try:
-                                    target = path.name if fd is not None else directory / path.name
-                                    os.unlink(target, dir_fd=fd)
-                                except OSError:
-                                    # The running transfer may have removed or still hold the file.
-                                    continue
-                except (OSError, ValueError):
+                if is_link_metadata(staging.lstat()):
                     continue
+                candidates = list(staging.iterdir())
+            except OSError:
+                continue
+            for path in candidates:
+                owner = inactive.get(path.name[:16])
+                if not owner or path.name.endswith(".previous"):
+                    continue
+                key = owner["download_id"]
+                if path.name.startswith(f"{key[:16]}--ws-") and not path.name.startswith(staging_prefix(root, key)):
+                    continue
+                if path.name == key:
+                    # Legacy directories can also contain verified files.
+                    freed += _remove_staging(path, partial_only=True)
+                elif path.name.startswith(f"{key[:16]}--"):
+                    freed += _remove_staging(path)
+        entry["freed_bytes"] = (entry.get("freed_bytes") or 0) + freed
+        _write_downloads(root, rows)
         return entry

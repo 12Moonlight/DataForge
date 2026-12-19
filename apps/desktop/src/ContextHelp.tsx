@@ -48,7 +48,7 @@ export function InfoPopover({ label, text }: { label: string; text: string }) {
   );
 }
 
-export type HelpRoute = "overview" | "data" | "import" | "jobs" | "datasets" | "review" | "search" | "export" | "studio" | "eval" | "impact" | "diagnostics" | "settings";
+export type HelpRoute = "overview" | "data" | "import" | "jobs" | "datasets" | "review" | "search" | "export" | "studio" | "eval" | "impact" | "local-ai" | "diagnostics" | "settings";
 
 type HelpText = TranslationKey | TranslationKey[];
 type HelpContent = { title: TranslationKey; purpose: TranslationKey; before: HelpText; steps: TranslationKey[]; result: HelpText; common: HelpText; next: TranslationKey };
@@ -65,6 +65,11 @@ const guideKeys: Record<HelpRoute, HelpContent> = {
   search: { title: "help.search.title", purpose: "help.search.purpose", before: "help.search.before", steps: ["help.search.step1", "help.search.step2", "help.search.step3"], result: "help.search.result", common: "help.search.common", next: "help.search.next" },
   export: { title: "help.export.title", purpose: "help.export.purpose", before: "help.export.before", steps: ["help.export.step1", "help.export.step2", "help.export.step3"], result: "help.export.result", common: "help.export.common", next: "help.export.next" },
   studio: { title: "help.studio.title", purpose: "help.studio.purpose", before: "help.studio.before", steps: ["help.studio.step1", "help.studio.step2", "help.studio.step3"], result: "help.studio.result", common: "help.studio.common", next: "help.studio.next" },
+  "local-ai": {
+    title: "help.local-ai.title", purpose: "help.local-ai.purpose", before: "help.local-ai.before",
+    steps: ["help.local-ai.step1", "help.local-ai.step2", "help.local-ai.step3"],
+    result: "help.local-ai.result", common: "help.local-ai.common", next: "help.local-ai.next",
+  },
   impact: {
     title: "help.impact.title", purpose: "help.impact.purpose",
     before: ["help.impact.before1", "help.impact.before2"],

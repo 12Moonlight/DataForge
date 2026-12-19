@@ -797,3 +797,22 @@ def test_pull_rename_failure_restores_shared_model(tmp_path, monkeypatch):
     row = list_downloads(tmp_path)[0]
     assert row["status"] == "failed" and row["error"] == "Cross-device rename"
     assert "error_code" not in row
+
+
+def test_cleanup_counts_single_links_with_path_based_scan(tmp_path, monkeypatch):
+    import os
+    from contextlib import nullcontext
+    from dataforge_workbench.studio import hf_catalog
+
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    (staging / "partial").write_bytes(b"abc")
+    retained = tmp_path / "retained"
+    retained.write_bytes(b"keep")
+    os.link(retained, staging / "linked")
+    # Exercise the Windows path even when CI runs on POSIX.
+    if os.name != "nt":
+        monkeypatch.setattr(hf_catalog, "pin_artifact_directory", lambda path: nullcontext())
+    assert hf_catalog._remove_staging(staging) == 3
+    assert not staging.exists()
+    assert retained.read_bytes() == b"keep"

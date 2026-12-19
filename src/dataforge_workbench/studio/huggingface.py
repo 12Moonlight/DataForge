@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -1173,7 +1174,12 @@ class HuggingFaceHubClient:
         lock_root.mkdir(parents=True, exist_ok=True)
         reject_link_ancestors(lock_root)
         lock_name = "gguf" if gguf_only else "transfer"
-        with LocalFileLock(lock_root / f"{lock_name}-{download_id}.lock", timeout=120):
+        # Dataset pulls stage independently. _pull_files locks the final rename.
+        transfer_lock = (
+            nullcontext() if kind == "dataset"
+            else LocalFileLock(lock_root / f"{lock_name}-{download_id}.lock", timeout=120)
+        )
+        with transfer_lock:
             if gguf_only:
                 expected = {name: (size, oid) for name, _, oid, size in chosen}
                 if selected_set and set(expected) != selected_set:

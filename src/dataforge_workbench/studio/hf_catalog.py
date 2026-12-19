@@ -292,7 +292,11 @@ def _remove_staging(directory: Path, *, partial_only: bool = False) -> int:
         with pin_artifact_directory(directory) as fd, os.scandir(fd if fd is not None else directory) as entries:
             for item in entries:
                 try:
-                    metadata = item.stat(follow_symlinks=False)
+                    # Windows DirEntry.stat may omit the hard-link count.
+                    metadata = (
+                        os.stat(directory / item.name, follow_symlinks=False)
+                        if fd is None else item.stat(follow_symlinks=False)
+                    )
                     if is_link_metadata(metadata):
                         continue
                     if item.is_dir(follow_symlinks=False):

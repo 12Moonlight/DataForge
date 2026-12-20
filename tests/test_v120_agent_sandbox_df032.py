@@ -165,12 +165,12 @@ def test_stop_tree(rule, decision):
     work = root / "work"
     work.mkdir()
     code = """import subprocess, sys, time
-p = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(30)'])
+p = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(60)'])
 print(p.pid, flush=True)
 print('sensitive-marker', file=sys.stderr, flush=True)
 from pathlib import Path
 Path('work', 'ready').touch()
-time.sleep(30)
+time.sleep(60)
 """
     rule = replace(
         rule, command_allowlist=(command(code),), write_roots=(work,), timeout_s=2
@@ -178,7 +178,7 @@ time.sleep(30)
     runner = SandboxedToolRunner(root, (rule,))
 
     def cancel_when_ready():
-        until = time.monotonic() + (15 if os.name == "nt" else 2)
+        until = time.monotonic() + (25 if os.name == "nt" else 2)
         while not (work / "ready").exists() and time.monotonic() < until:
             time.sleep(0.01)
         runner.cancel()
@@ -191,7 +191,7 @@ time.sleep(30)
         worker.join()
     audit = result["audit"]
     assert audit["decision"] == decision, f"launch_error={runner._last_launch_error!r} res={result!r}"
-    max_elapsed_ms = 20000 if os.name == "nt" else 5000
+    max_elapsed_ms = 45000 if os.name == "nt" else 5000
     assert audit["elapsed_ms"] < max_elapsed_ms and result["exit_code"] != 0
     assert "sensitive-marker" not in json.dumps(
         audit

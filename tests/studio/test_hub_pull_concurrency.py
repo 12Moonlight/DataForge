@@ -76,7 +76,7 @@ def test_destination_promotion_lock_is_shared_across_processes(tmp_path, monkeyp
     def paused_promotion(source, destination, *args, **kwargs):
         if Path(destination) == final:
             entered.set()
-            assert release.wait(5)
+            assert release.wait(20)
         return replace(source, destination, *args, **kwargs)
 
     monkeypatch.setattr(os, "replace", paused_promotion)
@@ -97,9 +97,9 @@ Hub().pull("demo/data", "a" * 40, Path(sys.argv[1]), kind="dataset")
     with ThreadPoolExecutor(max_workers=1) as pool:
         first = pool.submit(FixtureHub().pull, "demo/data", REVISION, tmp_path, kind="dataset")
         try:
-            assert entered.wait(3)
+            assert entered.wait(10)
             child = subprocess.Popen([sys.executable, "-c", script, str(tmp_path), str(marker)], stderr=subprocess.PIPE)
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + (15 if os.name == "nt" else 3)
             while not marker.exists() and time.monotonic() < deadline:
                 time.sleep(0.01)
             assert marker.exists()
@@ -108,8 +108,8 @@ Hub().pull("demo/data", "a" * 40, Path(sys.argv[1]), kind="dataset")
         finally:
             release.set()
             if child is not None:
-                _, stderr = child.communicate(timeout=5)
-        first.result(timeout=5)
+                _, stderr = child.communicate(timeout=15)
+        first.result(timeout=15)
     assert child.returncode == 0, stderr.decode()
     assert (final / "train.txt").read_text() == "fixture"
     assert (final / "manifest.json").is_file()

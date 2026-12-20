@@ -110,6 +110,7 @@ function makeSettledChat() {
 }
 
 beforeEach(() => {
+  try { window.localStorage?.clear?.(); } catch {}
   clearBehaviorFlag();
   setBehaviorFlagNavigator(null);
   invokeMock.mockReset();
@@ -126,6 +127,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  try { window.localStorage?.clear?.(); } catch {}
   clearBehaviorFlag();
   setBehaviorFlagNavigator(null);
 });

@@ -48,3 +48,51 @@ def export_benchmark_bundle(bundle: dict, out=None, *, impact_out=None) -> dict:
         )
         atomic_write_text(impact_out, text)
     return bundle
+
+
+def hardware_matrix(runs: list[dict]) -> list[dict]:
+    """Keep observations tied to one trial, never pooled across phases or machines."""
+    rows = []
+    missing = {"M1 Pro 16GB", "RTX 2060 SUPER 8GB"}
+    for index, run in enumerate(runs):
+        if not run["completed"]:
+            continue
+        memory = {k: run[k] for k in ("peak_rss_mb", "peak_vram_mb")}
+        prefill = {k: run[k] for k in ("prefill_tok_per_s", "ttft_ms")}
+        if all(
+            v is None
+            for v in (
+                *memory.values(),
+                *prefill.values(),
+                run["disk_bytes"],
+                run["decode_tok_per_s"],
+            )
+        ):
+            continue
+        missing.discard(run["machine_profile"])
+        rows.append(
+            {
+                "machine_profile": run["machine_profile"],
+                "run_index": index,
+                "kv_cache_requested": run["kv_cache_requested"],
+                "kv_cache_effective": run["kv_cache_effective"],
+                "status": "measured",
+                "columns": {
+                    "disk_bytes": run["disk_bytes"],
+                    "peak_memory": memory,
+                    "prefill_ttft": prefill,
+                    "decode_tok_s": run["decode_tok_per_s"],
+                },
+            }
+        )
+    for profile in sorted(missing):
+        rows.append(
+            {
+                "machine_profile": profile,
+                "status": "not_measured",
+                "columns": dict.fromkeys(
+                    ("disk_bytes", "peak_memory", "prefill_ttft", "decode_tok_s")
+                ),
+            }
+        )
+    return rows

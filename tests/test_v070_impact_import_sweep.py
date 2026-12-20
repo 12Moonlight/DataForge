@@ -224,7 +224,7 @@ def test_import_rejects_missing_path_and_invalid_options(store, tmp_path):
         import_external_artifact(store, tmp_path / "missing")
     root = _checkpoint(tmp_path / "model")
     with pytest.raises(ImpactError, match="model family"):
-        import_external_artifact(store, root, model_family="embedding")
+        import_external_artifact(store, root, model_family="unsupported_family")
     with pytest.raises(ImpactError, match="does not match"):
         import_external_artifact(store, root, artifact_kind="peft_lora_adapter")
     assert store.list_artifacts() == []

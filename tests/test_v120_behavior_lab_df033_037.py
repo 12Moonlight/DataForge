@@ -112,6 +112,34 @@ def test_missing_correction_and_exact_overlap_fail_closed(tmp_path):
         assert not (tmp_path / "train.jsonl").exists()
 
 
+def test_df035_config_only_fix_removes_json_preamble(tmp_path):
+    valid = '{"status":"ok"}'
+    bad = "Here is the JSON: " + valid
+    baseline = {"system_prompt": "Explain first", "chat_template": "chat", "response_format": "text"}
+    candidate = {"system_prompt": "JSON only", "chat_template": "raw", "response_format": "json_object"}
+
+    def infer(prompt, config):
+        assert prompt == "Report status"
+        return valid if all(config[k] == v for k, v in candidate.items()) else bad
+
+    with BehaviorStore(tmp_path) as store:
+        store.capture("Report status", bad, expected_rule={"kind": "json_valid"})
+        result = replay_cases(store, adapter=infer, baseline_config=baseline, candidate_config=candidate)
+        unchanged = replay_cases(store, adapter=infer, baseline_config=baseline)
+    assert unchanged["recommendation"]["action"] == "consider_training"
+    assert result["summary"]["baseline_pass_rate"] == 0.0
+    assert result["summary"]["candidate_pass_rate"] == 1.0
+    assert result["recommendation"]["action"] == "config_fix_sufficient"
+    assert result["recommendation"]["suggest_training"] is False
+    diagnosis = result["config_diagnosis"]
+    checked = diagnosis["checked_dimensions"]
+    assert set(checked) == {"prompt", "chat_template", "missing_context", "tool_config"}
+    assert {k for k, v in checked.items() if v["changed"]} == {"prompt", "chat_template"}
+    assert diagnosis["config_diff"] == {
+        k: {"baseline": baseline[k], "candidate": v} for k, v in candidate.items()
+    }
+
+
 def test_vi_json_replay_with_overrides_is_repeatable_and_read_only(tmp_path):
     def infer(prompt, config):
         assert prompt == "Tên thủ đô?" and config["temperature"] == 0
@@ -154,6 +182,35 @@ def test_regressions_and_missing_predictions(tmp_path):
         assert summary["regressed"] == summary["still_failing"] == summary["still_passing"] == 1
 
 
+def test_df033_capture_fields_redaction_and_legacy_case(tmp_path, capsys):
+    runtime = tmp_path / "runtime.json"
+    runtime.write_text('{"context_tokens": 2048}', encoding="utf-8")
+    assert main([
+        "behavior", "capture", "--workspace", str(tmp_path), "--json",
+        "--prompt", "xin", "--bad-output", "bad", "--source", "local_chat",
+        "--task", "Translate api_token=tasksecret",
+        "--expected-output", "  Hello api_key=answersecret  ",
+        "--model-id", "demo", "--model-sha256", "d" * 64,
+        "--runtime-attestation", str(runtime),
+    ]) == 0
+    result = json.loads(capsys.readouterr().out)
+    with BehaviorStore(tmp_path) as store:
+        case = store.get(result["case_id"])
+        assert case.prompt == "xin" and case.bad_output == "bad"
+        assert case.model_id == "demo" and case.model_sha256 == "d" * 64
+        assert case.runtime_attestation == {"context_tokens": 2048}
+        assert case.task == result["task"] and case.task.startswith("Translate ")
+        assert case.corrected_output == result["corrected_output"]
+        assert case.corrected_output.startswith("Hello ") and not case.corrected_output.endswith(" ")
+        assert case.redaction_count == 2
+        payload = store._db.execute("SELECT payload FROM cases").fetchone()[0]
+        assert "tasksecret" not in payload and "answersecret" not in payload
+        legacy = json.loads(payload)
+        del legacy["task"]
+        store._db.execute("UPDATE cases SET payload = ?", (json.dumps(legacy),))
+        assert store.get(case.case_id).task == ""
+
+
 def test_dforge_behavior_json_roundtrip(tmp_path, capsys):
     def run(command, *args, code=0):
         assert main(["behavior", command, "--workspace", str(tmp_path), *map(str, args), "--json"]) == code
@@ -173,6 +230,13 @@ def test_dforge_behavior_json_roundtrip(tmp_path, capsys):
     rubric.write_text('{"kind":"json_valid"}', encoding="utf-8")
     path.write_text(json.dumps({cid: "{}"}), encoding="utf-8")
     assert run("replay", path, "--rubric", rubric)["summary"]["fixed"] == 1
+    before, after = tmp_path / "before.json", tmp_path / "after.json"
+    before.write_text('{"prompt":"old","missing_context":true}', encoding="utf-8")
+    after.write_text('{"prompt":"new","missing_context":false,"tool_config":[]}', encoding="utf-8")
+    replay = run("replay", path, "--rubric", rubric, "--split", "train",
+                 "--baseline-config", before, "--candidate-config", after)
+    checked = replay["config_diagnosis"]["checked_dimensions"]
+    assert all(checked[key]["changed"] for key in ("prompt", "missing_context", "tool_config"))
     assert run("build-dataset", "--out-dir", tmp_path / "out")["count"] == 1
     run("capture", "--prompt", "xin", "--bad-output", "a", "--split", "holdout")
     assert "leakage" in run("build-dataset", "--out-dir", tmp_path / "blocked", code=1)["error"]
@@ -279,3 +343,72 @@ def test_importer_preserves_context_messages_and_tool_trajectories_with_redactio
     disk = store.path.read_bytes()
     for secret in ("alice", "user@example", "secret123", "tok999", "sk-live123"):
         assert secret.encode() not in disk
+
+
+@pytest.mark.parametrize("format", ["sft", "preference"])
+def test_hermes_review_to_dataset(tmp_path, capsys, format):
+    path = tmp_path / "hermes.json"
+    metadata = {
+        "model_id": "demo",
+        "model_sha256": "a" * 64,
+        "runtime_attestation": {"backend": "cpu"},
+    }
+
+    def transcript(*prompts):
+        rows = []
+        for prompt in prompts:
+            messages = [
+                {"role": "user", "content": prompt},
+                {"role": "assistant", "content": "wrong api_key=privatevalue"},
+            ]
+            rows.append(
+                {**metadata, "status": "approved", "corrected_output": "forged", "messages": messages}
+            )
+        path.write_text(json.dumps(rows), encoding="utf-8")
+        return path
+
+    def cli(action, *args):
+        assert main(["behavior", action, "--workspace", str(tmp_path), "--json", *args]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    with BehaviorStore(tmp_path) as store:
+        good, draft, rejected, discard = import_transcript(store, transcript("Café", "draft", "no", "delete"))
+        preview = cli("list")["cases"]
+        assert all(c["status"] == "pending" and c["corrected_output"] is None for c in preview)
+        assert "privatevalue" not in json.dumps(preview)
+        cli("delete", discard.case_id)
+        with pytest.raises(ValueError, match="Unknown"):
+            store.get(discard.case_id)
+        store.review(draft.case_id, "pending", "draft answer")
+        store.review(rejected.case_id, "rejected", "rejected answer")
+        edited = cli("edit", good.case_id, "--corrected-output", "right api_key=editsecret")
+        assert edited["status"] == "pending" and "editsecret" not in edited["corrected_output"]
+        with pytest.raises(ValueError, match="No approved"):
+            build_dataset(store, tmp_path, format=format)
+        approved = cli("approve", good.case_id)
+        for case in (edited, approved, store.get(good.case_id).to_dict()):
+            assert case["source"] == "hermes_import"
+            assert all(case[k] == v for k, v in metadata.items())
+        reserved = import_transcript(store, transcript("one", "two", "three"), split="holdout")
+        for case, status in zip(reserved, ("pending", "rejected", "approved"), strict=True):
+            store.review(case.case_id, status, "reserved")
+        result = build_dataset(store, tmp_path, format=format)
+        assert result["holdout_count"] == 3
+        row = json.loads((tmp_path / "train.jsonl").read_text(encoding="utf-8"))
+        answer = edited["corrected_output"]
+        if format == "preference":
+            assert row == {
+                "prompt": "Café",
+                "chosen": answer,
+                "rejected": good.bad_output,
+            }
+        else:
+            assert row["messages"] == [
+                {"role": "user", "content": "Café"},
+                {"role": "assistant", "content": answer},
+            ]
+        import_transcript(store, transcript("  ＣＡＦÉ  "), split="holdout")
+        with pytest.raises(StudioError) as exc:
+            build_dataset(store, tmp_path / "blocked", format=format)
+        assert exc.value.code == "DF618"
+        assert not (tmp_path / "blocked" / "train.jsonl").exists()

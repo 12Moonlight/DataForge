@@ -27,6 +27,8 @@ def add_behavior_subparsers(commands: argparse._SubParsersAction) -> None:
 
     capture = add("capture")
     capture.add_argument("--prompt", required=True)
+    capture.add_argument("--task", default="")
+    capture.add_argument("--expected-output", default=None)
     capture.add_argument("--bad-output", required=True)
     capture.add_argument("--source", choices=SOURCES, default="manual")
     capture.add_argument("--rubric", type=Path)
@@ -40,11 +42,19 @@ def add_behavior_subparsers(commands: argparse._SubParsersAction) -> None:
     listing = add("list")
     listing.add_argument("--status", choices=STATUSES)
     listing.add_argument("--split", choices=SPLITS)
+    edit = add("edit")
+    edit.add_argument("case_id")
+    edit.add_argument("--corrected-output", required=True)
+    add("delete").add_argument("case_id")
     approve = add("approve")
     approve.add_argument("case_id")
     approve.add_argument("--corrected-output")
     replay = add("replay")
     replay.add_argument("candidate_outputs_json", type=Path, help="JSON object mapping each case ID to text")
+    replay.add_argument("--baseline-config", type=Path)
+    replay.add_argument("--candidate-config", type=Path)
+    replay.add_argument("--split", choices=("dev", "train", "holdout", "all"), default="dev")
+    replay.add_argument("--include-holdout", action="store_true")
     replay.add_argument("--rubric", type=Path, help="Eval Lab rubric or single rule JSON")
     build = add("build-dataset")
     build.add_argument("--out-dir", type=Path, required=True)
@@ -61,6 +71,8 @@ def _run(store, args):
             return store.capture(
                 args.prompt,
                 args.bad_output,
+                task=args.task,
+                corrected_output=(args.expected_output.strip() or None) if args.expected_output else None,
                 source=args.source,
                 split=args.split,
                 expected_rule=_read(args.rubric),
@@ -78,10 +90,20 @@ def _run(store, args):
         case "list":
             cases = store.list_cases(status=args.status, split=args.split)
             return {"cases": [c.to_dict() for c in cases], "count": len(cases)}
+        case "edit":
+            return store.review(args.case_id, "pending", args.corrected_output).to_dict()
+        case "delete":
+            store.delete(args.case_id)
+            return {"deleted": args.case_id}
         case "approve":
             return store.approve(args.case_id, args.corrected_output).to_dict()
         case "replay":
-            return replay_cases(store, _read(args.candidate_outputs_json), rubric=_read(args.rubric))
+            return replay_cases(
+                store, _read(args.candidate_outputs_json), rubric=_read(args.rubric),
+                baseline_config=_read(args.baseline_config),
+                candidate_config=_read(args.candidate_config),
+                split=args.split, include_holdout=args.include_holdout,
+            )
         case "build-dataset":
             return build_dataset(store, args.out_dir, format=args.format)
 

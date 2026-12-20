@@ -22,6 +22,9 @@ type PanelDiff = NonNullable<BehaviorLabPanelProps["diffs"]>[number];
 const copy = {
   en: {
     flaggedTitle: "Flagged response from Local Chat",
+    flaggedTask: "Task",
+    flaggedExpected: "Expected outcome",
+    flaggedSha: "Model SHA-256",
     flaggedModel: "Model",
     flaggedContext: "Included prior turns",
     flaggedSave: "Save flagged failure",
@@ -36,6 +39,9 @@ const copy = {
   },
   vi: {
     flaggedTitle: "Phản hồi được gắn cờ từ Chat trên máy",
+    flaggedTask: "Nhiệm vụ",
+    flaggedExpected: "Kết quả mong muốn",
+    flaggedSha: "Mã băm mô hình",
     flaggedModel: "Mô hình",
     flaggedContext: "Số lượt hội thoại trước đi kèm",
     flaggedSave: "Lưu mẫu lỗi đã gắn cờ",
@@ -162,8 +168,14 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
   const { language, t } = useI18n();
   const labels = copy[language];
   const pendingFlag = usePendingBehaviorFlag();
+  const [flagTask, setFlagTask] = useState(pendingFlag?.task ?? "");
+  const [flagExpected, setFlagExpected] = useState(pendingFlag?.expectedOutput ?? "");
+  useEffect(() => {
+    setFlagTask(pendingFlag?.task ?? "");
+    setFlagExpected(pendingFlag?.expectedOutput ?? "");
+  }, [pendingFlag?.id]);
   const [cases, setCases] = useState<BehaviorCaseRecord[]>([]);
-  const [diffs, setDiffs] = useState<PanelDiff[]>([]);
+  const [replay, setReplay] = useState<Pick<BehaviorLabPanelProps, "diffs" | "recommendation">>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [exportStatus, setExportStatus] = useState<string | null>(null);
@@ -177,6 +189,7 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
       const res = await desktopIpc.behaviorList();
       if (res && Array.isArray(res.cases)) {
         setCases(res.cases);
+        setReplay({});
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error.action"));
@@ -189,7 +202,7 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
 
   useEffect(() => {
     if (clearNonce > 0) {
-      setDiffs([]);
+      setReplay({});
       setError(undefined);
       setExportStatus(null);
     }
@@ -208,6 +221,8 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
       };
       await desktopIpc.behaviorCapture({
         prompt: pendingFlag.prompt,
+        ...(flagTask.trim() ? { task: flagTask.trim() } : {}),
+        ...(flagExpected.trim() ? { expectedOutput: flagExpected.trim() } : {}),
         badOutput: pendingFlag.badOutput,
         source: "local_chat",
         split: flagSplit,
@@ -295,7 +310,8 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
     }
   }
 
-  async function handleReplay(_config: { system_prompt: string; temperature: number; top_p: number }) {
+  async function handleReplay(candidateConfig: Record<string, unknown>, baselineConfig: Record<string, unknown> = {}) {
+    setReplay({});
     const devCases = cases.filter((c) => c.split === "train");
     if (devCases.length === 0) {
       setError(labels.noDevCases);
@@ -310,10 +326,13 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
       }
       const needsFallbackRubric = devCases.some((c) => !c.expected_rule);
       const res = await desktopIpc.behaviorReplay({
-        candidateOutputs,
+        candidateOutputs, baselineConfig, candidateConfig,
         ...(needsFallbackRubric ? { rubric: { kind: "min_length", threshold: 1 } } : {}),
       });
-      setDiffs(Array.isArray(res?.cases) ? res.cases.map(toPanelDiff) : []);
+      setReplay({
+        diffs: Array.isArray(res?.cases) ? res.cases.map(toPanelDiff) : [],
+        recommendation: res?.recommendation,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error.action"));
     } finally {
@@ -355,6 +374,19 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
           <p>
             <strong>{labels.flaggedModel}:</strong> <code>{pendingFlag.modelId}</code>
           </p>
+          <p>
+            <strong>{labels.flaggedSha}:</strong> <code>{pendingFlag.modelSha256}</code>
+          </p>
+          <label>
+            {labels.flaggedTask}
+            <input value={flagTask}
+              onChange={(e) => setFlagTask(e.currentTarget.value)} />
+          </label>
+          <label>
+            {labels.flaggedExpected}
+            <textarea value={flagExpected}
+              onChange={(e) => setFlagExpected(e.currentTarget.value)} />
+          </label>
           <p style={{ whiteSpace: "pre-wrap" }}>{pendingFlag.prompt}</p>
           <p style={{ whiteSpace: "pre-wrap" }}>{pendingFlag.badOutput}</p>
           {pendingFlag.contextTurns && pendingFlag.contextTurns.length > 0 && (
@@ -393,13 +425,14 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
       <BehaviorLabPanel
         language={language}
         cases={cases.map(toPanelCase)}
-        diffs={diffs}
+        {...replay}
         busy={busy}
         error={error}
         onCapture={(item) => void handleCapture(item)}
         onImport={(file, split) => void handleImport(file, split)}
         onReview={(id, status, correction) => void handleReview(id, status, correction)}
-        onReplay={(config) => void handleReplay(config)}
+        onConfigChange={() => setReplay({})}
+        onReplay={handleReplay}
         onBuildDataset={(format) => void handleBuildDataset(format)}
       />
     </div>

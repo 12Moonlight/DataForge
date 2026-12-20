@@ -69,6 +69,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _studio_command(args, json_output)
     if args.command == "hf":
         return _hf_command(args, json_output)
+    if args.command == "research-map":
+        from .cmd_research_map import research_map_command
+
+        return research_map_command(args)
     if args.command == "behavior":
         return _behavior_command(args, json_output)
     if args.command == "impact":

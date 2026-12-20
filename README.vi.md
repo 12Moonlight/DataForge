@@ -9,13 +9,13 @@
 
 **DataForge** giúp bạn chuẩn bị dữ liệu, tinh chỉnh mô hình trên máy cá nhân và kiểm tra kết quả trước khi xuất sang GGUF hoặc Hugging Face.
 
-### Có gì mới ở bản `v1.3.0` (Mới nhất)
+### Có gì mới ở bản `v1.4.0` (Mới nhất)
 
-- **ViewTuning** hướng dẫn bạn chọn mục tiêu, chỉnh trọng số và kiểm tra xem mô hình có làm kém đi ở tác vụ khác hay không. Weight Surgery hỗ trợ phép chiếu kép, hợp nhất LoRA theo phổ và bảo toàn lượng tử hóa.
-- **Forge Impact** có màn hình riêng. Bạn có thể kéo để sắp xếp các tab và bấm vào số phiên bản ở góc dưới bên phải để kiểm tra cập nhật.
-- **Benchmark Pillar A:** `M3_DataForge_TSV_Surgery` đạt **101.18% Joint Gain Retention** và **80.5% SQL Exact Match**, vượt LLaMA-Factory (`72.0%` `LinearAvg`, `p = 0.0033`). Xem [bảng đối chứng trực tiếp bên dưới](#benchmark-phẫu-thuật-trọng-số-vs-llama-factory-pillar-a).
+- **Huấn luyện & đánh giá đa mô hình (phạm vi phổ thông `≤70B`):** Mở rộng sang 8 nhóm mô hình kèm nhãn trạng thái trung thực — **Text LLM** (`GA`: DoRA, rsLoRA, SimPO, KTO, CPT), **Audio STT** (`GA`: Whisper LoRA), **Reasoning / GRPO** (`Preview`: chốt chặn tỉ lệ `fp32`), **Embedding** (`Preview`: GradCache 2 lượt + kiểm tra nhiễm dữ liệu), **VLM & Video QA** (`Preview`: SmolVLM ảnh + video 4 khung hình kèm cổng xáo trộn thời gian), **Audio TTS** (`Experimental`: delta style voicepack Kokoro), **Image Diffusion** (`Experimental`: SD UNet LoRA, `use_safetensors=True`), và **Video Motion LoRA** (`Experimental`: adapter `MotionAdapter`; luồng AnimateDiff+SD1.5 E2E đầy đủ vẫn ở mức `planned`).
+- **Runner cô lập theo HĐH & chốt chặn an toàn:** Tiến trình con cô lập bằng `macOS Seatbelt` và `Windows Job Object`, biến `USE_HUB_KERNELS=NO` giữ chạy ngoại tuyến, xác minh SHA-256 không đột biến shard gốc và cấu hình mặc định tiết kiệm bộ nhớ cho máy 8–16 GB.
+- **Điểm nhấn trước đó (`v1.3.x`):** ViewTuning, Forge Impact, Local AI & Global Model Store, cùng benchmark Pillar A (`101.18%` Joint Gain Retention, `80.5%` SQL Exact Match so với `72.0%` `LinearAvg`, `p = 0.0033`). Xem [bảng đối chứng trực tiếp bên dưới](#benchmark-phẫu-thuật-trọng-số-vs-llama-factory-pillar-a).
 
-Xem [CHANGELOG.md](CHANGELOG.md) để theo dõi chi tiết và trang [GitHub Releases (`v1.3.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.3.0) để tải bộ cài cho macOS, Windows và Linux.
+Xem [CHANGELOG.md](CHANGELOG.md) để theo dõi chi tiết, [Ma trận hỗ trợ](docs/SUPPORT_MATRIX.md) để xem bằng chứng phần cứng, và [GitHub Releases](https://github.com/rikkurea-boop/DataForge/releases) để tải bộ cài cho macOS, Windows và Linux.
 
 ### Forge Impact · Mô hình trả lời đúng nhiều hơn, sao vẫn bị chặn?
 

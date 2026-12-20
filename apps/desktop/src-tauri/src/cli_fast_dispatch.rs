@@ -27,7 +27,7 @@ fn build_sidecar_cli_args(
             }
         }
         if (opts.json_output || opts.compact) && !args.iter().any(|a| a == "--json" || a == "-j") {
-            let has_subcommand = !matches!(cmd, "behavior" | "sandbox") || args.iter().any(|a| !a.starts_with('-'));
+            let has_subcommand = !matches!(cmd, "behavior" | "research-map" | "sandbox") || args.iter().any(|a| !a.starts_with('-'));
             if has_subcommand {
                 full.push("--json".to_owned());
             }
@@ -1345,8 +1345,8 @@ pub(super) fn build_command_dispatch(
                 _ => return Err(format!("unknown plugin subcommand: {sub}")),
             }
         }
-        "behavior" => DispatchPlan::SidecarCli {
-            args: build_sidecar_cli_args("behavior", args, opts, true),
+        "behavior" | "research-map" => DispatchPlan::SidecarCli {
+            args: build_sidecar_cli_args(cmd, args, opts, true),
         },
         "bench" | "verify-bundle" | "sandbox" => DispatchPlan::SidecarCli {
             args: build_sidecar_cli_args(cmd, args, opts, false),

@@ -19,7 +19,8 @@ function attach(status: LocalServeStatusSnapshot, requested?: RunnableModel) {
   return createLocalServingSession({ model, snapshotId }, status);
 }
 
-function Server({ session, onChange }: {
+function Server({ session, onChange, toolbar, modelName }: {
+  toolbar: HTMLDivElement | null; modelName: string;
   session: LocalServingSession; onChange: (action: "start" | "stop" | "quit") => void;
 }) {
   const { language } = useI18n();
@@ -48,7 +49,7 @@ function Server({ session, onChange }: {
       },
     };
   }, [owner, onChange]);
-  return <LocalServeGateway language={language} selection={selection} gateway={gateway} />;
+  return <LocalServeGateway language={language} selection={selection} gateway={gateway} toolbar={toolbar} modelName={modelName} />;
 }
 
 function shortName(model: RunnableModel) {
@@ -63,6 +64,7 @@ function shortName(model: RunnableModel) {
 export function LocalAiPage({ onBrowse }: { onBrowse?: () => void }) {
   const { t, language } = useI18n();
   const inventory = useModelLibrary();
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const [serving, setServing] = useState(false);
   const [draft, setDraft] = useState("");
   const queued = useRef<LocalServingSession | null>(null);
@@ -220,6 +222,16 @@ export function LocalAiPage({ onBrowse }: { onBrowse?: () => void }) {
           <button aria-label={t("ai.settings")} title={t("ai.settings")} onClick={settings}><Icon name="settings" size={19} /></button>
         </div>
       </header>
+      <div className="ai-modes d5-actions">
+        <button type="button" onClick={() => field.current?.focus()}>
+          {language === "vi" ? "Trò chuyện tại đây" : "Chat here"}
+        </button>
+        {!session && <button type="button" disabled={pending} onClick={settings}>
+          {language === "vi" ? "Phục vụ API cục bộ" : "Serve locally"}
+        </button>}
+        <div ref={setToolbar} className="d5-actions" />
+        {serving && <button type="button" onClick={settings}>{language === "vi" ? "Kết nối API" : "Connect client"}</button>}
+      </div>
       {runtimeAvailable === false && <div className="ai-notice" role="status">
         <span title={t("ai.runtimeOther")}>{t("ai.runtimeMissing")} {t("ai.runtimeMac")} <code>brew install llama.cpp</code></span>
         <button disabled={pending} onClick={() => {
@@ -281,7 +293,7 @@ export function LocalAiPage({ onBrowse }: { onBrowse?: () => void }) {
         <section>
           <h3>{t("ai.server")}</h3>
           {session ? <>
-            <Server session={session} onChange={onServerChange} />
+            <Server toolbar={toolbar} modelName={picked ? label : session.selection.model} session={session} onChange={onServerChange} />
             <h3>{t("ai.runtime")}</h3>
             {chat.telemetry}
             <div className="d5-actions">{unload}</div>

@@ -1,6 +1,7 @@
 import { within, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { desktopIpc, type LocalModel } from "./desktopIpc";
+import { LanguageProvider } from "./i18n";
 import { LocalAiPage } from "./LocalAiPage";
 import { HuggingFaceHubSearchPullPanel } from "./HuggingFaceHubPanel";
 import { ModelStorageCard } from "./shell/SettingsAndPlugins";
@@ -42,6 +43,7 @@ beforeEach(() => {
       }
       case "local_serve_chat_cancel": return { ownerEpoch: 7, attempt: args.attemptId,
         cancelApplied: true, quiescent: true, readerRetired: true, drained: true };
+      case "local_serve_http_stop": return { ownerEpoch: 7, listenerClosed: true, portReleased: true };
       case "local_serve_http_start": return { ownerEpoch: 7, listenerEpoch: 8, port: 49001, listening: true };
       case "local_serve_unload": return { ownerEpoch: 7, workerExited: true, portClosed: true, invalidated: true };
       case "model_store_get_config": return { source: "env", directory: "/env", configured_directory: null, default_directory: "/default" };
@@ -150,7 +152,7 @@ it("registers a scan result, then uses the verified owner in settings for HTTP a
   click("Close settings");
   chooseTiny();
   await screen.findByText("Ready");
-  expect(screen.queryByRole("button", { name: "Serve locally" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Serve locally" })).toBeVisible();
   click("Local AI Settings");
   const settings = within(screen.getByRole("dialog", { name: "Local AI Settings" }));
   for (const name of ["Scan Local Models", "Add Model Folder / File", "Browse HF Hub (Download GGUF)", "Refresh local models"]) {
@@ -158,7 +160,7 @@ it("registers a scan result, then uses the verified owner in settings for HTTP a
   }
   expect(settings.getByText("TTFT / Decode")).toBeVisible();
   await waitFor(() => expect(settings.getByText("Serve locally")).toBeEnabled());
-  click("Serve locally");
+  fireEvent.click(settings.getByText("Serve locally"));
   const base = "http://127.0.0.1:49001/v1";
   await screen.findByText(base);
   expect(invoke).toHaveBeenCalledWith("local_serve_http_start", { ownerEpoch: 7 });
@@ -261,4 +263,41 @@ it("keeps the filename available and tracks draft and settled context beside the
   expect(badge).toHaveAttribute("data-tone", "danger");
   expect(badge).toHaveTextContent("100%");
   expect(badge.title).toContain("~2,052 / 2,048 tokens");
+});
+
+it("starts and stops the selected model from chat without opening settings", async () => {
+  models = [model];
+  render(<LocalAiPage />);
+  await screen.findByText("tiny · Q4_K_M");
+  click("Chat here");
+  expect(screen.getByLabelText("Message")).toHaveFocus();
+  chooseTiny();
+  await screen.findByText("Ready");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Serve locally" })).toBeEnabled());
+  click("Serve locally");
+  expect(await screen.findByText("tiny · Q4_K_M · 127.0.0.1:49001")).toBeVisible();
+  expect(screen.getByText(/Leaving chat keeps/)).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  click("Chat here");
+  expect(screen.getByLabelText("Message")).toHaveFocus();
+  click("Stop serving");
+  await waitFor(() => expect(screen.queryByText(/Leaving chat keeps/)).toBeNull());
+  expect(invoke).toHaveBeenCalledWith("local_serve_http_stop", { ownerEpoch: 7, listenerEpoch: 8 });
+  expect(screen.getByText("Ready")).toBeVisible();
+});
+
+it("shows Vietnamese controls and reattaches to a live port without restarting", async () => {
+  models = [model];
+  vi.stubGlobal("localStorage", { getItem: () => "vi", setItem: vi.fn() });
+  vi.spyOn(desktopIpc, "localServeStatus").mockResolvedValue({
+    ...loaded, httpServing: true, listenerEpoch: 8, httpPort: 49001, runtimeAvailable: true,
+    residentBytes: null, pssBytes: null, rssBytes: null, vramBytes: null, activeProfiles: 0, chatActive: false,
+  });
+  render(<LanguageProvider><LocalAiPage /></LanguageProvider>);
+  expect(await screen.findByText("tiny · Q4_K_M · 127.0.0.1:49001")).toBeVisible();
+  click("Trò chuyện tại đây");
+  expect(screen.getByRole("textbox")).toHaveFocus();
+  click("Dừng phục vụ");
+  expect(await screen.findByRole("button", { name: "Phục vụ API cục bộ" })).toBeEnabled();
+  expect(invoke).not.toHaveBeenCalledWith("local_serve_http_start", expect.anything());
 });

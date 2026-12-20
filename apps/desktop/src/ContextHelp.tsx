@@ -48,7 +48,7 @@ export function InfoPopover({ label, text }: { label: string; text: string }) {
   );
 }
 
-export type HelpRoute = "overview" | "data" | "import" | "jobs" | "datasets" | "review" | "search" | "export" | "studio" | "eval" | "impact" | "local-ai" | "diagnostics" | "settings";
+export type HelpRoute = "overview" | "data" | "import" | "jobs" | "datasets" | "review" | "search" | "export" | "studio" | "eval" | "research" | "impact" | "local-ai" | "diagnostics" | "settings";
 
 type HelpText = TranslationKey | TranslationKey[];
 type HelpContent = { title: TranslationKey; purpose: TranslationKey; before: HelpText; steps: TranslationKey[]; result: HelpText; common: HelpText; next: TranslationKey };
@@ -69,6 +69,11 @@ const guideKeys: Record<HelpRoute, HelpContent> = {
     title: "help.local-ai.title", purpose: "help.local-ai.purpose", before: "help.local-ai.before",
     steps: ["help.local-ai.step1", "help.local-ai.step2", "help.local-ai.step3"],
     result: "help.local-ai.result", common: "help.local-ai.common", next: "help.local-ai.next",
+  },
+  research: {
+    title: "nav.research", purpose: "research.purpose", before: "research.before",
+    steps: ["research.choose", "research.compare"], result: "research.result",
+    common: "research.paper", next: "research.next",
   },
   impact: {
     title: "help.impact.title", purpose: "help.impact.purpose",

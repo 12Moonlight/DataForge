@@ -29,8 +29,11 @@ class BehaviorCase:
     context_messages: list[dict[str, Any]] = field(default_factory=list)
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     tool_results: list[dict[str, Any]] = field(default_factory=list)
+    task: str = ""
 
     def __post_init__(self) -> None:
+        if not isinstance(self.task, str):
+            raise TypeError("Invalid task")
         if self.source not in SOURCES or self.split not in SPLITS or self.status not in STATUSES:
             raise ValueError("Invalid behavior source, split or status")
         if not isinstance(self.prompt, str) or not self.prompt.strip() or not isinstance(self.bad_output, str):

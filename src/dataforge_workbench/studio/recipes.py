@@ -35,6 +35,9 @@ if TYPE_CHECKING:
 RecipeTask = Literal[
     "text_sft", "text_dpo", "text_orpo", "text_seq2seq", "vlm_sft",
     "audio_stt_sft", "audio_whisper_lora",
+    "text_dora_rslora", "text_kto_simpo", "text_cpt", "text_grpo",
+    "embedding_contrastive", "audio_tts_style_adapt",
+    "image_diffusion_lora", "video_qa_lora", "video_motion_lora",
 ]
 _STREAM_CHUNK_BYTES = 1024 * 1024
 
@@ -397,7 +400,15 @@ class RecipeRegistry:
 
 
 def build_default_recipe_registry() -> RecipeRegistry:
-    """Construct the default text, vision-language, and speech training registry."""
+    """Construct the default text, vision-language, speech, and v1.4.0 multimodal registry."""
+    from .recipes_multimodal import (
+        AdvancedTextRecipe,
+        EmbeddingContrastiveRecipe,
+        ImageDiffusionLoraRecipe,
+        TtsStyleAdaptRecipe,
+        VideoMotionLoraRecipe,
+        VideoVlmLoraRecipe,
+    )
     from .recipes_whisper import WhisperLoraRecipe
 
     registry = RecipeRegistry()
@@ -406,6 +417,12 @@ def build_default_recipe_registry() -> RecipeRegistry:
     registry.register(TextMlxRecipe())
     registry.register(TrlVlmSftRecipe())
     registry.register(WhisperLoraRecipe())
+    registry.register(AdvancedTextRecipe())
+    registry.register(EmbeddingContrastiveRecipe())
+    registry.register(TtsStyleAdaptRecipe())
+    registry.register(ImageDiffusionLoraRecipe())
+    registry.register(VideoVlmLoraRecipe())
+    registry.register(VideoMotionLoraRecipe())
     return registry
 
 

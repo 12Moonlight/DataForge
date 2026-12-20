@@ -263,7 +263,9 @@ def verify_bundle(
                 fail("missing_file", name)
                 continue
             measured = _measure(root / name)
-            checked.append({"relative_path": name, "role": role, **measured})
+            checked.append(
+                {"relative_path": name, "role": role, "trust_root_version": version, **measured}
+            )
             if item.get("sha256") != measured["sha256"]:
                 fail("sha256_mismatch", name)
             if "size_bytes" in item and item["size_bytes"] != measured["size_bytes"]:

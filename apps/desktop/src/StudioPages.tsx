@@ -49,8 +49,6 @@ import {
   LORA_RANKS,
   MODEL_PRESETS,
   MODEL_STUDIO_DEFAULTS,
-  PRO_NUMBER_FIELDS,
-  PRO_SELECT_FIELDS,
   TARGET_MODULE_PRESETS,
 } from "./studio/modelStudioConstants";
 import { useVramEstimate } from "./studio/useVramEstimate";
@@ -59,11 +57,12 @@ import { ColabConfig } from "./studio/ColabConfig";
 import { SshConfig } from "./studio/SshConfig";
 import { SteeringCell } from "./studio/SteeringCell";
 import { RunHistoryCell } from "./studio/RunHistoryCell";
+import { ProTrainingCard } from "./studio/ProTrainingCard";
+import { WhisperMultimodalCard } from "./studio/WhisperMultimodalCard";
 
 export { EvalLabPage } from "./studio/EvalLabPage";
 
 const HuggingFaceHubSearchPullPanel = lazy(() => import("./HuggingFaceHubPanel").then((m) => ({ default: m.HuggingFaceHubSearchPullPanel })));
-const VqaAudioWorkbench = lazy(() => import("./VqaAudioWorkbench").then((m) => ({ default: m.VqaAudioWorkbench })));
 
 export interface StudioPageProps {
   ready: boolean;
@@ -1529,139 +1528,42 @@ function ModelStudioContent({
               </>
             )}
           </section>
-          <section className="ft-card ft-advanced-card">
-            <h3 className="ft-card-head">{t("studio.ft.cardAdvanced")}</h3>
-            <div className="ft-pro-row">
-              <div>
-                <strong>{t("studio.pro.advanced")}</strong>
-                <p className="d5-subcopy">{t("studio.ft.proDesc")}</p>
-              </div>
-              <button type="button" className={`ft-pro-toggle-btn${proOpen ? " is-open" : ""}`}
-                aria-expanded={proOpen} aria-controls={proPanelId} onClick={() => setProOpen((open) => !open)}>
-                {t("studio.pro.advanced")}
-              </button>
-            </div>
-            <section id={proPanelId} hidden={!proOpen}>
-              {proOpen && <div className="ft-pro-drawer studio-stack">
-                <div className="studio-form-grid studio-advanced-grid">
-                  {(Object.keys(PRO_SELECT_FIELDS) as Array<keyof typeof PRO_SELECT_FIELDS>).map((key) => (
-                    <label className="studio-field" key={key}>
-                      <span>{t(`studio.pro.${key}`)}</span>
-                      <select value={proOverrides[key] ?? ""} disabled={busy || workingOnPreset}
-                        onChange={(e) => setProValue(key, (e.currentTarget.value || undefined) as ProTrainingConfig[typeof key])}>
-                        <option value="">{t("studio.pro.runtimeDefault")}</option>
-                        {PRO_SELECT_FIELDS[key].map((choice) => <option key={choice} value={choice}>{choice}</option>)}
-                      </select>
-                    </label>
-                  ))}
-                  {PRO_NUMBER_FIELDS.filter(({ key }) => key !== "lora_alpha").map(({ key, ...bounds }) => (
-                    <label className="studio-field" key={key}>
-                      <span>{t(`studio.pro.${key}`)}</span>
-                      <input type="number" {...bounds} value={proOverrides[key] ?? ""} disabled={busy || workingOnPreset}
-                        placeholder={t("studio.pro.runtimeDefault")}
-                        onChange={(e) => setProValue(key, e.currentTarget.value ? e.currentTarget.valueAsNumber : undefined)} />
-                    </label>
-                  ))}
-                  <label className="studio-field">
-                    <span>{t("studio.pro.target_modules")}</span>
-                    <input value={targetModules} disabled={busy || workingOnPreset} placeholder="q_proj, v_proj"
-                      onChange={(e) => changeTargetModules(e.currentTarget.value)} />
-                    <small className="d5-subcopy">{t("studio.pro.targetModulesHint", { presets: TARGET_MODULE_PRESETS.join(", ") })}</small>
-                  </label>
-                  <label className="studio-field">
-                    <span>{t("studio.pro.packing")}</span>
-                    <select value={proOverrides.packing === undefined ? "" : String(proOverrides.packing)} disabled={busy || workingOnPreset}
-                      onChange={(e) => setProValue("packing", e.currentTarget.value ? e.currentTarget.value === "true" : undefined)}>
-                      <option value="">{t("studio.pro.runtimeDefault")}</option>
-                      <option value="true">{t("studio.pro.enabled")}</option>
-                      <option value="false">{t("studio.pro.disabled")}</option>
-                    </select>
-                  </label>
-                </div>
-                <div className="studio-stack" role="group" aria-labelledby={vramEstimatorId}>
-                  <strong id={vramEstimatorId}>{t("studio.pro.vramEstimator")}</strong>
-                  <div className="studio-form-grid">
-                    <label className="studio-field">
-                      <span>{t("studio.pro.estimatorContextLength")}</span>
-                      <input type="number" min={1} step={1} value={estimatorContextLength}
-                        onChange={(e) => setEstimatorContextLength(e.currentTarget.value)} />
-                    </label>
-                    <label className="studio-field">
-                      <span>{t("studio.pro.availableVram")}</span>
-                      <input type="number" min={0} step="any" value={availableVram} onChange={(e) => setAvailableVram(e.currentTarget.value)} />
-                    </label>
-                  </div>
-                  <div className="d5-actions">
-                    <button type="button" className="secondary-action" disabled={!canEstimate || estimatingVram}
-                      onClick={() => void estimateVram()}>
-                      {estimatingVram ? t("common.loading") : t("studio.pro.estimateVram")}
-                    </button>
-                    <span className="d5-badge" role="status">
-                      {supported
-                        ? t("studio.pro.vramStatus", { status: t(`studio.pro.vram.${estimate?.status ?? "unknown"}`) })
-                        : t("studio.pro.vramUnavailable", { objective: effectiveTrainingObjective.toUpperCase() })}
-                      {estimate?.min_gb != null && estimate.max_gb != null && ` · ${estimate.min_gb}–${estimate.max_gb} GiB`}
-                    </span>
-                  </div>
-                  {supported && <small className="d5-subcopy">{t("studio.pro.vramHint")}</small>}
-                </div>
-                <div className="d5-actions">
-                  <button type="button" className="secondary-action" disabled={busy || workingOnPreset}
-                    onClick={() => void exportProTrainingPreset()}>{t("studio.pro.exportPreset")}</button>
-                  <button type="button" className="secondary-action" disabled={busy || workingOnPreset}
-                    aria-expanded={proPresetDraft !== null}
-                    onClick={() => { setProPresetDraft((draft) => draft === null ? "" : null); setProPresetError(null); }}>
-                    {t("studio.pro.importPreset")}
-                  </button>
-                </div>
-                {proPresetError && <div className="action-error" role="alert">{proPresetError}</div>}
-                {proPresetDraft !== null && (
-                  <div className="colab-preset-import">
-                    <textarea rows={5} aria-label={t("studio.pro.presetJson")} value={proPresetDraft}
-                      disabled={busy || workingOnPreset} onChange={(e) => setProPresetDraft(e.currentTarget.value)} />
-                    <div className="d5-actions">
-                      <button type="button" className="primary-action" disabled={busy || workingOnPreset || !proPresetDraft.trim()}
-                        onClick={() => void importProTrainingPreset()}>{t("studio.applyPreset")}</button>
-                    </div>
-                  </div>
-                )}
-              </div>}
-            </section>
-            <details className="d5-advanced ft-basic-advanced">
-              <summary>{t("studio.advancedOptions")}</summary>
-              <div className="studio-form-grid studio-advanced-grid">
-                <label className="studio-field">
-                  <span>{t("studio.resumeFromCheckpoint")}</span>
-                  <input value={resumeFromCheckpoint} maxLength={1024} disabled={busy || (mlxTraining && !resumeFromCheckpoint)}
-                    onChange={(e) => setResumeFromCheckpoint(e.currentTarget.value)} />
-                </label>
-                <label className="studio-field">
-                  <span>{t("studio.ft.outputName")}</span>
-                  <input value={t("studio.ft.outputNameDefault")} readOnly />
-                </label>
-                <label className="studio-field">
-                  <span>{t("studio.lisaLayers")}</span>
-                  <select value={lisaLayers} onChange={(e) => setLisaLayers(e.currentTarget.value)} disabled={busy}>
-                    {["0", "1", "2", "4", "8", "16"].map((k) => (
-                      <option key={k} value={k}>
-                        {k === "0" ? t("studio.noneOption") : `${k} layers`}
-                      </option>
-                    ))}
-                  </select>
-                  <small className="d5-subcopy">{t("studio.lisaLayersHint")}</small>
-                </label>
-                <label className="studio-field">
-                  <span>{t("studio.vaccineVector")}</span>
-                  <select value={vaccineVectorId} onChange={(e) => setVaccineVectorId(e.currentTarget.value)} disabled={busy}>
-                    <option value="">{t("studio.noneOption")}</option>
-                    {(overview?.vectors ?? []).map((v) => (
-                      <option key={v.vector_id} value={v.vector_id}>{v.trait} ({v.vector_id})</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </details>
-          </section>
+          <ProTrainingCard
+            proOpen={proOpen}
+            setProOpen={setProOpen}
+            proPanelId={proPanelId}
+            vramEstimatorId={vramEstimatorId}
+            proOverrides={proOverrides}
+            busy={busy}
+            workingOnPreset={workingOnPreset}
+            setProValue={setProValue}
+            targetModules={targetModules}
+            changeTargetModules={changeTargetModules}
+            estimatorContextLength={estimatorContextLength}
+            setEstimatorContextLength={setEstimatorContextLength}
+            availableVram={availableVram}
+            setAvailableVram={setAvailableVram}
+            canEstimate={canEstimate}
+            estimatingVram={estimatingVram}
+            estimateVram={estimateVram}
+            supported={supported}
+            estimate={estimate}
+            effectiveTrainingObjective={effectiveTrainingObjective}
+            exportProTrainingPreset={exportProTrainingPreset}
+            proPresetDraft={proPresetDraft}
+            setProPresetDraft={setProPresetDraft}
+            setProPresetError={setProPresetError}
+            proPresetError={proPresetError}
+            importProTrainingPreset={importProTrainingPreset}
+            resumeFromCheckpoint={resumeFromCheckpoint}
+            setResumeFromCheckpoint={setResumeFromCheckpoint}
+            mlxTraining={mlxTraining}
+            lisaLayers={lisaLayers}
+            setLisaLayers={setLisaLayers}
+            vaccineVectorId={vaccineVectorId}
+            setVaccineVectorId={setVaccineVectorId}
+            vectors={overview?.vectors ?? []}
+          />
           <div className="ft-launch-bar">
             <span>{t(trainingDataReady ? "studio.ft.readyLaunch" : "studio.ft.launchTarget", { mode: t(fineTuneTargetKey) })}</span>
             <div className="d5-actions">
@@ -1678,65 +1580,29 @@ function ModelStudioContent({
               )}
             </div>
           </div>
-          <section className="ft-card ft-multimodal-card">
-            <h3 className="ft-card-head">{t("studio.ft.cardMultimodal")}</h3>
-            <div className="d5-actions">
-              <button type="button" className="secondary-action" aria-expanded={whisperOpen} aria-controls={whisperPanelId}
-                onClick={() => setWhisperOpen(!whisperOpen)}>
-                {t("studio.whisper.title")}
-              </button>
-              <span className="d5-badge">{t("studio.whisper.cudaPreview")}</span>
-            </div>
-            <section id={whisperPanelId} hidden={!whisperOpen}>
-              {whisperOpen && <div className="studio-stack">
-                <p className="d5-subcopy">{t("studio.whisper.hint")}</p>
-                {mlxTraining && <p className="action-error" role="alert">{t("studio.whisper.mlxUnsupported")}</p>}
-                <div className="studio-form-grid">
-                  <label className="studio-field">
-                    <span>{t("studio.whisper.bundleId")}</span>
-                    <input value={whisperBundle} maxLength={256} disabled={busy}
-                      onChange={(e) => setWhisperBundle(e.currentTarget.value)} />
-                  </label>
-                  <label className="studio-field">
-                    <span>{t("studio.whisper.baseModel")}</span>
-                    <input value={whisperModel} maxLength={256} disabled={busy}
-                      onChange={(e) => setWhisperModel(e.currentTarget.value)} />
-                  </label>
-                  <label className="studio-field">
-                    <span>{t("studio.whisper.language")}</span>
-                    <input value={whisperLanguage} maxLength={64} placeholder="vi" disabled={busy}
-                      onChange={(e) => setWhisperLanguage(e.currentTarget.value)} />
-                  </label>
-                  <label className="studio-field">
-                    <span>{t("studio.whisper.task")}</span>
-                    <select value={whisperTask} disabled={busy}
-                      onChange={(e) => setWhisperTask(e.currentTarget.value === "translate" ? "translate" : "transcribe")}>
-                      <option value="transcribe">{t("studio.whisper.transcribe")}</option>
-                      <option value="translate">{t("studio.whisper.translate")}</option>
-                    </select>
-                  </label>
-                  <label className="studio-field">
-                    <span>{t("studio.whisper.maxDuration")}</span>
-                    <input type="number" min={1} step={1} value={whisperDuration} disabled={busy}
-                      onChange={(e) => setWhisperDuration(e.currentTarget.value)} />
-                  </label>
-                </div>
-                <div className="d5-actions">
-                  <button type="button" className="primary-action" disabled={whisperLaunchDisabled}
-                    onClick={launchWhisper}>{t("studio.whisper.launch")}</button>
-                </div>
-              </div>}
-            </section>
-            <Suspense fallback={null}>
-              <VqaAudioWorkbench
-                startCollapsed
-                executionMode={executionMode === "local_mlx" ? undefined : executionMode}
-                runtimeSpec={defaultSpec}
-                launchDisabled={busy || !gpuPowerOn || mlxTraining}
-                onLaunch={announceTrainingRun}
-              />
-            </Suspense>
-          </section>
+          <WhisperMultimodalCard
+            whisperOpen={whisperOpen}
+            setWhisperOpen={setWhisperOpen}
+            whisperPanelId={whisperPanelId}
+            mlxTraining={mlxTraining}
+            busy={busy}
+            gpuPowerOn={gpuPowerOn}
+            whisperBundle={whisperBundle}
+            setWhisperBundle={setWhisperBundle}
+            whisperModel={whisperModel}
+            setWhisperModel={setWhisperModel}
+            whisperLanguage={whisperLanguage}
+            setWhisperLanguage={setWhisperLanguage}
+            whisperTask={whisperTask}
+            setWhisperTask={setWhisperTask}
+            whisperDuration={whisperDuration}
+            setWhisperDuration={setWhisperDuration}
+            whisperLaunchDisabled={whisperLaunchDisabled}
+            launchWhisper={launchWhisper}
+            executionMode={executionMode}
+            defaultSpec={defaultSpec}
+            announceTrainingRun={announceTrainingRun}
+          />
         </div>
       </ColabCell>
       )}

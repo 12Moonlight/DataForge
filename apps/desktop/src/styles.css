@@ -2741,6 +2741,8 @@ mark.diff-del { padding: 0 2px; border-radius: 3px; background: var(--diff-del-b
 }
 .ai-bar, .ai-tools, .ai-bar span, .ai-notice, .ai-composer, .ai-pill, .ai-actions { display: flex; align-items: center; gap: 8px; }
 .ai-bar { padding: 10px 54px 10px 20px; gap: 14px; border-bottom: 1px solid var(--line-soft); }
+.ai-modes { padding: 6px 20px; flex-wrap: wrap; font-size: 12px; }
+.ai-modes .d5-actions { min-width: 0; flex-wrap: wrap; }
 .ai-bar strong { font-weight: 600; letter-spacing: -.2px; }
 .ai-bar span, .ai-log small, .ai-options span { font-size: 12px; color: var(--text-tertiary); }
 .ai-bar small, .ai-options small { border-radius: 6px; padding: 2px 6px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }

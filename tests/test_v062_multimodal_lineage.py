@@ -89,11 +89,12 @@ def test_migration_upgrades_v2_preserving_assets_and_bundle(tmp_path):
         child = _register(store, tmp_path, "legacy", parent_digest=external)
         manifest = store.build_bundle([_sample("legacy", "train", child)], modality="text")
         with store.state_repo.transaction() as conn:
+            conn.execute("DROP TABLE IF EXISTS multimodal_artifact_pointers")
             conn.execute("DROP TABLE asset_lineage_edges")
             conn.execute("DROP TABLE asset_fingerprints")
-            conn.execute("DELETE FROM schema_migrations WHERE version = 3")
+            conn.execute("DELETE FROM schema_migrations WHERE version >= 3")
     with MultimodalBundleStore.for_workspace(workspace) as store:
-        assert [row[0] for row in store.state_repo.migration_rows()] == [1, 2, 3]
+        assert [row[0] for row in store.state_repo.migration_rows()] == [1, 2, 3, 4]
         assert store.get_asset(child.asset_digest) == child
         assert store.resolve_transitive_lineage(child.asset_digest) == ((), (external,))
         assert store.verify_bundle(manifest.bundle_id)["ok"]

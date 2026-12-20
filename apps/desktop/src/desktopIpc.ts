@@ -2080,6 +2080,7 @@ export interface ImpactSweepResult {
 }
 
 export interface BehaviorCaseRecord {
+  task?: string;
   case_id: string;
   prompt: string;
   bad_output: string;
@@ -2106,6 +2107,16 @@ export interface BehaviorReplayDiff {
 export interface BehaviorReplayResult {
   ok: boolean;
   cases: BehaviorReplayDiff[];
+  config_diagnosis?: {
+    checked_dimensions: Record<"prompt" | "chat_template" | "missing_context" | "tool_config",
+      { baseline: unknown; candidate: unknown; changed: boolean }>;
+    config_diff: Record<string, { baseline: unknown; candidate: unknown }>;
+  };
+  recommendation?: {
+    action: "config_fix_sufficient" | "consider_training";
+    suggest_training: boolean;
+    reason: string;
+  };
   summary: Record<string, unknown>;
 }
 
@@ -2118,8 +2129,11 @@ export interface BehaviorExportResult {
 }
 
 type CommandPayloads = {
+  research_map: { project: string; request: ResearchRequest };
   behavior_list: { status?: "pending" | "approved" | "rejected"; split?: "train" | "holdout" } | undefined;
   behavior_capture: {
+    task?: string;
+    expectedOutput?: string;
     prompt: string;
     badOutput: string;
     source?: "manual" | "local_chat" | "hermes_import";
@@ -2132,6 +2146,8 @@ type CommandPayloads = {
   behavior_approve: { caseId: string; correctedOutput?: string };
   behavior_replay: {
     candidateOutputs: Record<string, string>;
+    baselineConfig?: Record<string, unknown>;
+    candidateConfig?: Record<string, unknown>;
     rubric?: Record<string, unknown>;
   };
   behavior_export: { format?: "sft" | "preference"; outDir?: string };
@@ -2558,6 +2574,10 @@ function normalizeDatasetSummary(raw: DatasetSummary | Record<string, unknown>):
 }
 
 export const desktopIpc = {
+  researchMap: <R extends ResearchRequest>(project: string, request: R) =>
+    call<"research_map", R extends { action: "run" } ? { run: ResearchRun; revision: number }
+      : R extends { action: "inspect" } ? ResearchProject | { missing: true } : ResearchProject>(
+      "research_map", { project, request }),
   behaviorList: (payload?: CommandPayloads["behavior_list"]) =>
     call<"behavior_list", { ok: boolean; cases: BehaviorCaseRecord[]; count: number }>(
       "behavior_list",
@@ -2906,3 +2926,36 @@ export const desktopIpc = {
   },
   shutdownBackend: () => call<"shutdown_backend", void>("shutdown_backend", undefined),
 };
+
+export type ResearchRule = "highest_score" | "complementarity" | "uniform";
+export type ResearchExample = "m2n2" | "no-code";
+export type ResearchQuestion = Record<"A" | "B" | "C" | "D", boolean> & {
+  question: string; contributors: string[];
+};
+export type ResearchRun = {
+  branch_id: string;
+  stale: boolean;
+  result: {
+    rule: ResearchRule;
+    selected_candidate: string | null;
+    probabilities: Record<"B" | "C" | "D", number>;
+    per_question: ResearchQuestion[];
+  };
+};
+export type ResearchProject = {
+  id: string;
+  revision: number;
+  map: {
+    executable: boolean;
+    sources: { title: string; url: string; section: string; equation: string; code_ref: string; notes: string }[];
+  };
+  branches: Record<string, {
+    id: string; name: string; parent_branch_id: string | null; parameters: { rule?: ResearchRule };
+  }>;
+  runs: ResearchRun[];
+};
+type ResearchRequest =
+  | { action: "inspect" }
+  | { action: "init"; example: ResearchExample }
+  | { action: "branch"; parent: string; id: string; name: string; rule: ResearchRule; revision: number }
+  | { action: "run"; branch: string; key: string; revision: number };

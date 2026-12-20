@@ -56,6 +56,7 @@ import { HomePage, WorkspaceRecoveryCard, OnboardingPage, EmptyPage } from "./sh
 import { SettingsPage, usePluginInstallation } from "./shell/SettingsAndPlugins";
 export { HfTokenSettingsCard } from "./shell/SettingsAndPlugins";
 
+const ResearchLabPage = lazy(() => import("./ResearchLabPage").then(m => ({ default: m.ResearchLabPage })));
 const ForgeImpactPanel = lazy(() => import("./ForgeImpactPanel").then((m) => ({ default: m.ForgeImpactPanel })));
 const DiagnosticsPage = lazy(() => import("./D5Pages").then((m) => ({ default: m.DiagnosticsPage })));
 const ModelStudioPage = lazy(() => import("./studio/ModelStudioRoute"));
@@ -110,6 +111,7 @@ const routes: Route[] = [
     label: "Eval Lab",
     icon: "diagnostics",
   },
+  { id: "research", label: "Research Lab", icon: "research" },
   {
     id: "impact",
     label: "Forge Impact",
@@ -306,7 +308,7 @@ function UpdateModal({ updater, backendVersion, onClose }: {
   const { t, language } = useI18n();
   const { updateInfo: info, updatePhase: phase, installedVersion, downloaded } = updater;
   const available = info?.updateAvailable;
-  const current = info?.currentVersion || backendVersion || "1.3.2";
+  const current = info?.currentVersion || backendVersion || "1.4.0";
   const target = available && info.latestVersion;
   const published = info?.publishedAt ? new Date(info.publishedAt) : null;
   const busy = phase === "checking" || phase === "installing";
@@ -1742,6 +1744,10 @@ function AppShell() {
           onInitializeWorkspace={initializeWorkspace}
         />
       );
+    }
+    if (targetRouteId === "research") {
+      const ready = workspace.state === "valid" && backend.state === "connected";
+      return <ResearchLabPage key={ready ? workspace.workspaceId : "demo"} ready={ready} />;
     }
     if (targetRouteId === "impact") {
       return (

@@ -59,6 +59,8 @@ const en = {
   note: "Actions require a verified session and support for this turn.",
   flagResponse: "Flag response", flagTitle: "Flag response for Behavior Lab",
   flagScope: "Includes only this prompt, failed response, and active model/runtime metadata by default.",
+  flagTask: "Task (optional)", flagTaskPlaceholder: "e.g. JSON formatting, JA→VI translation",
+  flagExpected: "Expected outcome (optional)", flagExpectedPlaceholder: "What the model should have answered",
   flagIncludePrior: "Include prior turns", flagPriorCount: "Prior turns to include",
   flagConfirm: "Send to Behavior Lab", flagCancel: "Cancel",
 };
@@ -75,6 +77,8 @@ const vi: Record<keyof typeof en, string> = {
   note: "Các thao tác cần phiên đã xác minh và phải được hỗ trợ cho lượt này.",
   flagResponse: "Gắn cờ phản hồi", flagTitle: "Gắn cờ phản hồi cho Phòng hành vi",
   flagScope: "Mặc định chỉ gửi cặp câu hỏi/trả lời này cùng thông tin mô hình và runtime đang chạy.",
+  flagTask: "Nhiệm vụ (tùy chọn)", flagTaskPlaceholder: "VD: Xuất JSON chuẩn, dịch Nhật–Việt",
+  flagExpected: "Kết quả mong muốn (tùy chọn)", flagExpectedPlaceholder: "Câu trả lời đúng mà mô hình cần sinh",
   flagIncludePrior: "Kèm các lượt hội thoại trước", flagPriorCount: "Số lượt trước muốn kèm",
   flagConfirm: "Chuyển sang Phòng hành vi", flagCancel: "Hủy",
 };
@@ -369,6 +373,8 @@ export function LocalChatShell({ language, selection, session, previewLabel, pri
   const explanation = useId();
   const [display, update] = useState<Display | null>(null);
   const [flagPopoverOpen, setFlagPopoverOpen] = useState(false);
+  const [flagTask, setFlagTask] = useState("");
+  const [flagExpected, setFlagExpected] = useState("");
   const [includePriorTurns, setIncludePriorTurns] = useState(false);
   const [priorTurnCount, setPriorTurnCount] = useState(1);
   const ref = useRef<ReturnType<typeof controller> | null>(null);
@@ -451,6 +457,8 @@ export function LocalChatShell({ language, selection, session, previewLabel, pri
     if ((e.repeat || e.nativeEvent.isComposing) && (e.key === "Enter" || e.key === " ")) e.preventDefault();
   };
   const openFlagPopover = () => {
+    setFlagTask("");
+    setFlagExpected("");
     setIncludePriorTurns(false);
     setPriorTurnCount(1);
     setFlagPopoverOpen(true);
@@ -467,6 +475,8 @@ export function LocalChatShell({ language, selection, session, previewLabel, pri
     }
     flagBehaviorResponse({
       prompt: input,
+      ...(flagTask.trim() ? { task: flagTask.trim() } : {}),
+      ...(flagExpected.trim() ? { expectedOutput: flagExpected.trim() } : {}),
       badOutput: answer,
       modelId: selection.model,
       modelSha256: selection.model.replace(/^df-/, ""),
@@ -498,6 +508,16 @@ export function LocalChatShell({ language, selection, session, previewLabel, pri
       {flagPopoverOpen && canFlagResponse && (
         <div role="dialog" aria-label={copy.flagTitle} className="d5-panel studio-stack">
           <strong>{copy.flagTitle}</strong>
+          <label>
+            {copy.flagTask}
+            <input value={flagTask} placeholder={copy.flagTaskPlaceholder}
+              onChange={(e) => setFlagTask(e.currentTarget.value)} />
+          </label>
+          <label>
+            {copy.flagExpected}
+            <textarea value={flagExpected} placeholder={copy.flagExpectedPlaceholder}
+              onChange={(e) => setFlagExpected(e.currentTarget.value)} />
+          </label>
           <p>{copy.flagScope}</p>
           {availablePriorTurns.length > 0 && (
             <div className="studio-stack">

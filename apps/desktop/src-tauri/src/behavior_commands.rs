@@ -84,6 +84,8 @@ pub(super) async fn behavior_capture(
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
     prompt: String,
     bad_output: String,
+    task: Option<String>,
+    expected_output: Option<String>,
     source: Option<String>,
     split: Option<String>,
     model_id: Option<String>,
@@ -93,6 +95,9 @@ pub(super) async fn behavior_capture(
 ) -> Result<Value, DesktopDiagnostic> {
     validate_text_arg(&prompt, false)?;
     validate_text_arg(&bad_output, true)?;
+    for value in [task.as_ref(), expected_output.as_ref()].into_iter().flatten() {
+        validate_text_arg(value, true)?;
+    }
     if let Some(ref s) = source {
         validate_cli_value(s)?;
     }
@@ -137,6 +142,12 @@ pub(super) async fn behavior_capture(
             format!("--prompt={prompt}"),
             format!("--bad-output={bad_output}"),
         ];
+        if let Some(t) = task.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            args.push(format!("--task={t}"));
+        }
+        if let Some(e) = expected_output.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            args.push(format!("--expected-output={e}"));
+        }
         if let Some(source) = source {
             args.extend(["--source".to_owned(), source]);
         }
@@ -194,6 +205,8 @@ pub(super) async fn behavior_replay(
     app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
     candidate_outputs: HashMap<String, String>,
+    baseline_config: Option<serde_json::Map<String, Value>>,
+    candidate_config: Option<serde_json::Map<String, Value>>,
     rubric: Option<Value>,
 ) -> Result<Value, DesktopDiagnostic> {
     if candidate_outputs.is_empty() {
@@ -216,6 +229,12 @@ pub(super) async fn behavior_replay(
         let outputs_val =
             serde_json::to_value(candidate_outputs).map_err(|_| DesktopDiagnostic::new("DF618"))?;
         let outputs_file = TempJsonFile::create("outputs", &outputs_val)?;
+        let baseline_file = baseline_config
+            .map(|config| TempJsonFile::create("baseline", &Value::Object(config)))
+            .transpose()?;
+        let candidate_file = candidate_config
+            .map(|config| TempJsonFile::create("candidate", &Value::Object(config)))
+            .transpose()?;
         let rubric_file = rubric
             .as_ref()
             .map(|val| TempJsonFile::create("rubric", val))
@@ -229,6 +248,12 @@ pub(super) async fn behavior_replay(
             ws.to_owned(),
             "--json".to_owned(),
         ];
+        if let Some(ref file) = baseline_file {
+            args.extend(["--baseline-config".to_owned(), file.as_str()?.to_owned()]);
+        }
+        if let Some(ref file) = candidate_file {
+            args.extend(["--candidate-config".to_owned(), file.as_str()?.to_owned()]);
+        }
         if let Some(ref file) = rubric_file {
             args.extend(["--rubric".to_owned(), file.as_str()?.to_owned()]);
         }

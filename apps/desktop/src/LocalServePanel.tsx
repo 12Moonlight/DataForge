@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { translationCatalogs } from "./i18n";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Selection } from "./LocalChatShell";
@@ -59,6 +60,8 @@ type Props = Readonly<{
   owner?: LocalServeOwner | null;
   // A local view slot; closing it must not send Stop or Quit to the host.
   chatView?: ReactNode;
+  toolbar?: HTMLElement | null;
+  modelName?: string;
   gateStatus?: "PASS" | "FAIL" | "UNDERPOWERED" | "NOT_COMPARABLE" | null;
   /** Previous verified alias target supplied by the host. */
   rollbackDigest?: string | null;
@@ -83,9 +86,9 @@ const en = {
   connect: "Connect Local Client", ready: "Chat / Streaming: Ready", probe: "Tool Probe",
   notRun: "Not run", checking: "Checking…", snippet: "Copy snippet", copied: "Snippet copied.",
   failed: "Could not copy snippet.", probeSupported: "Verified",
-  probeUnsupported: "Unsupported",
+  probeUnsupported: "Unverified",
   probeSupportedMsg: "Tool calling supported.",
-  probeUnsupportedMsg: "Tool calling not triggered by model.",
+  probeUnsupportedMsg: "No valid get_local_time call received.",
   probeError: "Tool probe failed.",
   note: "Closing chat leaves local serving running. Stop closes the listener only. Quit also stops the local worker.",
 };
@@ -107,9 +110,9 @@ const vi: Record<keyof typeof en, string> = {
   connect: "Kết nối ứng dụng cục bộ", ready: "Trò chuyện / Truyền dòng: Sẵn sàng", probe: "Kiểm tra gọi hàm",
   notRun: "Chưa chạy", checking: "Đang kiểm tra…", snippet: "Sao chép đoạn mã", copied: "Đã sao chép đoạn mã.",
   failed: "Không thể sao chép đoạn mã.", probeSupported: "Đã xác minh",
-  probeUnsupported: "Không hỗ trợ",
+  probeUnsupported: "Chưa xác minh",
   probeSupportedMsg: "Mô hình hỗ trợ gọi hàm (tool calling).",
-  probeUnsupportedMsg: "Mô hình chưa kích hoạt gọi hàm.",
+  probeUnsupportedMsg: "Chưa nhận được lệnh get_local_time hợp lệ.",
   probeError: "Kiểm tra gọi hàm thất bại.",
   note: "Đóng chat không dừng phục vụ. Nút Dừng chỉ đóng cổng. Thoát Desktop cũng dừng tiến trình mô hình.",
 };
@@ -285,7 +288,7 @@ function controller(owner: LocalServeOwner, history: History, publish: (next: Vi
   };
 }
 
-export function LocalServePanel({ language, selection, owner = null, chatView,
+export function LocalServePanel({ language, selection, owner = null, chatView, toolbar, modelName,
   gateStatus, rollbackDigest, onRollbackDigest }: Props) {
   const digest = rollbackDigest?.trim();
   const labels = language === "vi" ? vi : en;
@@ -356,6 +359,16 @@ export function LocalServePanel({ language, selection, owner = null, chatView,
 
   return (
     <section aria-labelledby={title} className="hf-stack">
+      {toolbar && createPortal(view?.port != null ? <>
+        <strong title={model}>{modelName ?? model} · 127.0.0.1:{view.port}</strong>
+        <button type="button" disabled={phase !== "serving"} onClick={() => void control.current?.act("stop")}>
+          {labels.stop}
+        </button>
+        <small>{language === "vi" ? "Rời trò chuyện vẫn chạy API. Thoát ứng dụng sẽ dừng API."
+          : "Leaving chat keeps the API running. Quitting the app stops it."}</small>
+      </> : <button type="button" disabled={!canStart(phase)} onClick={() => void control.current?.act("start")}>
+        {language === "vi" ? "Phục vụ API cục bộ" : labels.serve}
+      </button>, toolbar)}
       <h3 id={title}>{labels.title}</h3>
       <div role="status">{labels[phase]}</div>
       {(gateStatus !== undefined || rollbackDigest !== undefined || onRollbackDigest) &&
@@ -393,7 +406,7 @@ export function LocalServePanel({ language, selection, owner = null, chatView,
       <p id={copyDescription}>{hasCopyBridge ? labels.copyReady : labels.copyUnavailable}</p>
       {auxStatus && <p className="d5-subcopy" aria-live="polite">{auxStatus}</p>}
       {phase === "serving" && view?.port != null && owner &&
-        <ClientCard language={language} model={model} port={view.port} owner={owner} busy={auxBusy} onProbeStatus={setAuxStatus} />}
+        <ClientCard language={language} model={model} port={view.port} owner={owner} busy={auxBusy} />}
       {chatOpen && chatView != null &&
         <div>
           {chatView}
@@ -403,8 +416,8 @@ export function LocalServePanel({ language, selection, owner = null, chatView,
   );
 }
 
-function ClientCard({ language, model, port, owner, busy, onProbeStatus }: {
-  language: Props["language"]; model: string; port: number; owner: LocalServeOwner; busy: boolean; onProbeStatus: (msg: string) => void;
+function ClientCard({ language, model, port, owner, busy }: {
+  language: Props["language"]; model: string; port: number; owner: LocalServeOwner; busy: boolean;
 }) {
   const labels = language === "vi" ? vi : en;
   const [tab, setTab] = useState(0);
@@ -412,7 +425,7 @@ function ClientCard({ language, model, port, owner, busy, onProbeStatus }: {
   const [probe, setProbe] = useState<"notRun" | "checking" | "probeSupported" | "probeUnsupported" | "probeError">("notRun");
   const base = `http://127.0.0.1:${port}/v1`;
   const key = "${DATAFORGE_LOCAL_API_KEY}";
-  const tabs = ["OpenAI SDK / .env", "Continue / Cline / OpenCode", "Hermes (cli-config.yaml)"];
+  const tabs = ["OpenAI SDK / .env", "Continue / Cline / OpenCode", "Hermes (config.yaml)"];
   const snippets = [
     `# .env
 OPENAI_BASE_URL=${base}
@@ -423,9 +436,14 @@ import os, openai
 client = openai.OpenAI(base_url="${base}", api_key=os.environ["DATAFORGE_LOCAL_API_KEY"])
 model = "${model}"`,
     JSON.stringify({ provider: "openai", baseURL: base, apiKey: key, model }, null, 2),
-    `base_url: ${base}
-api_key: ${key}
-model: ${model}`,
+    `model:
+  provider: custom
+  default: "${model}"
+  base_url: "${base}"
+  api_mode: chat_completions
+  api_key: "${key}"
+  streaming: false
+fallback_providers: []`,
   ];
 
   const strings = translationCatalogs()[language];
@@ -445,12 +463,10 @@ model: ${model}`,
     setProbe("checking");
     try {
       const result = await owner.probeTools();
-      setProbe(result.supported && result.toolCallsCount > 0 ? "probeSupported" : "probeUnsupported");
-      const suffix = result.toolNames.length > 0 ? ` (${result.toolNames.join(", ")})` : "";
-      onProbeStatus((result.supported ? labels.probeSupportedMsg : labels.probeUnsupportedMsg) + suffix);
+      const verified = result.supported && result.toolCallsCount === 1 && result.toolNames[0] === "get_local_time";
+      setProbe(verified ? "probeSupported" : "probeUnsupported");
     } catch {
       setProbe("probeError");
-      onProbeStatus(labels.probeError);
     }
   }
 
@@ -467,6 +483,11 @@ model: ${model}`,
       {owner.probeTools && <button type="button" disabled={busy || probe === "checking"}
         onClick={() => void checkTools()}>{labels.probeTools}</button>}
     </div>
+    {probe === "probeSupported" && <small>{labels.probeSupportedMsg} (get_local_time)</small>}
+    {probe === "probeUnsupported" && <small>{labels.probeUnsupportedMsg}</small>}
+    <small>{language === "vi"
+      ? "Chat không đảm bảo gọi được công cụ. Chỉ coi là đã kiểm chứng sau khi thử đúng mô hình, mẫu chat và runtime. Ứng dụng khách xử lý lệnh."
+      : "Chat does not verify client-side tool calling. Probe each model, chat template and runtime. Only the client handles calls."}</small>
     <div className="d5-actions" role="tablist" aria-label={labels.connect}>
       {tabs.map((title, index) => <button type="button" role="tab" key={title} aria-selected={tab === index}
         onClick={() => { setTab(index); setFeedback(null); }}>{title}</button>)}

@@ -1,5 +1,5 @@
 {
-  "command_count": 27,
+  "command_count": 28,
   "commands": [
     {
       "name": "artifacts",
@@ -40,6 +40,7 @@
           "name": "capture",
           "options": [
             "--bad-output",
+            "--expected-output",
             "--json",
             "--model-id",
             "--model-sha256",
@@ -48,6 +49,24 @@
             "--runtime-attestation",
             "--source",
             "--split",
+            "--task",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "delete",
+          "options": [
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "edit",
+          "options": [
+            "--corrected-output",
+            "--json",
             "--workspace"
           ],
           "subcommands": []
@@ -74,8 +93,12 @@
         {
           "name": "replay",
           "options": [
+            "--baseline-config",
+            "--candidate-config",
+            "--include-holdout",
             "--json",
             "--rubric",
+            "--split",
             "--workspace"
           ],
           "subcommands": []
@@ -689,6 +712,120 @@
             "--json",
             "--no-live",
             "--state-db",
+            "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "research-map",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "branch",
+          "options": [
+            "--branch-id",
+            "--expected-revision",
+            "--json",
+            "--name",
+            "--params",
+            "--parent",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "compare",
+          "options": [
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "export-bundle",
+          "options": [
+            "--json",
+            "--out-dir",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "ingest",
+          "options": [
+            "--json",
+            "--project-id",
+            "--repo",
+            "--title",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "init",
+          "options": [
+            "--json",
+            "--project-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "inspect",
+          "options": [
+            "--allow-missing",
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "list-examples",
+          "options": [
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "pack",
+          "options": [
+            "--branch",
+            "--json",
+            "--no-runs",
+            "--out",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "preview",
+          "options": [
+            "--branch",
+            "--compare-to",
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "run",
+          "options": [
+            "--branch",
+            "--expected-revision",
+            "--idempotency-key",
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "unpack",
+          "options": [
+            "--json",
+            "--project-id",
             "--workspace"
           ],
           "subcommands": []

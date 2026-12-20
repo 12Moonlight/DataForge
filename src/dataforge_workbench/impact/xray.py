@@ -626,11 +626,23 @@ def _tokenizer_summary(metadata: dict[str, dict[str, Any]]) -> dict[str, Any] | 
     return summary
 
 
+_SUPER_WEIGHT_SUFFIXES: tuple[tuple[str, ...], ...] = (
+    ("down_proj", "weight"),
+    ("fc2", "weight"),
+    ("ff", "net", "2", "weight"),
+    ("c_proj", "weight"),
+)
+
+
 def _super_weight_warning(
     row: dict[str, Any], *, z_threshold: float = 8.0, ratio_threshold: float = 100.0,
 ) -> dict[str, Any] | None:
-    """Flag the most extreme finite down-projection weight using streamed moments."""
-    if row["name"].split(".")[-2:] != ["down_proj", "weight"] or len(row["shape"]) != 2:
+    """Flag the most extreme finite FFN down-projection weight using streamed moments."""
+    parts = tuple(row["name"].split("."))
+    if len(row["shape"]) != 2 or not any(
+        len(parts) >= len(suffix) and parts[-len(suffix):] == suffix
+        for suffix in _SUPER_WEIGHT_SUFFIXES
+    ):
         return None
     count = row["numel"] - row["nan_count"] - row["inf_count"]
     if count < 2 or not row["std"]:

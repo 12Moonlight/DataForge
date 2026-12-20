@@ -9,6 +9,8 @@ export interface BehaviorFlagDraft {
   id: string;
   prompt: string;
   badOutput: string;
+  task?: string;
+  expectedOutput?: string;
   modelId: string;
   modelSha256: string;
   runtimeAttestation: Record<string, unknown>;
@@ -65,6 +67,8 @@ export function flagBehaviorResponse(draft: NewBehaviorFlagDraft): BehaviorFlagD
     id: `flag-${++nextSeq}`,
     prompt: draft.prompt,
     badOutput: draft.badOutput,
+    ...(draft.task?.trim() ? { task: draft.task.trim() } : {}),
+    ...(draft.expectedOutput?.trim() ? { expectedOutput: draft.expectedOutput.trim() } : {}),
     modelId: draft.modelId,
     modelSha256: draft.modelSha256,
     runtimeAttestation: { ...draft.runtimeAttestation },

@@ -54,10 +54,13 @@ def test_schemas_contract_freezes_protocols_manifests_and_enums():
         "desktop_sidecar": "dataforge.desktop.v1",
         "live_ipc": "dataforge.live.v1",
         "plugin": "dataforge.plugin.v1",
+        "runner": "dataforge.runner.v1",
         "tools_api": "dataforge.tools.v1",
     }
     assert doc["schemas"] == {
+        "capability_registry": "dataforge.capability_registry.v1",
         "multimodal_bundle": "dataforge.multimodal.bundle.v1",
+        "surgery_policy": "dataforge.surgery_policy.v1",
         "training_preset": "dataforge.training_preset.v1",
         "impact_artifact": "dataforge.impact.artifact.v1",
         "impact_eval_run": "dataforge.impact.eval_run.v1",
@@ -73,7 +76,27 @@ def test_schemas_contract_freezes_protocols_manifests_and_enums():
     } <= set(enums["eval_rubric_rule_kinds"])
     assert "json_keys_present" in enums["eval_rubric_rule_kinds"]
     assert enums["gate_exit_codes"] == {"FAIL": 1, "INCONCLUSIVE": 2, "PASS": 0}
-    assert enums["model_families"] == ["text_llm", "vlm", "whisper_asr"]
+    assert {"text_llm", "vlm", "whisper_asr"} <= set(enums["model_families"])
+    assert {
+        "embedding",
+        "image_diffusion",
+        "text_llm",
+        "tts",
+        "video_diffusion",
+        "video_vlm",
+        "vlm",
+        "whisper_asr",
+    } == set(enums["model_families"])
+    assert {
+        "audio_stt",
+        "audio_tts",
+        "embedding",
+        "image_diffusion",
+        "text",
+        "video_diffusion",
+        "video_qa",
+        "vlm",
+    } == set(enums["bundle_modalities"])
 
 
 def _write_eval_jsonl(path: Path, count: int = 24) -> Path:

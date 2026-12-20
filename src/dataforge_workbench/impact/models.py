@@ -15,7 +15,18 @@ IMPACT_COMPARISON_SCHEMA = "dataforge.impact.comparison.v1"
 IMPACT_REPORT_SCHEMA = "dataforge.impact.report.v1"
 IMPACT_SWEEP_SCHEMA = "dataforge.impact.lora_sweep.v1"
 
-MODEL_FAMILIES = frozenset({"text_llm", "vlm", "whisper_asr"})
+MODEL_FAMILIES = frozenset(
+    {
+        "text_llm",
+        "vlm",
+        "whisper_asr",
+        "embedding",
+        "tts",
+        "image_diffusion",
+        "video_vlm",
+        "video_diffusion",
+    }
+)
 ARTIFACT_KINDS = frozenset({"hf_checkpoint", "peft_lora_adapter", "gguf_export", "hf_merged_export"})
 TRAINER_SOURCES = frozenset({"unsloth", "axolotl", "llama_factory", "trl", "peft", "dataforge", "generic_hf", "unknown"})
 VERIFICATION_TIERS = frozenset({"VERIFIED_LOCAL", "VERIFIED_HARNESS", "REPORT_ONLY_UNVERIFIED"})

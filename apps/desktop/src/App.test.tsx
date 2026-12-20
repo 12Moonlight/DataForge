@@ -95,7 +95,7 @@ describe("DataForge desktop D3 product journey", () => {
     document.documentElement.removeAttribute("data-theme");
   });
 
-  it("opens Weight Surgery from Behavior Lab inside Eval Lab with seven primary links", async () => {
+  it("opens Weight Surgery from Behavior Lab inside Eval Lab with eight primary links", async () => {
     const fallback = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command: string, payload?: unknown) => {
       if (command === "workspace_check") return validWorkspace;
@@ -113,17 +113,17 @@ describe("DataForge desktop D3 product journey", () => {
     expect(screen.getByRole("tab", { name: "Behavior Lab" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(action);
     expect(screen.getByRole("tab", { name: /Weight Surgery/ })).toHaveAttribute("aria-selected", "true");
-    expect(within(screen.getByRole("navigation", { name: "Main navigation" })).getAllByRole("link")).toHaveLength(7);
+    expect(within(screen.getByRole("navigation", { name: "Main navigation" })).getAllByRole("link")).toHaveLength(8);
   });
 
-  it("starts first-run onboarding with seven flat sidebar links and live service state", async () => {
+  it("starts first-run onboarding with eight flat sidebar links and live service state", async () => {
     render(<App />);
     const navigation = screen.getByRole("navigation", { name: "Main navigation" });
     expect(navigation).toHaveClass("primary-nav");
-    expect(navigation.querySelectorAll("a")).toHaveLength(7);
+    expect(navigation.querySelectorAll("a")).toHaveLength(8);
     expect(within(navigation).getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
       ["Home", "#/home"], ["Data", "#/data"], ["Model Studio", "#/studio"], ["Eval Lab", "#/eval"],
-      ["Forge Impact", "#/impact"], ["Local AI", "#/local-ai"], ["Settings", "#/settings"],
+      ["Research Lab", "#/research"], ["Forge Impact", "#/impact"], ["Local AI", "#/local-ai"], ["Settings", "#/settings"],
     ]);
     expect(navigation).not.toHaveTextContent(/START|STEP \d|SYSTEM|BẮT ĐẦU|BƯỚC \d|HỆ THỐNG/);
     expect(navigation.querySelector(".nav-step-pill")).toBeNull();
@@ -134,6 +134,14 @@ describe("DataForge desktop D3 product journey", () => {
     expect(screen.getByText(/optional document and media tools/i)).toBeInTheDocument();
     expect(screen.queryByText(/M8|SQLite|ArtifactStore|DF\d{3}/)).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Recent work" })).not.toBeInTheDocument();
+  });
+
+  it("opens Research Lab without a workspace", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("link", { name: "Research Lab" }));
+    expect(await screen.findByRole("heading", { name: "Research Lab" })).toBeVisible();
+    expect(window.location.hash).toBe("#/research");
+    expect(await screen.findByRole("button", { name: /^Run · main/ })).toBeEnabled();
   });
 
   it("opens Forge Impact as a standalone sidebar route", async () => {
@@ -164,7 +172,7 @@ describe("DataForge desktop D3 product journey", () => {
     vi.stubGlobal("__TAURI_INTERNALS__", {});
     const toast = vi.fn();
     invokeMock.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
-      currentVersion: "1.3.2", latestVersion: "1.3.2", updateAvailable: false, canInstallInApp: false,
+      currentVersion: "1.4.0", latestVersion: "1.4.0", updateAvailable: false, canInstallInApp: false,
     });
     try {
       const { result, rerender } = renderHook(() => useAppUpdater({
@@ -185,10 +193,10 @@ describe("DataForge desktop D3 product journey", () => {
     const fallback = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command: string, payload?: unknown) => {
       if (command === "app_update_check") return {
-        currentVersion: "1.3.2", latestVersion: "1.3.3", updateAvailable: true, canInstallInApp: true,
+        currentVersion: "1.4.0", latestVersion: "1.4.1", updateAvailable: true, canInstallInApp: true,
         releaseUrl: "https://example.org/releases", assetName: "DataForge.dmg", publishedAt: "2026-12-01T10:00:00Z",
       };
-      if (command === "app_update_install") return { status: "installed", version: "1.3.2", relaunchRequired: true, assetName: "DataForge.dmg" };
+      if (command === "app_update_install") return { status: "installed", version: "1.4.0", relaunchRequired: true, assetName: "DataForge.dmg" };
       return fallback(command, payload);
     });
     window.location.hash = "#/settings";
@@ -203,7 +211,7 @@ describe("DataForge desktop D3 product journey", () => {
     // CSS counters number the rows 01, 02, 03 in document order.
     const rows = modal.querySelectorAll(".update-modal-row");
     expect(rows).toHaveLength(3);
-    expect(rows[0]).toHaveTextContent("Desktop Appv1.3.2 → v1.3.3");
+    expect(rows[0]).toHaveTextContent("Desktop Appv1.4.0 → v1.4.1");
     expect(rows[1]).toHaveTextContent("Release AssetDataForge.dmg");
     expect(rows[2]).toHaveTextContent(/Published.*2026/);
     fireEvent.click(within(modal).getByRole("button", { name: "Update now" }));
@@ -754,9 +762,9 @@ describe("DataForge desktop D3 product journey", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: /^Chuẩn bị dữ liệu/, level: 2 })).toBeVisible();
     const navigation = screen.getByRole("navigation", { name: "Điều hướng chính" });
-    expect(navigation.querySelectorAll("a")).toHaveLength(7);
+    expect(navigation.querySelectorAll("a")).toHaveLength(8);
     expect(within(navigation).getAllByRole("link").map((link) => link.textContent)).toEqual([
-      "Trang chủ", "Dữ liệu", "Model Studio", "Eval Lab", "Forge Impact", "Local AI", "Cài đặt",
+      "Trang chủ", "Dữ liệu", "Model Studio", "Eval Lab", "Phòng thí nghiệm nghiên cứu", "Forge Impact", "Local AI", "Cài đặt",
     ]);
     expect(navigation).not.toHaveTextContent(/BẮT ĐẦU|BƯỚC \d|HỆ THỐNG/);
     const vietnameseWelcome = screen.getByRole("region", { name: /^Chuẩn bị dữ liệu/ });
@@ -1237,7 +1245,7 @@ describe("DataForge desktop D3 product journey", () => {
     render(<App />);
     const tablist = await screen.findByRole("tablist", { name: "Open tabs" });
     expect(within(tablist).getByRole("tab", { name: "Home" })).toBeInTheDocument();
-    for (const label of ["Data", "Model Studio", "Eval Lab", "Forge Impact", "Local AI", "Diagnostics", "Settings"]) {
+    for (const label of ["Data", "Model Studio", "Eval Lab", "Research Lab", "Forge Impact", "Local AI", "Diagnostics", "Settings"]) {
       expect(within(tablist).queryByRole("tab", { name: label })).not.toBeInTheDocument();
     }
 
@@ -1600,7 +1608,7 @@ describe("DataForge desktop D3 product journey", () => {
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("app_relaunch", undefined));
   });
 
-  it("keeps all seven sidebar icons and tooltips when collapsed, supports Split View, Output filter, and QA deep-link", async () => {
+  it("keeps all eight sidebar icons and tooltips when collapsed, supports Split View, Output filter, and QA deep-link", async () => {
     window.localStorage.setItem(sidebarCollapsedKey, "true");
     invokeMock.mockImplementation(async (command: string, payload?: { reviewId?: string }) => {
       if (command === "initialize_backend" || command === "backend_status") return connected;
@@ -1650,7 +1658,7 @@ describe("DataForge desktop D3 product journey", () => {
     const navigation = screen.getByRole("navigation", { name: "Main navigation" });
     expect(container.querySelector(".sidebar")).toHaveClass("collapsed");
     const links = within(navigation).getAllByRole("link");
-    expect(links.map((link) => link.getAttribute("data-tooltip"))).toEqual(["Home", "Data", "Model Studio", "Eval Lab", "Forge Impact", "Local AI", "Settings"]);
+    expect(links.map((link) => link.getAttribute("data-tooltip"))).toEqual(["Home", "Data", "Model Studio", "Eval Lab", "Research Lab", "Forge Impact", "Local AI", "Settings"]);
     for (const link of links) expect(link.querySelector("svg")).toBeInTheDocument();
     expect(within(navigation).getByRole("link", { name: "Data" })).toHaveAttribute("aria-current", "page");
     expect(navigation.querySelector(".nav-step-pill")).toBeNull();

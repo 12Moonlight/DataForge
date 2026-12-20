@@ -85,6 +85,7 @@ def test_studio_migration_isolation_and_checksum_fail_closed(tmp_path: Path) -> 
             (1, "0001_multimodal_bundles"),
             (2, "0002_bundle_2pc_state"),
             (3, "0003_multimodal_lineage"),
+            (4, "0004_expand_multimodal_modalities"),
         ]
 
     # Tampered migration checksum fails closed.

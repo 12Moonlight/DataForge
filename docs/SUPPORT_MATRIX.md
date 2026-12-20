@@ -14,6 +14,18 @@ These are execution options, **not proof of a successful run**. Hardware evidenc
 | Remote SSH GPU | Compatible Python environment and GPU on the remote host | Download, then inspect locally | Run supported remote jobs or import external scores |
 | BYO Colab | OAuth-connected Google runtime or manual execution of an exported notebook | Download, then inspect locally | Import report-only results; notebook export alone is not a live run |
 
+## Checks in 1.4.0-dev (≤70B Consumer Scope)
+
+Real 4-column hardware capability snapshots (`DF-044` / `DF-080`, receipts: `DF044_DF080_APPLE_SILICON_16GB.md` and `DF044_DF080_RTX2060_SUPER_8GB.md`). Models **>70B** are out of scope for `v1.4.0`.
+
+| Machine profile | Runtime / model | Context / slots / KV (req → eff) | Disk (GiB) | Peak RSS / VRAM Delta | TTFT cold / warm (ms) | Decode approx (tok/s) | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Apple Silicon 16 GB (`arm64`) | `llama-server` `1.2.0 (build 13368)` · `SmolLM2-135M-Instruct-Q4_K_M.gguf` | `2048` / `1` / `f16` → `f16` | `0.0982` | `0.2729 GiB` (`279.48 MiB`) RSS | `91.94` / `6.30, 6.44` | `208.73` / `208.88, 210.21` | `measured_on_target` |
+| Apple Silicon 16 GB (`arm64`) | LM Studio (`lms ps`) | — | — | — | — | — | `not_measured` (no active server) |
+| Windows `x64` RTX 2060 SUPER 8 GB | `llama-server` CUDA `0.3.0-dev (b10679)` · `SmolLM2-135M-Instruct-Q4_K_M.gguf` | `2048` / `1` / `f16` → `f16` | `0.0982` | `721.29` cold / `510.34` warm MiB RSS · `+263.0 MiB` VRAM | `15594.19` (CUDA init) / `27.76, 22.50` | `96.58` / `151.95, 152.07` (`371.36 / 365.61` engine) | `measured_on_target` |
+| Windows `x64` RTX 2060 SUPER 8 GB | `llama-server` CUDA `0.3.0-dev (b10679)` · `SmolLM2-135M-Instruct-Q4_K_M.gguf` | `4096` / `1` / `f16` → `f16` | `0.0982` | `504.93` cold / `505.00` warm MiB RSS · `+307.0 MiB` VRAM | `92.49` / `27.48, 31.11` | `190.41` / `148.14, 147.35` (`343.47 / 355.69` engine) | `measured_on_target` |
+| Windows `x64` RTX 2060 SUPER 8 GB | LM Studio (`lms` `f2451dc`) · `SmolLM2-135M-Instruct-Q4_K_M.gguf` | `2048` / `1` / default (`lms`) | `0.0982` | `884.57` cold / `888.15` warm MiB RSS (combined) · `+266.0 MiB` VRAM | `168.84` / `33.15, 29.12` | `225.82` / `168.30, 159.21` | `measured_on_target` |
+
 ## Checks in 1.1.0
 
 These checks verify `v1.1.0` software gates and 3-OS reference Local Serving runs on `SmolLM2-135M-Instruct-Q4_K_M.gguf` (`llama-server b13171`). Historical `1.0.0` training evidence below remains unchanged.

@@ -28,6 +28,8 @@ type Props = Readonly<{
   selection: Selection;
   language: "en" | "vi";
   chatView?: ReactNode;
+  toolbar?: HTMLElement | null;
+  modelName?: string;
 }>;
 type Granted = Selection & {
   gateway: NativeServeGateway;
@@ -76,7 +78,7 @@ function retire(off?: () => void) {
   try { off?.(); } catch { /* Former presentation callbacks never grant state. */ }
 }
 
-export function LocalServeGateway({ gateway = null, selection, language, chatView }: Props) {
+export function LocalServeGateway({ gateway = null, selection, language, chatView, toolbar, modelName }: Props) {
   const [grant, setGrant] = useState<Granted | null>(null);
   const { model, snapshotId } = selection;
   const documentEpoch = gateway?.documentEpoch;
@@ -168,5 +170,5 @@ export function LocalServeGateway({ gateway = null, selection, language, chatVie
 
   const owner = grant && grant.gateway === gateway && grant.documentEpoch === documentEpoch && matches(grant, selection)
     ? grant.owner : null;
-  return <LocalServePanel language={language} selection={selection} owner={owner} chatView={chatView} />;
+  return <LocalServePanel toolbar={toolbar} modelName={modelName} language={language} selection={selection} owner={owner} chatView={chatView} />;
 }

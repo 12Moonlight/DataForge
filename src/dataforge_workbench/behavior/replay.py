@@ -47,6 +47,44 @@ def _summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return summary
 
 
+def _diagnose(baseline: dict, candidate: dict) -> dict:
+    def compare(before, after):
+        return {"baseline": before, "candidate": after, "changed": before != after}
+
+    dimensions = {
+        "prompt": "system_prompt",
+        "chat_template": "chat_template",
+        "missing_context": "context",
+        "tool_config": "tools",
+    }
+    return {
+        "checked_dimensions": {
+            dim: compare(baseline.get(key, baseline.get(dim)), candidate.get(key, candidate.get(dim)))
+            for dim, key in dimensions.items()
+        },
+        "config_diff": {
+            key: {"baseline": baseline.get(key), "candidate": candidate[key]}
+            for key in sorted(candidate)
+            if key not in baseline or baseline[key] != candidate[key]
+        },
+    }
+
+
+def _recommend(summary: dict | None) -> dict:
+    if summary and summary["fixed"] > 0 and not summary["still_failing"] and not summary["regressed"]:
+        return {
+            "action": "config_fix_sufficient",
+            "suggest_training": False,
+            "reason": "Config changes alone resolved all failing cases without training.",
+        }
+    reason = "Failures remain after checking config dimensions; review before training."
+    if not summary:
+        reason = "No replay summary available. Review cases before deciding on training."
+    elif not any(summary[key] for key in ("fixed", "still_failing", "regressed")):
+        reason = "No failures observed. Review coverage before deciding on training."
+    return {"action": "consider_training", "suggest_training": True, "reason": reason}
+
+
 def replay_cases(
     store: BehaviorStore,
     candidate_outputs: Mapping[str, str] | None = None,
@@ -78,6 +116,8 @@ def replay_cases(
         or not all(isinstance(output, str) for output in candidate_outputs.values())
     ):
         raise ValueError("Expected one text output per case ID")
+    if any(c is not None and not isinstance(c, dict) for c in (baseline_config, candidate_config)):
+        raise ValueError("Replay configs must be JSON objects")
     baseline = {"temperature": 0, "top_p": 1, **(baseline_config or {})}
     candidate = {**baseline, **(candidate_config or {})}
     rows = []
@@ -113,6 +153,8 @@ def replay_cases(
     else:
         summary = holdout_summary
     return {
+        "config_diagnosis": _diagnose(baseline, candidate),
+        "recommendation": _recommend(summary),
         "cases": rows,
         "summary": summary,
         "dev_summary": dev_summary,

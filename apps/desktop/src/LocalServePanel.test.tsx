@@ -388,18 +388,23 @@ it("previews placeholder-only snippets and verifies tools only after a successfu
       const preview = screen.getByRole("tabpanel");
       expect(preview).toHaveTextContent("http://127.0.0.1:49152/v1");
       expect(preview).toHaveTextContent("${DATAFORGE_LOCAL_API_KEY}");
+      if (tab.textContent?.includes("Hermes")) {
+        expect(preview).toHaveTextContent("fallback_providers: []");
+        expect(preview).toHaveTextContent("api_mode: chat_completions");
+      }
       click("Copy snippet");
       expect(await screen.findByText("Snippet copied.")).toBeVisible();
       expect(writeText).toHaveBeenLastCalledWith(preview.textContent);
     }
     expect(writeText).toHaveBeenCalledTimes(3);
     click("Probe tools");
-    expect(await screen.findByText("Tool Probe: Unsupported")).toBeVisible();
+    expect(await screen.findByText("Tool Probe: Unverified")).toBeVisible();
     click("Probe tools");
     expect(await screen.findByText("Tool Probe: Verified")).toBeVisible();
     expect(screen.getByText(/Tool calling supported.*get_local_time/)).toBeVisible();
     expect(document.body.innerHTML).not.toContain(privateSecret);
     f.loseListener();
+    expect(screen.queryByText(/Tool calling supported/)).toBeNull();
     expect(screen.queryByRole("tabpanel")).toBeNull();
   } finally {
     vi.unstubAllGlobals();

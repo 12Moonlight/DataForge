@@ -2329,7 +2329,7 @@ impl LocalServeController {
             }
         }
 
-        let tcp_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        let tcp_listener = bind_chat_gateway()
             .map_err(|_| diag("DF621", "failed binding loopback HTTP gateway"))?;
         let local_addr = tcp_listener
             .local_addr()
@@ -2573,8 +2573,7 @@ impl LocalServeController {
                 }
             }
         }
-        let supported = !tool_names.is_empty()
-            || matches!(finish_reason.as_deref(), Some("tool_calls" | "stop"));
+        let supported = matches_time_probe(choice);
 
         Ok(ToolProbeResult {
             supported,
@@ -2633,6 +2632,22 @@ fn write_http_json_ok(stream: &mut TcpStream, body: &[u8]) {
         let _ = stream.write_all(body);
         let _ = stream.flush();
     }
+}
+
+fn bind_chat_gateway() -> io::Result<TcpListener> {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+}
+
+// A normal text completion or a tool name alone is not a successful probe.
+fn matches_time_probe(choice: &Value) -> bool {
+    let Some([call]) = choice.pointer("/message/tool_calls")
+        .and_then(Value::as_array).map(Vec::as_slice) else { return false };
+    call["type"] == "function"
+        && call["id"].as_str().is_some_and(|id| !id.trim().is_empty())
+        && call["function"]["name"] == "get_local_time"
+        && call["function"]["arguments"].as_str()
+            .and_then(|args| serde_json::from_str::<Value>(args).ok())
+            == Some(json!({"format": "short"}))
 }
 
 fn verify_bearer_header(
@@ -3375,6 +3390,88 @@ mod tests {
         assert!(resolve_runtime_binary_from_pinned(None, None, Some(&wrong), None).is_err());
         assert!(resolve_runtime_binary_from_pinned(None, None, None, None).is_err());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn chat_gateway_binds_only_ipv4_loopback() {
+        let addr = bind_chat_gateway().unwrap().local_addr().unwrap();
+        assert_eq!(addr.ip(), Ipv4Addr::LOCALHOST);
+    }
+
+    #[test]
+    fn tool_probe_requires_the_requested_structured_call() {
+        for reason in ["stop", "tool_calls"] {
+            assert!(!matches_time_probe(&json!({"finish_reason": reason, "message": {"content": "OK"}})));
+        }
+        let mut choice = json!({"message":{"tool_calls":[{
+            "id":"call_1", "type":"function",
+            "function":{"name":"get_local_time", "arguments":"{}"}
+        }]}});
+        assert!(!matches_time_probe(&choice));
+        choice["message"]["tool_calls"][0]["function"]["arguments"] = json!(r#"{"format":"short"}"#);
+        assert!(matches_time_probe(&choice));
+        choice["message"]["tool_calls"][0]["function"]["name"] = json!("other");
+        assert!(!matches_time_probe(&choice));
+    }
+
+    #[test]
+    fn gateway_auth_isolation_and_nonstream_are_quiet() {
+        // Capture both process streams, including output from gateway threads.
+        if std::env::var_os("DF_TEST_GATEWAY_CHILD").is_none() {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", concat!(module_path!(), "::gateway_auth_isolation_and_nonstream_are_quiet")
+                    .split_once("::").unwrap().1, "--nocapture"])
+                .env("DF_TEST_GATEWAY_CHILD", "1")
+                .output().unwrap();
+            assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+            for bytes in [&output.stdout, &output.stderr] {
+                let logs = String::from_utf8_lossy(bytes);
+                for marker in ["df_local_", "wrong-key-marker", "private-body-marker", "mock-worker-marker"] {
+                    assert!(!logs.contains(marker), "gateway logged sensitive input");
+                }
+            }
+            return;
+        }
+        let sha = "b".repeat(64);
+        let model = format!("df-{sha}");
+        let (worker, stop, handle) = start_mock_worker("mock-worker-marker", &model);
+        let clip = Arc::new(MockClipboard::default());
+        let controller = controller_with_clipboard(Arc::clone(&clip));
+        let epoch = controller.attach_mock_worker(worker, "mock-worker-marker", &"c".repeat(64), &sha);
+        let listener = controller.http_start(Some(epoch)).unwrap();
+        let profile = controller.copy_profile(Some(epoch), None).unwrap();
+        let key = extract_bearer_from_clipboard(clip.written.lock().unwrap().last().unwrap());
+        assert!(!serde_json::to_string(&profile).unwrap().contains(&key));
+        let request = |route: &str, token: &str, body: &str| {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, listener.port)).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            write!(stream, "{route} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            assert!(!response.contains(token) && !response.contains("private-body-marker"));
+            response
+        };
+        assert!(request("GET /v1/models", "wrong-key-marker", "").starts_with("HTTP/1.1 401"));
+        for route in ["GET /workspace", "POST /v1/workspace", "POST /v1/training", "POST /mcp",
+                      "GET /v1/mcp", "POST /v1/models", "GET /v1/chat/completions"] {
+            assert!(request(route, &key, "").starts_with("HTTP/1.1 404"), "{route}");
+        }
+        let chat = "POST /v1/chat/completions";
+        let mut payload = json!({"model":model, "stream":false,
+            "messages":[{"role":"user","content":"private-body-marker"}]});
+        let response = request(chat, &key, &payload.to_string());
+        assert!(response.starts_with("HTTP/1.1 200"));
+        let reply: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(reply["model"], model);
+        assert_eq!(reply["choices"][0]["message"]["content"], "OK-NONSTREAM");
+        payload["model"] = json!("other");
+        assert!(request(chat, &key, &payload.to_string()).starts_with("HTTP/1.1 400"));
+        assert_eq!(controller.revoke_profile(Some(profile.profile_id)).unwrap().revoked_count, 1);
+        for route in ["GET /v1/models", chat] {
+            assert!(request(route, &key, "").starts_with("HTTP/1.1 401"));
+        }
+        controller.shutdown();
+        stop_mock_worker(worker, &stop, handle);
     }
 
     #[test]

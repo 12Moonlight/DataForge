@@ -8,7 +8,8 @@ import {
 } from "./behaviorFlagStore";
 import { LocalChatShell, type Attempt, type ChatEvent, type ChatLease } from "./LocalChatShell";
 import { EvalLabPage } from "./studio/EvalLabPage";
-import { LanguageProvider } from "./i18n";
+import { BehaviorLabWorkspace } from "./BehaviorLabWorkspace";
+import { LanguageProvider, useI18n } from "./i18n";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -18,7 +19,7 @@ const ids = { bindingId: "a".repeat(32), turnId: "1".repeat(32) };
 
 function makeSettledChat() {
   const epoch = {};
-  const attempt = {};
+  let attempt: object;
   const turns: Array<(packet: ChatEvent) => void> = [];
   const session: ChatLease = {
     ...pick,
@@ -62,6 +63,7 @@ function makeSettledChat() {
   };
 
   function completeTurn(prompt: string, replyText: string) {
+    attempt = {};
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
       target: { value: prompt },
     });
@@ -128,6 +130,50 @@ afterEach(() => {
   setBehaviorFlagNavigator(null);
 });
 
+describe("DF-035 config replay", () => {
+  it.each([
+    ["en", "Check config before training", "System prompt", "Chat template", "Context", "Tool config",
+      "Preview replay", "No training suggested"],
+    ["vi", "Kiểm tra cấu hình trước khi huấn luyện", "Chỉ dẫn hệ thống", "Mẫu hội thoại", "Ngữ cảnh",
+      "Cấu hình công cụ", "Xem kết quả thử lại", "Không cần huấn luyện"],
+  ])("compares configs and shows the saved replay recommendation in %s", async (
+    language, heading, system, template, context, tools, replay, message,
+  ) => {
+    function LanguageSwitch() {
+      const { setLanguage } = useI18n();
+      return <button onClick={() => setLanguage(language === "vi" ? "vi" : "en")}>Switch</button>;
+    }
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "behavior_list") return { ok: true, cases: [{
+        case_id: "one", prompt: "Status?", bad_output: "Here: {}", corrected_output: "{}",
+        split: "train", status: "approved", redaction_count: 0, expected_rule: { kind: "json_valid" },
+      }] };
+      if (cmd === "behavior_replay") return { ok: true, cases: [],
+        recommendation: { action: "config_fix_sufficient", suggest_training: false } };
+      return { ok: true };
+    });
+    render(<LanguageProvider><LanguageSwitch /><BehaviorLabWorkspace /></LanguageProvider>);
+    fireEvent.click(screen.getByText("Switch"));
+    const group = within(screen.getByRole("group", { name: heading }));
+    for (const label of [system, template, context, tools]) {
+      expect(group.getAllByText(label)).toHaveLength(2);
+    }
+    const inputs = group.getAllByRole("textbox");
+    fireEvent.change(inputs[0], { target: { value: "Explain" } });
+    fireEvent.change(inputs[4], { target: { value: "JSON only" } });
+    const button = screen.getByRole("button", { name: replay });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect((await screen.findByText(new RegExp(message))).closest('[role="status"]')).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenCalledWith("behavior_replay", expect.objectContaining({
+      baselineConfig: { system_prompt: "Explain" },
+      candidateConfig: expect.objectContaining({ system_prompt: "JSON only" }),
+    }));
+    fireEvent.change(inputs[4], { target: { value: "Explain first" } });
+    expect(screen.queryByText(new RegExp(message))).toBeNull();
+  });
+});
+
 describe("Flag response -> Behavior Lab flow", () => {
   it("defaults strictly to 1 active pair + model/runtime metadata and never auto-includes prior turns", () => {
     const navigateSpy = vi.fn();
@@ -170,6 +216,40 @@ describe("Flag response -> Behavior Lab flow", () => {
     expect(navigateSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("flags only Turn 2 from a multi-turn canvas by default", () => {
+    const { session, completeTurn } = makeSettledChat();
+    let message = "";
+    render(
+      <LocalChatShell language="en" selection={pick} session={session}
+        renderCanvas={({ send, actions, turns }) => (
+          <>
+            {turns.map((turn) => <p key={turn.prompt}>{turn.prompt}</p>)}
+            <input aria-label="Message" onChange={(e) => { message = e.currentTarget.value; }} />
+            <button onClick={() => send(message)}>Send</button>
+            {actions}
+          </>
+        )}
+      />,
+    );
+    completeTurn("Turn 1", "First reply");
+    completeTurn("Turn 2", "Second reply");
+    expect(screen.getByText("Turn 1")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Flag response" }));
+    expect(screen.getByRole("checkbox", { name: /Include prior turns/ })).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText("Task (optional)"), { target: { value: " JSON " } });
+    fireEvent.change(screen.getByLabelText("Expected outcome (optional)"), { target: { value: " {} " } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to Behavior Lab" }));
+
+    const draft = getPendingBehaviorFlag();
+    expect(draft).toMatchObject({
+      prompt: "Turn 2", badOutput: "Second reply", task: "JSON", expectedOutput: "{}",
+      modelId: pick.model, modelSha256: "d".repeat(64),
+      runtimeAttestation: { snapshot_id: pick.snapshotId, context_tokens: 2048 },
+    });
+    expect(draft?.contextTurns).toBeUndefined();
+    expect(JSON.stringify(draft)).not.toMatch(/Turn 1|First reply/);
+  });
+
   it("includes only the explicitly opted-in k prior turns when checkbox is enabled", () => {
     const { session, completeTurn } = makeSettledChat();
 
@@ -210,6 +290,8 @@ describe("Flag response -> Behavior Lab flow", () => {
     );
     completeTurn("Test prompt", "Bad reply");
     fireEvent.click(screen.getByRole("button", { name: "Flag response" }));
+    fireEvent.change(screen.getByLabelText("Task (optional)"), { target: { value: "Translate" } });
+    fireEvent.change(screen.getByLabelText("Expected outcome (optional)"), { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send to Behavior Lab" }));
     chat.unmount();
 
@@ -228,6 +310,13 @@ describe("Flag response -> Behavior Lab flow", () => {
     );
     expect(screen.getByText("Test prompt")).toBeVisible();
     expect(screen.getByText("Bad reply")).toBeVisible();
+    expect(screen.getByText("d".repeat(64))).toBeVisible();
+    const task = screen.getByLabelText("Task");
+    const expected = screen.getByLabelText("Expected outcome");
+    expect(task).toHaveValue("Translate");
+    expect(expected).toHaveValue("Hello");
+    fireEvent.change(task, { target: { value: " Translate VI " } });
+    fireEvent.change(expected, { target: { value: " Xin chào " } });
 
     fireEvent.click(screen.getByRole("button", { name: "Save flagged failure" }));
     await waitFor(() =>
@@ -236,6 +325,8 @@ describe("Flag response -> Behavior Lab flow", () => {
         expect.objectContaining({
           prompt: "Test prompt",
           badOutput: "Bad reply",
+          task: "Translate VI",
+          expectedOutput: "Xin chào",
           source: "local_chat",
           split: "train",
           modelId: pick.model,

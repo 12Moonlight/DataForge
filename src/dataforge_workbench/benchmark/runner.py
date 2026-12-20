@@ -11,15 +11,31 @@ from dataclasses import asdict, fields
 from http.client import HTTPConnection
 from statistics import median
 
+from ..impact.eval_contract import redact_provenance
 from ..studio.runtime_telemetry import (
     EffectiveRuntime,
     build_runtime_attestation,
     normalize_memory_telemetry,
 )
+from .report import hardware_matrix
 from .schema import BenchmarkSpec, endpoint_target
 
 _METRICS = ("latency_ms", "ttft_ms", "prefill_tok_per_s", "decode_tok_per_s")
 _MAX_RESPONSE_BYTES = 4_194_304
+_OBSERVATIONS = {
+    "runtime_version", "machine_profile", "disk_bytes", "backend_actual",
+    "kv_cache_dtype_actual", "gpu_layers_actual", "context_actual", "chat_template_source",
+    "adapter_digest", "fallback_reason", "peak_rss_mb", "peak_vram_mb", "memory_source",
+    "query_failed", "free_vram_mb", "total_vram_mb",
+}
+
+
+def _observations(data):
+    return {key: data[key] for key in _OBSERVATIONS.intersection(data) if data[key] is not None}
+
+
+def _text(value):
+    return redact_provenance(value.strip()) if isinstance(value, str) and value.strip() else None
 
 
 def _sanitize_api_key(value: object) -> str | None:
@@ -31,7 +47,7 @@ def _sanitize_api_key(value: object) -> str | None:
     return stripped or None
 
 
-def _token_count(value: object) -> int | None:
+def _nonnegative_int(value: object) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
 
@@ -59,14 +75,15 @@ def _parse_json_response(raw: bytes) -> dict:
     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
     return {
         "ok": True,
+        **_observations(data),
         "content": content,
         "served_model_id": data.get("model"),
         "model_sha256": data.get("model_sha256"),
         "prefill_tok_per_s": timings.get("prompt_per_second"),
         "decode_tok_per_s": timings.get("predicted_per_second"),
         "ttft_ms": data.get("ttft_ms"),
-        "prompt_tokens": _token_count(usage.get("prompt_tokens")),
-        "completion_tokens": _token_count(usage.get("completion_tokens")),
+        "prompt_tokens": _nonnegative_int(usage.get("prompt_tokens")),
+        "completion_tokens": _nonnegative_int(usage.get("completion_tokens")),
     }
 
 
@@ -80,6 +97,7 @@ def _parse_sse_response(response, first_line: bytes, start_ns: int) -> dict:
     decode_tok_per_s = None
     prompt_tokens = None
     completion_tokens = None
+    observations = {}
     data_buffer: list[str] = []
 
     def consume_payload(payload_text: str) -> bool:
@@ -94,6 +112,7 @@ def _parse_sse_response(response, first_line: bytes, start_ns: int) -> dict:
         chunk = json.loads(stripped)
         if not isinstance(chunk, dict) or chunk.get("error"):
             raise ValueError("Completion failed")
+        observations.update(_observations(chunk))
         if isinstance(chunk.get("model"), str):
             served_model_id = chunk["model"]
         if isinstance(chunk.get("model_sha256"), str):
@@ -106,8 +125,8 @@ def _parse_sse_response(response, first_line: bytes, start_ns: int) -> dict:
                 decode_tok_per_s = timings["predicted_per_second"]
         usage = chunk.get("usage")
         if isinstance(usage, dict):
-            pt = _token_count(usage.get("prompt_tokens"))
-            ct = _token_count(usage.get("completion_tokens"))
+            pt = _nonnegative_int(usage.get("prompt_tokens"))
+            ct = _nonnegative_int(usage.get("completion_tokens"))
             if pt is not None:
                 prompt_tokens = pt
             if ct is not None:
@@ -171,6 +190,7 @@ def _parse_sse_response(response, first_line: bytes, start_ns: int) -> dict:
 
     return {
         "ok": True,
+        **observations,
         "content": "".join(content_parts),
         "served_model_id": served_model_id,
         "model_sha256": model_sha256,
@@ -254,16 +274,19 @@ def _trial(spec, request, transport, *, api_key: str | None = None):
     if spec.model_sha256 is not None and observed != spec.model_sha256:
         error = "unverified_model_digest"
     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-    prompt_tokens = _token_count(data.get("prompt_tokens"))
+    prompt_tokens = _nonnegative_int(data.get("prompt_tokens"))
     if prompt_tokens is None:
-        prompt_tokens = _token_count(usage.get("prompt_tokens"))
-    completion_tokens = _token_count(data.get("completion_tokens"))
+        prompt_tokens = _nonnegative_int(usage.get("prompt_tokens"))
+    completion_tokens = _nonnegative_int(data.get("completion_tokens"))
     if completion_tokens is None:
-        completion_tokens = _token_count(usage.get("completion_tokens"))
+        completion_tokens = _nonnegative_int(usage.get("completion_tokens"))
     memory = normalize_memory_telemetry(
         peak_rss_mb=data.get("peak_rss_mb"),
         peak_vram_mb=data.get("peak_vram_mb"),
         source=data.get("memory_source"),
+        free_vram_mb=data.get("free_vram_mb"),
+        total_vram_mb=data.get("total_vram_mb"),
+        query_failed=data.get("query_failed") is True,
     )
     served = data.get("served_model_id")
     effective = EffectiveRuntime(
@@ -271,9 +294,19 @@ def _trial(spec, request, transport, *, api_key: str | None = None):
         observed,
         backend_actual=data.get("backend_actual"),
         kv_cache_dtype_actual=data.get("kv_cache_dtype_actual"),
+        gpu_layers_actual=_nonnegative_int(data.get("gpu_layers_actual")),
+        context_actual=_nonnegative_int(data.get("context_actual")),
+        chat_template_source=_text(data.get("chat_template_source")),
+        adapter_digest=_text(data.get("adapter_digest")),
+        fallback_reason=_text(data.get("fallback_reason")),
     )
     return {
         **metrics,
+        "disk_bytes": _nonnegative_int(data.get("disk_bytes")),
+        "runtime_version": _text(data.get("runtime_version")) or "unknown",
+        "machine_profile": _text(data.get("machine_profile")) or "unknown",
+        "kv_cache_requested": spec.requested_runtime.kv_cache_dtype_requested,
+        "kv_cache_effective": effective.kv_cache_dtype_actual,
         "error": error,
         "completed": error is None,
         "prompt_tokens": prompt_tokens,
@@ -374,6 +407,7 @@ def run_benchmark(spec: BenchmarkSpec, transport=None, api_key: str | None = Non
         "spec": workload,
         "params": params,
         "all_runs": runs,
+        "hardware_matrix": hardware_matrix(runs),
         "stats": _stats(runs),
         "cold_summary": _phase_summary([r for r in runs if r["phase"] == "cold"]),
         "warm_summary": _phase_summary([r for r in runs if r["phase"] == "warm"]),

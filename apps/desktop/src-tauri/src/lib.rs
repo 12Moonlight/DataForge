@@ -15,6 +15,7 @@ mod local_profile_clipboard;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod local_chat_v11;
 mod behavior_commands;
+mod research_map_commands;
 mod impact_commands;
 #[cfg(unix)]
 mod process_tree;
@@ -2699,6 +2700,7 @@ pub fn run() {
             impact_commands::impact_gate,
             impact_commands::impact_export_report,
             impact_commands::impact_lora_sweep,
+            research_map_commands::research_map,
             behavior_commands::behavior_list,
             behavior_commands::behavior_capture,
             behavior_commands::behavior_approve,

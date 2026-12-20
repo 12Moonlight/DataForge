@@ -451,6 +451,9 @@ def _build_parser() -> argparse.ArgumentParser:
     studio_steer_cmp.add_argument("--execution-mode", choices=("colab_api", "notebook_fallback", "local", "local_mlx", "ssh_remote"), default=None)
     _add_output_options(studio_steer_cmp)
 
+    from .cmd_research_map import add_research_map_subparsers
+
+    add_research_map_subparsers(commands)
     from .cmd_behavior import add_behavior_subparsers
 
     add_behavior_subparsers(commands)

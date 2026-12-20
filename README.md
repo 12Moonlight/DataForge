@@ -9,13 +9,13 @@
 
 **DataForge** helps you prepare training data, fine-tune a model on your own machine and check the result before exporting to GGUF or Hugging Face.
 
-### What's new in `v1.3.0` (Latest)
+### What's new in `v1.4.0` (Latest)
 
-- **ViewTuning** guides you through choosing a goal, tuning weights and checking for regressions. Weight Surgery adds biprojection, spectral LoRA merging and quantization preservation.
-- **Forge Impact** has its own view. Drag tabs to reorder them and click the version in the bottom-right corner to check for updates.
-- **Pillar A Benchmark:** `M3_DataForge_TSV_Surgery` achieves **101.18% Joint Gain Retention** and **80.5% SQL Exact Match** vs. LLaMA-Factory (`72.0%` `LinearAvg`, `p = 0.0033`). See the [full comparison below](#benchmark-weight-surgery-vs-llama-factory-pillar-a).
+- **Multimodal Training & Evaluation (`≤70B` consumer scope):** Expanded across 8 model families with honest maturity labels — **Text LLM** (`GA`: DoRA, rsLoRA, SimPO, KTO, CPT), **Audio STT** (`GA`: Whisper LoRA), **Reasoning / GRPO** (`Preview`: `fp32` ratio guard), **Embedding** (`Preview`: 2-pass GradCache + contamination check), **VLM & Video QA** (`Preview`: SmolVLM image + 4-frame temporal-shuffle gate), **Audio TTS** (`Experimental`: Kokoro voicepack style delta), **Image Diffusion** (`Experimental`: SD UNet LoRA, `use_safetensors=True`), and **Video Motion LoRA** (`Experimental`: `MotionAdapter` temporal adapter; full AnimateDiff+SD1.5 E2E remains planned).
+- **OS-Isolated Runner & Safety Gates:** Isolated subprocess runner with `macOS Seatbelt` and `Windows Job Object` sandboxing, `USE_HUB_KERNELS=NO` offline isolation, base-shard zero-mutation SHA-256 verification, and memory-safe defaults for 8–16 GB hardware.
+- **Previous Highlights (`v1.3.x`):** ViewTuning, Forge Impact, Local AI & Global Model Store, and the Pillar A Weight Surgery benchmark (`101.18%` Joint Gain Retention, `80.5%` SQL Exact Match vs. `72.0%` `LinearAvg`, `p = 0.0033`). See the [full comparison below](#benchmark-weight-surgery-vs-llama-factory-pillar-a).
 
-See the [changelog](CHANGELOG.md) for release notes and [GitHub Releases (`v1.3.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.3.0) for native macOS, Windows, and Linux installers.
+See the [changelog](CHANGELOG.md) for release notes, [Support Matrix](docs/SUPPORT_MATRIX.md) for hardware evidence, and [GitHub Releases](https://github.com/rikkurea-boop/DataForge/releases) for native macOS, Windows, and Linux installers.
 
 ### Forge Impact · Why block a model that got more answers right?
 

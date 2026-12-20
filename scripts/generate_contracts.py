@@ -257,8 +257,11 @@ def _extract_schemas_contract() -> dict[str, Any]:
         VALID_BUNDLE_MODALITIES,
         VALID_BUNDLE_SPLITS,
     )
+    from dataforge_workbench.studio.capability_registry import CAPABILITY_REGISTRY_SCHEMA
     from dataforge_workbench.studio.eval_lab import EVAL_RUBRIC_RULE_KINDS
     from dataforge_workbench.studio.recipe_io import TRAINING_PRESET_SCHEMA_VERSION
+    from dataforge_workbench.studio.runner_protocol import RUNNER_PROTOCOL_VERSION
+    from dataforge_workbench.studio.surgery_policy import SURGERY_POLICY_SCHEMA
     from dataforge_workbench.tools.api import API_VERSION
 
     return {
@@ -267,10 +270,13 @@ def _extract_schemas_contract() -> dict[str, Any]:
             "desktop_sidecar": PROTOCOL_VERSION,
             "live_ipc": LIVE_PROTOCOL,
             "plugin": PLUGIN_PROTOCOL,
+            "runner": RUNNER_PROTOCOL_VERSION,
             "tools_api": API_VERSION,
         },
         "schemas": {
+            "capability_registry": CAPABILITY_REGISTRY_SCHEMA,
             "multimodal_bundle": BUNDLE_SCHEMA_VERSION,
+            "surgery_policy": SURGERY_POLICY_SCHEMA,
             "training_preset": TRAINING_PRESET_SCHEMA_VERSION,
             "impact_artifact": IMPACT_ARTIFACT_SCHEMA,
             "impact_eval_run": IMPACT_EVAL_SCHEMA,

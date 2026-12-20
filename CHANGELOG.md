@@ -4,6 +4,23 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-20
+
+### Added
+- **Multimodal Training & Evaluation Foundation (`DF-060`–`DF-065`, consumer `≤70B` scope):**
+  - Expanded support across 8 model families with explicit honesty labels: **Text LLM** (`GA`: DoRA, rsLoRA, SimPO, KTO, CPT), **Reasoning / GRPO** (`Preview`: `fp32` ratio guard & anti-gaming checks), **Embedding** (`Preview`, `DF-060`: 2-pass GradCache + retrieval contamination check), **Audio STT** (`GA`: Whisper LoRA), **VLM & Video QA** (`Preview`, `DF-063`: image + multi-frame video LoRA with temporal-shuffle gate), **Audio TTS** (`Experimental`, `DF-062`: Kokoro voicepack style delta with `espeak-ng` warning & stale-SHA tracking), **Image Diffusion** (`Experimental`, `DF-061`: SD UNet LoRA with human-review disclaimer & strict `use_safetensors=True`), and **Video Motion LoRA** (`Experimental`: `MotionAdapter` temporal `to_q`/`to_v` adapter; full AnimateDiff+SD1.5 E2E remains `planned`).
+  - Added isolated subprocess runner protocol and OS-level sandboxing (`macOS Seatbelt` and `Windows Job Object` with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), plus `DF-064` base shard zero-mutation SHA-256 verification.
+  - Added `DF-044` / `DF-080` real 4-column hardware capability snapshots for Apple Silicon 16 GB and Windows `x64` RTX 2060 SUPER 8 GB.
+  - Added Desktop Studio multimodal UI & telemetry updates, keeping the packaged sidecar pure Python stdlib.
+- **Labs, SDK & Platform (`DF-052`–`DF-059`, `DF-066`–`DF-073`):** Added `labs/` pure-stdlib modules (7-stage Intelligence Lab, auto-repair, budget optimizer, branching experiment editor, multi-adapter composer, MergeKit preview with license audit, cycle-checked DAG node graph, 9-entity SQLite Model Git), `Forge Hub`, offline `DataForgeSDK`, and bidirectional secret-scrubbing notebook sync.
+
+### Fixed
+- **Live dual-OS QA fixes (macOS Apple Silicon 16 GB MPS `float16` & Windows `x64` RTX 2060 SUPER 8 GB CUDA `12.6`):**
+  - Added `USE_HUB_KERNELS=NO` to isolated runner environment (`studio/runner_protocol.py`) to prevent `transformers 5.x` from downloading hub kernels or crashing Windows `sm_75` with `ModuleNotFoundError: No module named 'triton'`.
+  - Defaulted `video.vlm_sft_lora.v1` (`studio/recipes_multimodal.py`) to `do_image_splitting=False` + `gradient_checkpointing=True`, reducing 4-frame `SmolVLM-256M` peak memory from ~20–22 GiB OOM down to `528.4 MB` (MPS) / `760.0 MB` (CUDA).
+  - Enforced `model_id` alias across all 6 multimodal compilers (preventing silent bypass of unsupported-family blocklists), honored `duration_seconds` alias in `VideoVlmLoraRecipe`, and validated `1 <= num_frames <= 8` & `resolution > 0` in `VideoMotionLoraRecipe`.
+  - Fixed macOS Seatbelt profile (`studio/runner_sandbox.py`) by adding `(import "system.sb")`, `(allow file-read-metadata)`, and `/bin`, `/sbin`, `/opt/homebrew`, `/dev` read rules (resolving `SIGABRT -6` under `sandbox-exec`).
+
 ## [1.3.2] - 2026-12-20
 
 ### Fixed

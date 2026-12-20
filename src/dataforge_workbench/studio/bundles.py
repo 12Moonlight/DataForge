@@ -39,14 +39,34 @@ from .models import StudioError, _workspace_dir, require_text, utc_now_iso
 BUNDLE_SCHEMA_VERSION = "dataforge.multimodal.bundle.v1"
 DEFAULT_WHISPER_MAX_DURATION_MS = 30_000
 STUDIO_MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
-BundleModality = Literal["text", "vlm", "audio_stt"]
+BundleModality = Literal[
+    "text",
+    "vlm",
+    "audio_stt",
+    "embedding",
+    "audio_tts",
+    "image_diffusion",
+    "video_qa",
+    "video_diffusion",
+]
 BundleSplit = Literal["train", "val", "test"]
 AudioSttSplit = Literal["train", "eval", "val", "test"]
 ContentPartType = Literal["text", "image", "audio"]
 _AudioSegment = tuple[str | None, int | None, int | None]
 _Lineage = tuple[frozenset[str], frozenset[str]]
 
-VALID_BUNDLE_MODALITIES: frozenset[str] = frozenset({"text", "vlm", "audio_stt"})
+VALID_BUNDLE_MODALITIES: frozenset[str] = frozenset(
+    {
+        "text",
+        "vlm",
+        "audio_stt",
+        "embedding",
+        "audio_tts",
+        "image_diffusion",
+        "video_qa",
+        "video_diffusion",
+    }
+)
 VALID_BUNDLE_SPLITS: tuple[str, ...] = ("train", "val", "test")
 _RESERVED_BUNDLE_TOP_DIRS: frozenset[str] = frozenset({"manifest.json", "shards"})
 _STREAM_CHUNK_BYTES = 1024 * 1024

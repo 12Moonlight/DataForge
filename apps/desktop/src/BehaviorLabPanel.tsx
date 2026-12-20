@@ -1,3 +1,4 @@
+import type { BehaviorReplayResult } from "./desktopIpc";
 import { translationCatalogs } from "./i18n";
 import { createContext, useContext, useId, useState } from "react";
 
@@ -26,7 +27,12 @@ export interface BehaviorLabPanelProps {
   onCapture: (item: Capture) => void;
   onImport: (file: File, split: Split) => void;
   onReview: (id: string, status: Failure["status"], correction?: string) => void;
-  onReplay: (config: { system_prompt: string; temperature: number; top_p: number }) => void;
+  onConfigChange?: () => void;
+  recommendation?: BehaviorReplayResult["recommendation"];
+  onReplay: (
+    config: { system_prompt: string; temperature: number; top_p: number } & Record<string, unknown>,
+    baseline?: Record<string, unknown>,
+  ) => void;
   /** Invoke build_dataset on the full workspace, including reserved holdouts. */
   onBuildDataset: (format: "sft" | "preference") => void;
 }
@@ -40,6 +46,10 @@ const copy = {
     import: "Import and redact", review: "Review cases", redacted: "Fields redacted",
     correction: "Corrected response", approve: "Approve", undo: "Revoke approval",
     pending: "Pending", approved: "Approved", rejected: "Rejected", system: "Candidate system prompt",
+    check: "Check config before training", systemLabel: "System prompt", template: "Chat template",
+    context: "Context", tools: "Tool config", preview: "Preview uses saved responses. No model is run.",
+    sufficient: "Config fix sufficient for these cases. No training suggested.",
+    consider: "Review replay results before considering training.",
     temperature: "Temperature", topP: "Top P", replay: "Preview replay", baseline: "Baseline",
     candidate: "Candidate", outcome: "Result", fixed: "Fixed", still_failing: "Still failing",
     regressed: "Regressed", still_passing: "Still passing", format: "Dataset format",
@@ -53,6 +63,10 @@ const copy = {
     import: "Nhập và ẩn thông tin nhạy cảm", review: "Duyệt trường hợp", redacted: "Số trường đã ẩn thông tin",
     correction: "Câu trả lời đã sửa", approve: "Duyệt", undo: "Hủy duyệt",
     pending: "Chờ duyệt", approved: "Đã duyệt", rejected: "Đã từ chối", system: "Chỉ dẫn hệ thống mới",
+    check: "Kiểm tra cấu hình trước khi huấn luyện", systemLabel: "Chỉ dẫn hệ thống", template: "Mẫu hội thoại",
+    context: "Ngữ cảnh", tools: "Cấu hình công cụ", preview: "Bản xem trước dùng câu trả lời đã lưu, không chạy mô hình.",
+    sufficient: "Sửa cấu hình đã đủ cho các trường hợp này. Không cần huấn luyện.",
+    consider: "Xem lại kết quả trước khi cân nhắc huấn luyện.",
     temperature: "Độ ngẫu nhiên", topP: "Ngưỡng xác suất (Top P)", replay: "Xem kết quả thử lại",
     baseline: "Bản gốc", candidate: "Bản thử", outcome: "Kết quả", fixed: "Đã sửa",
     still_failing: "Vẫn lỗi", regressed: "Phát sinh lỗi", still_passing: "Vẫn đạt", format: "Định dạng dữ liệu",
@@ -72,6 +86,10 @@ export function BehaviorLabPanel(props: BehaviorLabPanelProps) {
   const navigate = useContext(SurgeryNavigation);
   const send = props.onSendToSurgery ?? navigate;
   const t = copy[language];
+  const dimensions = [
+    ["system_prompt", t.systemLabel], ["chat_template", t.template],
+    ["context", t.context], ["tools", t.tools],
+  ] as const;
   const headings = translationCatalogs()[language];
   const title = useId();
   const [split, setSplit] = useState<Split>("train");
@@ -142,13 +160,39 @@ export function BehaviorLabPanel(props: BehaviorLabPanelProps) {
       </div>
       <div className="ft-card">
         <h3 className="ft-card-head">{headings["eval.behaviorReplay"]}</h3>
-        <form className="studio-stack" onSubmit={e => {
+        <form className="studio-stack" onChange={props.onConfigChange} onSubmit={e => {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
-          props.onReplay({ system_prompt: String(data.get("system")), temperature: Number(data.get("temp")),
-            top_p: Number(data.get("topP")) });
+          const baseline: Record<string, string> = {};
+          const candidate: Record<string, string> = {};
+          for (const [key] of dimensions) {
+            const before = String(data.get("baseline-" + key));
+            const after = String(data.get("candidate-" + key));
+            if (before) baseline[key] = before;
+            if (before || after) candidate[key] = after;
+          }
+          const config = { system_prompt: "", ...candidate, temperature: Number(data.get("temp")),
+            top_p: Number(data.get("topP")) };
+          if (Object.keys(baseline).length) props.onReplay(config, baseline);
+          else props.onReplay(config);
         }}>
-          <label className="studio-field">{t.system}<textarea name="system" /></label>
+          <fieldset className="ft-surface-box">
+            <legend>{t.check}</legend>
+            <div className="ft-grid-2">
+              {(["baseline", "candidate"] as const).map(side => (
+                <div key={side} className="studio-stack">
+                  <strong>{t[side]}</strong>
+                  {dimensions.map(([key, label]) => (
+                    <label key={key} className="studio-field">{label}
+                      <textarea rows={1} name={side + "-" + key}
+                        aria-label={side === "candidate" && key === "system_prompt" ? t.system : t[side] + " " + label} />
+                    </label>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <small>{t.preview}</small>
+          </fieldset>
           <div className="ft-grid-2 ft-surface-box">
             <label className="studio-field">{t.temperature}<input name="temp" type="number" min="0" step="any" defaultValue="0" required /></label>
             <label className="studio-field">{t.topP}<input name="topP" type="number" min="0" max="1" step="any" defaultValue="1" required /></label>
@@ -157,6 +201,11 @@ export function BehaviorLabPanel(props: BehaviorLabPanelProps) {
             <button className="primary-action" disabled={!cases.length} type="submit">{t.replay}</button>
           </div>
         </form>
+        {props.recommendation && (
+          <div role="status" className="ft-surface-box">
+            <strong>{props.recommendation.action === "config_fix_sufficient" ? t.sufficient : t.consider}</strong>
+          </div>
+        )}
         {!!diffs.length && <div className="eval-batch-table-wrap d5-table-wrap">
           <table className="eval-batch-table" aria-label={t.replay}>
             <thead><tr>{[t.prompt, t.baseline, t.candidate, t.outcome].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>

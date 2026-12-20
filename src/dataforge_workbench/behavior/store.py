@@ -42,6 +42,7 @@ class BehaviorStore:
         model_id="",
         model_sha256="",
         runtime_attestation=None,
+        task: str = "",
         corrected_output=None,
         context_messages=None,
         tool_calls=None,
@@ -54,6 +55,7 @@ class BehaviorStore:
             "model_id": model_id,
             "model_sha256": model_sha256,
             "runtime_attestation": {} if runtime_attestation is None else runtime_attestation,
+            "task": task,
             "corrected_output": corrected_output,
             "context_messages": [] if context_messages is None else context_messages,
             "tool_calls": [] if tool_calls is None else tool_calls,
@@ -104,3 +106,8 @@ class BehaviorStore:
 
     def approve(self, case_id: str, corrected_output: str | None = None) -> BehaviorCase:
         return self.review(case_id, "approved", corrected_output)
+
+    def delete(self, case_id: str) -> None:
+        with self._db:
+            if not self._db.execute("DELETE FROM cases WHERE id=?", (case_id,)).rowcount:
+                raise ValueError("Unknown behavior case")

@@ -164,7 +164,7 @@ describe("DataForge desktop D3 product journey", () => {
     vi.stubGlobal("__TAURI_INTERNALS__", {});
     const toast = vi.fn();
     invokeMock.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
-      currentVersion: "1.3.1", latestVersion: "1.3.1", updateAvailable: false, canInstallInApp: false,
+      currentVersion: "1.3.2", latestVersion: "1.3.2", updateAvailable: false, canInstallInApp: false,
     });
     try {
       const { result, rerender } = renderHook(() => useAppUpdater({
@@ -185,7 +185,7 @@ describe("DataForge desktop D3 product journey", () => {
     const fallback = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command: string, payload?: unknown) => {
       if (command === "app_update_check") return {
-        currentVersion: "1.3.1", latestVersion: "1.3.2", updateAvailable: true, canInstallInApp: true,
+        currentVersion: "1.3.2", latestVersion: "1.3.3", updateAvailable: true, canInstallInApp: true,
         releaseUrl: "https://example.org/releases", assetName: "DataForge.dmg", publishedAt: "2026-12-01T10:00:00Z",
       };
       if (command === "app_update_install") return { status: "installed", version: "1.3.2", relaunchRequired: true, assetName: "DataForge.dmg" };
@@ -203,7 +203,7 @@ describe("DataForge desktop D3 product journey", () => {
     // CSS counters number the rows 01, 02, 03 in document order.
     const rows = modal.querySelectorAll(".update-modal-row");
     expect(rows).toHaveLength(3);
-    expect(rows[0]).toHaveTextContent("Desktop Appv1.3.1 → v1.3.2");
+    expect(rows[0]).toHaveTextContent("Desktop Appv1.3.2 → v1.3.3");
     expect(rows[1]).toHaveTextContent("Release AssetDataForge.dmg");
     expect(rows[2]).toHaveTextContent(/Published.*2026/);
     fireEvent.click(within(modal).getByRole("button", { name: "Update now" }));

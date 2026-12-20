@@ -4,6 +4,23 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2026-12-20
+
+### Fixed
+- Restored concurrent dataset staging (`nullcontext` transfer lock for dataset pulls; final rename remains locked) and path-based `os.stat` hard-link counting on Windows so `test_hub_pull_concurrency.py` and cleanup accounting pass on all 3 OSes.
+- Re-triggered 3-OS Desktop and PyPI release builds after the `v1.3.1` tag missed this fix.
+
+## [1.3.1] - 2026-12-19
+
+### Added
+- Top-level **Local AI** route (`local-ai`) with a Hermes-style minimal chat canvas, bottom pill composer, truncated model selector, live context window indicator pill + popover, settings modal (model management, `LocalServeGateway`, telemetry), and automatic light/dark theme token adaptation.
+- **Global Model Store** (`~/.dataforge/models`) with zero-copy external GGUF discovery shared across Model Studio and Local AI.
+- Automatic local `llama-server` runtime discovery (including canonical Homebrew/system paths) with an install guidance banner and re-check action when missing.
+
+### Fixed
+- Hardened Hugging Face GGUF downloads with 18s chunk timeouts, automatic HTTP `Range` resume, live speed/ETA/`verifying` progress telemetry, automatic `.staging` cleanup on cancel, and a 4-hour Rust pull timeout.
+- Fixed false-positive `CHAT_TEMPLATE_SSTI` flagging of legitimate Jinja2 `namespace(...)` calls in Qwen3/Qwen3.5 GGUF chat templates.
+
 ## [1.3.0] - 2026-12-18
 
 ### Added

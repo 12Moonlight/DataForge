@@ -306,7 +306,7 @@ function UpdateModal({ updater, backendVersion, onClose }: {
   const { t, language } = useI18n();
   const { updateInfo: info, updatePhase: phase, installedVersion, downloaded } = updater;
   const available = info?.updateAvailable;
-  const current = info?.currentVersion || backendVersion || "1.3.1";
+  const current = info?.currentVersion || backendVersion || "1.3.2";
   const target = available && info.latestVersion;
   const published = info?.publishedAt ? new Date(info.publishedAt) : null;
   const busy = phase === "checking" || phase === "installing";

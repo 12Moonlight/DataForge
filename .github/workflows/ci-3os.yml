@@ -29,7 +29,7 @@ jobs:
           - os: macos-15
             os_label: macos-arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.os_label == 'macos-arm64' && 30 || 15 }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -1463,6 +1463,28 @@ class DesktopAdapter:
                 )
             if method == "studio.ssh.probe":
                 return service.ssh_probe(host_id=str(payload.get("host_id") or ""))
+            if method == "studio.kaggle.configure":
+                raw_wc = str(payload.get("max_wall_clock_seconds") or "").strip()
+                raw_poll = str(payload.get("poll_interval_seconds") or "").strip()
+                raw_net = str(payload.get("enable_internet") or "").strip().lower()
+                return service.kaggle_configure(
+                    username=str(payload["username"]) if "username" in payload else None,
+                    default_spec=(str(payload["default_spec"]).strip() or None) if "default_spec" in payload else None,  # type: ignore[arg-type]
+                    dataset_slug=str(payload["dataset_slug"]) if "dataset_slug" in payload else None,
+                    kernel_slug=str(payload["kernel_slug"]) if "kernel_slug" in payload else None,
+                    enable_internet=(raw_net != "false") if "enable_internet" in payload and raw_net else None,
+                    max_wall_clock_seconds=int(raw_wc) if raw_wc else None,
+                    poll_interval_seconds=int(raw_poll) if raw_poll else None,
+                    set_as_default_mode=(
+                        str(payload.get("set_as_default_mode") or "").strip().lower() == "true"
+                    ),
+                )
+            if method == "studio.kaggle.probe":
+                return service.kaggle_probe()
+            if method == "studio.kaggle.poll_run":
+                return service.kaggle_poll_remote_run(run_id=str(payload["run_id"]))
+            if method == "studio.kaggle.reattach_run":
+                return service.kaggle_reattach_remote_run(run_id=str(payload["run_id"]))
             if method == "secrets.status":
                 return service.secrets_status(slot=str(payload.get("slot") or ""))
             if method == "secrets.set":

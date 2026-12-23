@@ -262,9 +262,12 @@ def test_ingest_eval_lab_preserves_rubric_scores_and_explicit_pass(tmp_path):
     assert run["eval_id"] == "ev1"
     assert run["summary"]["overall_score"] == 55
     assert run["summary"]["pass_rate"] == 0.5
-    assert run["contamination_status"] == "CLEAN"
+    assert run["contamination_status"] == "CONTAMINATION_UNKNOWN"
     assert run["provenance"]["report_format"] == "dataforge_eval_lab"
-    assert run["provenance"]["verified_clean_provenance"] is True
+    assert run["provenance"]["verified_clean_provenance"] is False
+    checked = ingest_external_report(path, split="held_out", train_sample_digests=["train"])
+    assert checked["contamination_status"] == "CLEAN"
+    assert checked["provenance"]["verified_clean_provenance"] is True
     assert "/Users/alice" not in str(run["provenance"])
     assert "faketoken" not in str(run["provenance"])
     assert ingest_external_report(path)["provenance"]["verified_clean_provenance"] is False

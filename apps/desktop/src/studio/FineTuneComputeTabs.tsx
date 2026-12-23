@@ -5,44 +5,73 @@ import { useI18n } from "../i18n";
 interface FineTuneComputeTabsProps {
   executionMode: StudioExecutionMode;
   onChangeExecutionMode: (mode: StudioExecutionMode) => void;
+  selectedCloudProvider?: "colab" | "kaggle" | null;
+  onSelectCloudProvider?: (provider: "colab" | "kaggle") => void;
   sshTarget?: string;
   colabConnected: boolean;
   colabGpu: string;
+  kaggleReady?: boolean;
+  kaggleSpec?: string;
   configOpen: boolean;
   onOpenSshConfig: () => void;
   onOpenColabConfig: () => void;
+  onOpenKaggleConfig?: () => void;
   onOpenLocalConfig?: () => void;
   localConfigOpen?: boolean;
   disabled?: boolean;
 }
 
 export function FineTuneComputeTabs({
-  executionMode, onChangeExecutionMode, sshTarget, colabConnected, colabGpu,
-  configOpen, onOpenSshConfig, onOpenColabConfig, onOpenLocalConfig, localConfigOpen, disabled,
+  executionMode, onChangeExecutionMode, selectedCloudProvider, onSelectCloudProvider, sshTarget, colabConnected, colabGpu,
+  kaggleReady, kaggleSpec, configOpen, onOpenSshConfig, onOpenColabConfig, onOpenKaggleConfig, onOpenLocalConfig, localConfigOpen, disabled,
 }: FineTuneComputeTabsProps) {
   const { t } = useI18n();
   const id = useId();
   const isMlx = executionMode === "local_mlx";
   const isLocal = executionMode === "local" || isMlx;
   const isSsh = executionMode === "ssh_remote";
+  const isKaggle = executionMode === "kaggle_api";
+  const isCloud = !isLocal && !isSsh;
+  const cloudProvider: "colab" | "kaggle" | null = !isCloud
+    ? null
+    : selectedCloudProvider !== undefined
+      ? selectedCloudProvider
+      : isKaggle
+        ? "kaggle"
+        : "colab";
   const activeIndex = isLocal ? 0 : isSsh ? 1 : 2;
   const tabs = [
     { title: t("studio.ft.tabLocal"), subtitle: t("studio.ft.tabLocalSub"), mode: isMlx ? "local_mlx" : "local" },
     { title: t("studio.ft.tabSsh"), subtitle: t("studio.ft.tabSshSub"), mode: "ssh_remote" },
-    { title: t("studio.ft.tabColab"), subtitle: t("studio.ft.tabColabSub"), mode: !isLocal && !isSsh
+    { title: t("studio.ft.tabColab"), subtitle: t("studio.ft.tabColabSub"), mode: isCloud
       ? executionMode : colabConnected ? "colab_api" : "notebook_fallback" },
   ] as const;
   const status = isLocal
     ? t("studio.ft.statusLocal", { mode: isMlx ? "Apple MLX" : "PyTorch" })
     : isSsh
       ? sshTarget ? t("studio.ft.statusSshReady", { host: sshTarget }) : t("studio.ft.statusSshSetup")
-      : colabConnected ? t("studio.ft.statusColabReady", { gpu: colabGpu }) : t("studio.ft.statusColabSetup");
+      : cloudProvider === null
+        ? t("studio.ft.statusCloudPick")
+        : cloudProvider === "kaggle"
+          ? kaggleReady
+            ? `Kaggle · ${kaggleSpec === "gpu_p100" ? "GPU P100 (16 GB)" : "GPU T4 ×2 (14.5 GB/GPU)"}`
+            : t("studio.ft.statusKaggleSetup")
+          : colabConnected ? t("studio.ft.statusColabReady", { gpu: colabGpu }) : t("studio.ft.statusColabSetup");
   const action = isLocal
     ? () => onChangeExecutionMode(isMlx ? "local" : "local_mlx")
-    : isSsh ? onOpenSshConfig : onOpenColabConfig;
+    : isSsh
+      ? onOpenSshConfig
+      : cloudProvider === "kaggle"
+        ? (onOpenKaggleConfig ?? onOpenColabConfig)
+        : onOpenColabConfig;
   const actionLabel = isLocal
     ? t(isMlx ? "studio.ft.useLocalTorch" : "studio.ft.useMlx")
-    : t(isSsh ? "studio.ft.openSshConfig" : "studio.ft.openColabConfig");
+    : isSsh
+      ? t("studio.ft.openSshConfig")
+      : cloudProvider === "kaggle"
+        ? t("studio.ft.openKaggleConfig")
+        : t("studio.ft.openColabConfig");
+  const showAction = isLocal || isSsh || (cloudProvider === "kaggle" && Boolean(kaggleReady)) || (cloudProvider === "colab" && colabConnected);
 
   return (
     <div className="ft-compute-wrap">
@@ -72,9 +101,37 @@ export function FineTuneComputeTabs({
           </button>
         ))}
       </div>
-      <div className="ft-compute-status" id={id} role="tabpanel" aria-labelledby={`${id}-${activeIndex}`}>
+      <div className="ft-compute-status ft-tui-metrics" id={id} role="tabpanel" aria-labelledby={`${id}-${activeIndex}`}>
         <span aria-live="polite">{status}</span>
-        {(isLocal || isSsh || colabConnected) && (
+        {isCloud && (
+          <div className="d5-actions" role="group" aria-label={t("studio.ft.cloudProviderLabel")} data-testid="cloud-provider-switcher">
+            <button
+              type="button"
+              className={`secondary-action${cloudProvider === "colab" ? " is-active" : ""}`}
+              aria-pressed={cloudProvider === "colab"}
+              disabled={disabled}
+              data-testid="cloud-provider-colab"
+              onClick={() => (onSelectCloudProvider
+                ? onSelectCloudProvider("colab")
+                : onChangeExecutionMode(colabConnected ? "colab_api" : "notebook_fallback"))}
+            >
+              {t("studio.ft.cloudProviderColab")}
+            </button>
+            <button
+              type="button"
+              className={`secondary-action${cloudProvider === "kaggle" ? " is-active" : ""}`}
+              aria-pressed={cloudProvider === "kaggle"}
+              disabled={disabled}
+              data-testid="cloud-provider-kaggle"
+              onClick={() => (onSelectCloudProvider
+                ? onSelectCloudProvider("kaggle")
+                : onChangeExecutionMode("kaggle_api"))}
+            >
+              {t("studio.ft.cloudProviderKaggle")}
+            </button>
+          </div>
+        )}
+        {showAction && (
           <div className="d5-actions">
             <button type="button" className="secondary-action" disabled={disabled}
               aria-expanded={isLocal ? undefined : configOpen} onClick={action}>

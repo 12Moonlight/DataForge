@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from decimal import Decimal, localcontext
+from fractions import Fraction
+
 _A = (1, 1, 1, 1, 1, 0, 0, 0)
 _DEFAULT = {
     "B": (1, 1, 1, 1, 1, 1, 0, 0),
@@ -94,3 +97,93 @@ def simulate_m2n2(rule="complementarity", candidates=_DEFAULT) -> dict:
         "explanation": explanation,
         "creates_model_files": False,
     }
+
+
+# The evidence document differs from the original UI fixture on Q6 and Q7.
+DOC_CANDIDATES = {
+    "B": _DEFAULT["B"],
+    "C": (0, 1, 0, 0, 0, 1, 1, 1),
+    "D": (1, 1, 0, 1, 0, 0, 1, 0),
+}
+LEGACY = "m2n2.legacy_count.v1"
+SHARED = "m2n2.shared_credit_binary.v1"
+PAPER = "m2n2.paper_eq4.v1"
+
+
+def _competition(z, alpha):
+    """Eq. 5 extension. Non-integral powers generally have no rational form."""
+    if alpha == int(alpha):
+        return z ** int(alpha)
+    if isinstance(z, float):
+        return z**alpha
+    with localcontext() as ctx:
+        ctx.prec = 80
+        base = Decimal(z.numerator) / Decimal(z.denominator)
+        exponent = Decimal(alpha.numerator) / Decimal(alpha.denominator)
+        return Fraction(base**exponent)
+
+
+def m2n2_weights(algorithm_id, params, number):
+    """Eq. 3 sums the entire archive, including A. Eq. 4 uses alpha=1."""
+    if algorithm_id not in (LEGACY, SHARED, PAPER) or (
+        "A" in params and "anchor" in params
+    ):
+        raise ValueError("Unknown operator or ambiguous anchor")
+    rows = params.get(
+        "candidates", _DEFAULT if algorithm_id == LEGACY else DOC_CANDIDATES
+    )
+    anchor = params.get("anchor", params.get("A", _A))
+    domain = params.get("domain", "binary")
+    if domain not in ("binary", "continuous") or (
+        domain != "binary" and algorithm_id != PAPER
+    ):
+        raise ValueError("Expected binary scores for binary operators")
+    if (
+        not isinstance(rows, dict)
+        or not rows
+        or any(not isinstance(k, str) or not k or k == "A" for k in rows)
+    ):
+        raise ValueError("Invalid candidates")
+    if not isinstance(anchor, (list, tuple)) or not anchor:
+        raise ValueError("Invalid anchor")
+
+    def scores(row):
+        if not isinstance(row, (list, tuple)) or len(row) != len(anchor):
+            raise ValueError("Score vector length mismatch")
+        values = [number(x) for x in row]
+        if any(
+            not 0 <= x <= 1 or (domain == "binary" and x not in (0, 1)) for x in values
+        ):
+            raise ValueError("Invalid scores for declared domain")
+        return values
+
+    a = scores(anchor)
+    candidates = {k: scores(row) for k, row in rows.items()}
+    zero, one = number(0), number(1)
+    weights = dict.fromkeys(rows, zero)
+    if algorithm_id == PAPER:
+        alpha = number(params["alpha"])
+        eps = number(params["eps"])
+        capacity = params["capacity"]
+        if (
+            not isinstance(capacity, (list, tuple))
+            or len(capacity) != len(a)
+            or eps < 0
+            or not 0 <= alpha <= 64
+        ):
+            raise ValueError("Invalid capacity, eps or alpha")
+    for j, base in enumerate(a):
+        z = base + sum(row[j] for row in candidates.values())
+        if algorithm_id == PAPER:
+            c = number(capacity[j])
+            if c < 0:
+                raise ValueError("Negative capacity")
+            denominator = _competition(z, alpha) + eps
+            factor = c / denominator if denominator else zero
+        elif algorithm_id == SHARED:
+            factor = one / z if z else zero
+        else:
+            factor = one
+        for key, row in candidates.items():
+            weights[key] += factor * max(row[j] - base, zero)
+    return weights

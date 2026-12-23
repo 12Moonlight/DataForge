@@ -105,7 +105,7 @@ _COLAB_DISCONNECT_MARKERS = (
     "UNAVAILABLE",
 )
 _COLAB_TOKEN_RE = re.compile(
-    r"""(?:ya29\.|1//|\bhf_|\bBearer[^\S\r\n]+)(?!\[REDACTED)[^\s"'&,;}\]]+""", re.IGNORECASE,
+    r"""(?:ya29\.|1//|\bhf_|\bKGAT_|\bBearer[^\S\r\n]+)(?!\[REDACTED)[^\s"'&,;}\]]+""", re.IGNORECASE,
 )
 _BASIC_AUTH_RE = re.compile(r"""\bBasic[^\S\r\n]+([A-Za-z0-9+/]{4,}={0,2})(?=[\s"'&,;}\]]|$)""", re.IGNORECASE)
 _AUTH_HEADER_RE = re.compile(
@@ -119,6 +119,8 @@ _PRIVATE_KEY_RE = re.compile(
 _COLAB_SECRET_FIELDS = frozenset({
     "access_token", "refresh_token", "client_secret", "authorization",
     "x-colab-runtime-proxy-token", "api_key", "password", "hf_token",
+    "kaggle_key", "kaggle_api_key", "kaggle_api_token", "kaggle_token",
+    "x-kaggle-api-token",
 })
 _COLAB_SECRET_VALUE_RE = re.compile(
     r"(?P<label>(?:\b(?:" + "|".join(map(re.escape, sorted(_COLAB_SECRET_FIELDS))) + r""")\b(?:\\?["'])?\s*[:=]|[?&]token=)\s*)"""

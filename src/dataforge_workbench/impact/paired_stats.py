@@ -59,8 +59,9 @@ def paired_bootstrap_ci(deltas, *, n_resamples=2000, alpha=0.05, seed=0) -> dict
         raise ValueError("n_resamples must be a positive integer")
     values = [_finite_score(value, "delta") for value in deltas]
     avg = mean(values) if values else None
-    low = high = avg
-    if values and min(values) != max(values):
+    sufficient = len(values) >= 2
+    low = high = avg if sufficient else None
+    if sufficient and min(values) != max(values):
         rng = random.Random(seed)
         size = len(values)
         if max(map(abs, values)) <= float_info.max / size:
@@ -69,7 +70,10 @@ def paired_bootstrap_ci(deltas, *, n_resamples=2000, alpha=0.05, seed=0) -> dict
             means = sorted(mean(rng.choices(values, k=size)) for _ in range(n_resamples))
         low = _quantile(means, alpha / 2)
         high = _quantile(means, 1 - alpha / 2)
-    return {"mean_delta": avg, "ci_low": low, "ci_high": high, "alpha": alpha, "n_resamples": n_resamples}
+    return {
+        "mean_delta": avg, "ci_low": low, "ci_high": high, "alpha": alpha, "n_resamples": n_resamples,
+        "status": "ok" if sufficient else "insufficient_samples",
+    }
 
 
 def _field(obj, key: str, default=None):
@@ -269,8 +273,11 @@ def compare_eval_runs(
     baseline_run, baseline_samples, candidate_run, candidate_samples, *, current_candidate_digest=None,
     current_lora_scale=None, release_artifact=None, min_samples=20, min_discordant=5, alpha=0.05, n_resamples=2000,
     aa_noise_band: float | None = None, min_coverage_ratio: float | None = None,
+    weighting_mode: str = "macro_source",
 ) -> dict:
-    """Keep the sample matrix for audit and weight each source equally for inference."""
+    """Weight sources or samples equally while retaining the independent source count."""
+    if weighting_mode not in ("macro_source", "micro_sample"):
+        raise ValueError("weighting_mode must be macro_source or micro_sample")
     if any(type(value) is not int or value < 0 for value in (min_samples, min_discordant)):
         raise ValueError("Comparison thresholds must be non-negative integers")
     if aa_noise_band is not None and _finite_score(aa_noise_band, "aa_noise_band") < 0:
@@ -307,7 +314,7 @@ def compare_eval_runs(
         else:
             fail_to_fail += 1
 
-    # Each source gets one vote by net direction. Tied groups are concordant.
+    # Keep the source-level minimum and McNemar votes even for sample-weighted means.
     pass_deltas, score_deltas = [], []
     baseline_rates, candidate_rates, regression_rates, improvement_rates = [], [], [], []
     for group in groups.values():
@@ -322,6 +329,13 @@ def compare_eval_runs(
         score_deltas.append(mean(delta for _, _, delta in group))
     wins = sum(delta > 0 for delta in pass_deltas)
     losses = sum(delta < 0 for delta in pass_deltas)
+    if weighting_mode == "micro_sample":
+        baseline_rates = [int(baseline[key][0]) for key in paired]
+        candidate_rates = [int(candidate[key][0]) for key in paired]
+        pass_deltas = [new - old for old, new in zip(baseline_rates, candidate_rates)]
+        score_deltas = [candidate[key][1] - baseline[key][1] for key in paired]
+        regression_rates = [int(delta < 0) for delta in pass_deltas]
+        improvement_rates = [int(delta > 0) for delta in pass_deltas]
     status, reasons = _comparison_status(
         baseline_run, candidate_run, n_paired=len(groups), unmatched=unmatched_baseline_count + unmatched_candidate_count,
         current_candidate_digest=current_candidate_digest, current_lora_scale=current_lora_scale,
@@ -360,6 +374,7 @@ def compare_eval_runs(
     n_discordant = wins + losses
     return {
         **evidence,
+        "weighting_mode": weighting_mode,
         "status": status,
         "status_reasons": reasons,
         "baseline_eval_id": baseline_eval_id,

@@ -1,3 +1,4 @@
+import { AgentCliTerminal, WorkspacePtyTerminal, type PtyWriter } from "./AgentCliTerminal";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { desktopIpc, type CliCommandRunResult, type JobDetail, type ReviewSummary, type StudioRun } from "./desktopIpc";
@@ -22,7 +23,7 @@ import {
   type ToastItem,
 } from "./workbenchBus";
 
-export type BottomPanelTab = "output" | "jobs" | "qa" | "terminal";
+export type BottomPanelTab = "output" | "jobs" | "qa" | "terminal" | "agent";
 
 const QUICK_CLI_CHIPS = [
   "st",
@@ -232,6 +233,7 @@ export function CommandPalette({
 export function BottomPanel({
   open,
   activeTab,
+  projectId = null,
   onSelectTab,
   onClose,
   onResizeStart,
@@ -247,6 +249,7 @@ export function BottomPanel({
 }: {
   open: boolean;
   activeTab: BottomPanelTab;
+  projectId?: string | null;
   onSelectTab: (tab: BottomPanelTab) => void;
   onClose: () => void;
   onResizeStart: (event: ReactMouseEvent<HTMLDivElement>) => void;
@@ -436,12 +439,28 @@ export function BottomPanel({
     return () => { active = false; window.clearTimeout(timer); };
   }, [open, workspaceReady, activeTab, hasActiveRuns, refreshActiveSubtab]);
 
-  if (!open) return null;
+  const [clearAgent, setClearAgent] = useState(0);
+  const [agentMounted, setAgentMounted] = useState(false);
+  const agentVisible = open && activeTab === "agent";
+  useEffect(() => {
+    if (agentVisible) setAgentMounted(true);
+  }, [agentVisible]);
+  const shellReady = workspaceReady && "__TAURI_INTERNALS__" in window;
+  const [preferShell, setPreferShell] = useState(true);
+  const [shellWriter, setShellWriter] = useState<PtyWriter | null>(null);
+  const [clearShell, setClearShell] = useState(0);
+  const shellMode = shellReady && preferShell;
+  const terminalVisible = open && activeTab === "terminal";
+  const [terminalMounted, setTerminalMounted] = useState(false);
+  useEffect(() => {
+    if (terminalVisible && shellMode) setTerminalMounted(true);
+  }, [terminalVisible, shellMode]);
+  if (!open && !agentMounted && !terminalMounted) return null;
 
   const activeJobCount = jobs.filter((job) => job.state === "RUNNING" || job.state === "QUEUED").length;
 
   return (
-    <section className="bottom-panel" aria-label={t("panel.toggle")}>
+    <section style={open ? undefined : { display: "none" }} className="bottom-panel" aria-label={t("panel.toggle")}>
       <div
         className="bottom-panel-sash"
         role="separator"
@@ -502,14 +521,23 @@ export function BottomPanel({
             {t("panel.terminal")}
             {cliEntries.length > 0 && <span className="bottom-panel-count">{cliEntries.length}</span>}
           </button>
+          <button type="button" role="tab" aria-selected={activeTab === "agent"}
+            className={`bottom-panel-tab${activeTab === "agent" ? " active" : ""}`}
+            onClick={() => onSelectTab("agent")}>
+            {t("panel.agentCli")}
+          </button>
         </div>
         <div className="bottom-panel-actions">
           {activeTab === "output" ? (
             <button type="button" className="bottom-panel-btn" onClick={() => clearOutput()}>
               {t("panel.clear")}
             </button>
+          ) : activeTab === "agent" ? (
+            <button type="button" className="bottom-panel-btn" onClick={() => setClearAgent(n => n + 1)}>
+              {t("terminal.clear")}
+            </button>
           ) : activeTab === "terminal" ? (
-            <button type="button" className="bottom-panel-btn" onClick={() => clearCliFeed()}>
+            <button type="button" className="bottom-panel-btn" onClick={() => shellMode ? setClearShell(n => n + 1) : clearCliFeed()}>
               {t("terminal.clear")}
             </button>
           ) : (
@@ -697,9 +725,22 @@ export function BottomPanel({
           )
         )}
 
-        {activeTab === "terminal" && (
-          <div className="cli-terminal">
+        {(agentMounted || agentVisible) && (
+          <AgentCliTerminal visible={agentVisible} workspaceReady={workspaceReady}
+            projectId={projectId} clearVersion={clearAgent} />
+        )}
+        {(terminalVisible || terminalMounted) && (
+          <div className="cli-terminal" style={terminalVisible ? undefined : { display: "none" }}>
             <div className="cli-terminal-toolbar">
+              <div className="cli-terminal-mode-group" role="group" aria-label={t("panel.terminal")}>
+                {[true, false].map(shell => <button type="button" key={String(shell)}
+                  className={`cli-mode-btn${shellMode === shell ? " is-active" : ""}`}
+                  aria-pressed={shellMode === shell} disabled={shell && !shellReady}
+                  onClick={() => setPreferShell(shell)}>
+                  {t(shell ? "agentCli.terminalMode" : "agentCli.dforgeUi")}
+                </button>)}
+              </div>
+              {!shellMode && <>
               <div className="cli-terminal-mode-group" role="group" aria-label="CLI Mode">
                 <button
                   type="button"
@@ -728,14 +769,15 @@ export function BottomPanel({
                   {agentAutoFollow ? t("terminal.syncOn") : t("terminal.syncOff")}
                 </button>
               )}
+              </>}
               <div className="cli-terminal-chips">
-                {QUICK_CLI_CHIPS.map((chip) => (
+                {(shellMode ? ["st", "ds ls", "studio colab", "help"] : QUICK_CLI_CHIPS).map((chip) => (
                   <button
                     key={chip}
                     type="button"
                     className="cli-chip-btn"
-                    disabled={cliRunning}
-                    onClick={() => void executeCliCommand(chip, "single")}
+                    disabled={shellMode ? !shellWriter : cliRunning}
+                    onClick={() => shellMode ? shellWriter?.send(`dforge ${chip}\r`) : void executeCliCommand(chip, "single")}
                   >
                     {chip}
                   </button>
@@ -743,6 +785,9 @@ export function BottomPanel({
               </div>
             </div>
 
+            {shellReady && (terminalMounted || shellMode) && <WorkspacePtyTerminal engine="shell"
+              visible={terminalVisible && shellMode} projectId={projectId} clearVersion={clearShell} onWriter={setShellWriter} />}
+            {!shellMode && <>
             <div ref={cliFeedRef} className="cli-terminal-feed" role="log" aria-label={t("panel.terminal")}>
               {cliEntries.length === 0 ? (
                 <div className="cli-terminal-empty">
@@ -850,6 +895,7 @@ export function BottomPanel({
                 {cliRunning ? t("terminal.running") : t("terminal.run")}
               </button>
             </div>
+            </>}
           </div>
         )}
       </div>

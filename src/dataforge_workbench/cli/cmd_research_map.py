@@ -6,15 +6,47 @@ from hashlib import sha256
 from pathlib import Path
 
 from ..research_map import (
+    ALGORITHM_REGISTRY,
+    FORMAL_ENGINES,
+    VALID_HANDOFF_TARGETS,
     ResearchMapStore,
     RevisionConflictError,
+    SandboxedResearchRunner,
+    SimulationSpec,
+    append_negative_result,
+    build_studio_handoff_spec,
+    detect_formal_runtimes,
+    evaluate_benchmark_aggregation,
+    export_paper2skill,
+    heartbeat_session,
     ingest_paper_source,
+    list_compile_artifacts,
+    list_negative_results,
+    list_proof_receipts,
+    list_sessions,
+    load_compile_artifact,
     m2n2_example,
     no_code_example,
     pack_experiment_bundle,
+    propose_revision,
+    record_human_approval,
+    record_hypothesis,
+    register_session,
+    run_declarative_simulation,
+    run_pre_gpu_smoke_checks,
     simulate_m2n2,
+    submit_compile_analysis,
+    submit_compile_codegen,
+    submit_compile_plan,
     unpack_experiment_bundle,
+    upsert_decision,
+    verify_lean4_obligation,
+    verify_m2n2_exhaustive_3x3,
+    verify_non_m2n2,
+    verify_sympy_obligation,
+    verify_z3_obligation,
 )
+from ..research_map.schema_v2 import PROFILES
 
 EXAMPLES = {"m2n2": m2n2_example, "no-code": no_code_example}
 
@@ -25,6 +57,7 @@ def add_research_map_subparsers(commands):
     )
     for action in (
         "list-examples",
+        "list-projects",
         "init",
         "inspect",
         "branch",
@@ -35,11 +68,39 @@ def add_research_map_subparsers(commands):
         "ingest",
         "pack",
         "unpack",
+        "upgrade-v2",
+        "fidelity-get",
+        "fidelity-put",
+        "discrepancy-resolve",
+        "invalidate",
+        "skill-export",
+        "session-register",
+        "session-heartbeat",
+        "session-list",
+        "decision-upsert",
+        "simulate",
+        "oracle-verify",
+        "revision-propose",
+        "compile-plan",
+        "compile-analysis",
+        "compile-codegen",
+        "compile-get",
+        "approve-bundle",
+        "verify-run",
+        "smoke-check",
+        "hypothesis-add",
+        "negative-result-add",
+        "negative-result-list",
+        "eval-compare",
+        "studio-handoff",
+        "formal-status",
+        "formal-verify",
+        "proof-list",
     ):
         p = actions.add_parser(action)
         p.add_argument("--json", action="store_true")
         p.add_argument("--workspace", type=Path, default=Path.cwd())
-        if action == "list-examples":
+        if action in ("list-examples", "list-projects"):
             continue
         if action == "init":
             p.add_argument("example_id", choices=EXAMPLES)
@@ -51,8 +112,85 @@ def add_research_map_subparsers(commands):
             if action == "ingest":
                 p.add_argument("--repo", type=Path)
                 p.add_argument("--title")
+                p.add_argument("--text")
+            continue
+        if action == "session-register":
+            p.add_argument("--agent-name", required=True)
+            p.add_argument("--client-kind", default="cli")
+            p.add_argument("--project-id")
+            continue
+        if action == "session-heartbeat":
+            p.add_argument("session_id")
+            p.add_argument("--status", default="active")
+            p.add_argument("--action", dest="current_action")
+            continue
+        if action == "session-list":
+            p.add_argument("--stale-after", type=int, default=300)
+            continue
+        if action == "oracle-verify":
+            p.add_argument(
+                "--suite", choices=("m2n2_3x3", "non_m2n2", "all"), default="all"
+            )
+            continue
+        if action == "formal-status":
             continue
         p.add_argument("project_id")
+        if action in (
+            "compile-plan",
+            "compile-analysis",
+            "compile-codegen",
+            "smoke-check",
+            "hypothesis-add",
+            "negative-result-add",
+            "eval-compare",
+            "formal-verify",
+        ):
+            p.add_argument("--payload", required=True)
+        if action in ("compile-analysis", "compile-codegen", "approve-bundle", "verify-run"):
+            p.add_argument("--artifact-id", required=True)
+        if action == "compile-get":
+            p.add_argument("--artifact-id")
+        if action == "approve-bundle":
+            p.add_argument("--bundle-sha256", required=True)
+            p.add_argument("--actor", required=True)
+        if action == "studio-handoff":
+            p.add_argument("--branch", required=True)
+            p.add_argument("--target", choices=VALID_HANDOFF_TARGETS, default="local_ssh")
+            p.add_argument("--smoke-report", required=True)
+            p.add_argument("--merge-method")
+        if action == "formal-verify":
+            p.add_argument("--engine", required=True, choices=FORMAL_ENGINES)
+            p.add_argument("--opt-in", action="store_true")
+        if action == "skill-export":
+            p.add_argument("--out-dir", required=True, type=Path)
+        if action in ("revision-propose", "decision-upsert"):
+            p.add_argument("--payload", required=True)
+        if action == "revision-propose":
+            p.add_argument("--expected-revision", required=True, type=int)
+        if action == "simulate":
+            p.add_argument(
+                "--algorithm-id",
+                choices=ALGORITHM_REGISTRY,
+                default="m2n2.legacy_count.v1",
+            )
+            p.add_argument("--params", default="{}")
+        if action == "upgrade-v2":
+            p.add_argument("--profile", choices=PROFILES, default=PROFILES[0])
+        if action in ("fidelity-get", "fidelity-put", "discrepancy-resolve"):
+            p.add_argument("--claim-id", required=action != "fidelity-get")
+        if action == "fidelity-put":
+            p.add_argument("--payload", required=True)
+        if action == "discrepancy-resolve":
+            p.add_argument("--discrepancy-id", required=True)
+            p.add_argument(
+                "--resolution",
+                required=True,
+                choices=("paper_literal", "repo_canonical"),
+            )
+            p.add_argument("--rationale", default="")
+        if action == "invalidate":
+            p.add_argument("--level", required=True, choices=("source", "spec", "code"))
+            p.add_argument("--hash", required=True)
         if action == "pack":
             p.add_argument("--out", required=True, type=Path)
             p.add_argument("--branch", action="append")
@@ -216,14 +354,215 @@ def _execute(args):
                 for ex in [factory()]
             ]
         }
+    if action == "list-projects":
+        root = store.root / "research_map"
+        projects = []
+        if root.is_dir() and not root.is_symlink():
+            for path in sorted(root.glob("*.json")):
+                if path.is_symlink() or not path.is_file():
+                    continue
+                try:
+                    item = json.loads(path.read_text(encoding="utf-8"))
+                    rmap = item.get("map") if isinstance(item, dict) else None
+                    if not isinstance(rmap, dict) or item.get("id") != path.stem:
+                        continue
+                    findings = (
+                        rmap.get("findings")
+                        if isinstance(rmap.get("findings"), dict)
+                        else {}
+                    )
+                    projects.append(
+                        {
+                            "id": item["id"],
+                            "title": rmap.get("title") or item["id"],
+                            "executable": bool(rmap.get("executable")),
+                            "draft_status": rmap.get("draft_status"),
+                            "source_type": findings.get("source_type"),
+                            "revision": item.get("revision", 0),
+                        }
+                    )
+                except (OSError, ValueError, TypeError):
+                    continue
+        return {"projects": projects}
     if action == "init":
         example = EXAMPLES[args.example_id]()
         example.id = args.project_id if args.project_id is not None else args.example_id
         return store.create_project(example)
+    if action == "session-register":
+        return register_session(
+            args.workspace, args.agent_name, args.client_kind, args.project_id
+        )
+    if action == "session-heartbeat":
+        return heartbeat_session(
+            args.workspace, args.session_id, args.status, args.current_action
+        )
+    if action == "session-list":
+        return {"sessions": list_sessions(args.workspace, args.stale_after)}
+    if action == "oracle-verify":
+        report = {}
+        if args.suite in ("all", "m2n2_3x3"):
+            report["m2n2_3x3"] = verify_m2n2_exhaustive_3x3()
+        if args.suite in ("all", "non_m2n2"):
+            report["non_m2n2"] = verify_non_m2n2()
+        return report
+    if action == "formal-status":
+        return {"formal_runtimes": detect_formal_runtimes()}
     pid = args.project_id
+
+    def _load_json_arg(raw_value):
+        if not raw_value.lstrip().startswith("{"):
+            path = Path(raw_value)
+            if (
+                path.is_symlink()
+                or not path.is_file()
+                or ".secrets" in path.resolve().as_posix().lower().split("/")
+            ):
+                raise ValueError("Expected regular payload file")
+            raw_value = path.read_text(encoding="utf-8")
+        parsed = json.loads(raw_value)
+        if not isinstance(parsed, dict):
+            raise ValueError("Expected a JSON object")
+        return parsed
+
+    if action == "compile-plan":
+        return submit_compile_plan(args.workspace, pid, _load_json_arg(args.payload))
+    if action == "compile-analysis":
+        return submit_compile_analysis(args.workspace, pid, args.artifact_id, _load_json_arg(args.payload))
+    if action == "compile-codegen":
+        return submit_compile_codegen(args.workspace, pid, args.artifact_id, _load_json_arg(args.payload))
+    if action == "compile-get":
+        if args.artifact_id:
+            return load_compile_artifact(args.workspace, pid, args.artifact_id)
+        return {"artifacts": list_compile_artifacts(args.workspace, pid)}
+    if action == "approve-bundle":
+        return record_human_approval(args.workspace, pid, args.artifact_id, args.bundle_sha256, args.actor, via_mcp=False)
+    if action == "verify-run":
+        return SandboxedResearchRunner(args.workspace).execute_verified_artifact(pid, args.artifact_id)
+    if action == "smoke-check":
+        return run_pre_gpu_smoke_checks(_load_json_arg(args.payload))
+    if action == "hypothesis-add":
+        return record_hypothesis(args.workspace, pid, _load_json_arg(args.payload))
+    if action == "negative-result-add":
+        return append_negative_result(args.workspace, pid, _load_json_arg(args.payload))
+    if action == "negative-result-list":
+        return {"negative_results": list_negative_results(args.workspace, pid)}
+    if action == "eval-compare":
+        payload = _load_json_arg(args.payload)
+        return evaluate_benchmark_aggregation(
+            payload.get("rows_by_benchmark") or {},
+            payload.get("benchmark_sample_counts") or {},
+            metric_contract=payload.get("metric_contract") or {},
+            baseline_method=payload.get("baseline_method"),
+            candidate_method=payload.get("candidate_method"),
+        )
+    if action == "studio-handoff":
+        project = store.load_project(pid)
+        return build_studio_handoff_spec(
+            project,
+            args.branch,
+            target=args.target,
+            smoke_check_report=_load_json_arg(args.smoke_report),
+            merge_method=args.merge_method,
+        )
+    if action == "formal-verify":
+        payload = _load_json_arg(args.payload)
+        if args.engine == "sympy":
+            receipt, _ = verify_sympy_obligation(
+                args.workspace,
+                pid,
+                proof_id=str(payload.get("proof_id") or "proof-sympy"),
+                claim_id=str(payload.get("claim_id") or "claim-1"),
+                invariant_id=str(payload.get("invariant_id") or "inv-1"),
+                lhs_expr=str(payload.get("lhs_expr") or ""),
+                rhs_expr=str(payload.get("rhs_expr") or ""),
+                evidence_ids=list(payload.get("evidence_ids") or []),
+                opt_in=bool(args.opt_in),
+            )
+            return receipt
+        if args.engine == "z3":
+            receipt, _ = verify_z3_obligation(
+                args.workspace,
+                pid,
+                proof_id=str(payload.get("proof_id") or "proof-z3"),
+                claim_id=str(payload.get("claim_id") or "claim-1"),
+                invariant_id=str(payload.get("invariant_id") or "inv-1"),
+                assumptions_smt2=str(payload.get("assumptions_smt2") or ""),
+                claim_smt2=str(payload.get("claim_smt2") or ""),
+                evidence_ids=list(payload.get("evidence_ids") or []),
+                opt_in=bool(args.opt_in),
+            )
+            return receipt
+        receipt, _ = verify_lean4_obligation(
+            args.workspace,
+            pid,
+            proof_id=str(payload.get("proof_id") or "proof-lean4"),
+            claim_id=str(payload.get("claim_id") or "claim-1"),
+            invariant_id=str(payload.get("invariant_id") or "inv-1"),
+            theorem_name=str(payload.get("theorem_name") or ""),
+            lean_source=str(payload.get("lean_source") or ""),
+            lean_toolchain=str(payload.get("lean_toolchain") or ""),
+            lake_manifest_json=str(payload.get("lake_manifest_json") or ""),
+            expected_toolchain_sha256=str(payload.get("expected_toolchain_sha256") or ""),
+            expected_dependency_lock_sha256=str(payload.get("expected_dependency_lock_sha256") or ""),
+            expected_kernel_expr_sha256=str(payload.get("expected_kernel_expr_sha256") or ""),
+            evidence_ids=list(payload.get("evidence_ids") or []),
+            opt_in=bool(args.opt_in),
+        )
+        return receipt
+    if action == "proof-list":
+        return {"proofs": list_proof_receipts(args.workspace, pid)}
+    if action == "skill-export":
+        return export_paper2skill(args.workspace, pid, args.out_dir)
+    if action == "simulate":
+        project = store.load_project(pid)
+        if not project["map"]["executable"]:
+            raise ValueError("Paper has no executable simulation")
+        params = json.loads(args.params)
+        if not isinstance(params, dict):
+            raise ValueError("Expected a JSON object")
+        return run_declarative_simulation(SimulationSpec(args.algorithm_id), params)
+    if action == "upgrade-v2":
+        return store.upgrade_project_to_v2(pid, args.profile)
+    if action == "fidelity-get":
+        return store.get_fidelity(pid, args.claim_id)
+    if action in ("fidelity-put", "decision-upsert", "revision-propose"):
+        raw = args.payload
+        if not raw.lstrip().startswith("{"):
+            path = Path(raw)
+            if (
+                path.is_symlink()
+                or not path.is_file()
+                or ".secrets" in path.resolve().as_posix().lower().split("/")
+            ):
+                raise ValueError("Expected regular payload file")
+            raw = path.read_text(encoding="utf-8")
+        payload = json.loads(raw)
+        if action == "revision-propose":
+            return propose_revision(
+                args.workspace, pid, args.expected_revision, payload
+            )
+        if action == "decision-upsert":
+            try:
+                return upsert_decision(args.workspace, pid, payload)
+            except TypeError as exc:
+                raise ValueError("Invalid decision object") from exc
+        return store.put_fidelity(pid, args.claim_id, payload)
+    if action == "discrepancy-resolve":
+        return store.resolve_discrepancy(
+            pid, args.claim_id, args.discrepancy_id, args.resolution, args.rationale
+        )
+    if action == "invalidate":
+        return store.invalidate_claims(pid, args.level, args.hash)
     if action == "ingest":
+        source_arg = args.source
+        if getattr(args, "text", None):
+            source_arg = {
+                "url": args.source,
+                "title": args.title,
+                "text": args.text,
+            }
         draft = ingest_paper_source(
-            args.source, project_id=pid or "draft", repo_dir=args.repo, title=args.title
+            source_arg, project_id=pid or "draft", repo_dir=args.repo, title=args.title
         )
         return store.create_project(draft)
     if action == "pack":

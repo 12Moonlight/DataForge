@@ -1091,6 +1091,52 @@ pub(super) fn build_command_dispatch(
                         payload: Value::Object(obj),
                     }
                 }
+                "kaggle-config" => {
+                    let rest = &args[1..];
+                    let mut obj = Map::new();
+                    for (flag, key) in [
+                        ("--username", "username"),
+                        ("--spec", "default_spec"),
+                        ("--dataset-slug", "dataset_slug"),
+                        ("--kernel-slug", "kernel_slug"),
+                        ("--internet", "enable_internet"),
+                        ("--wall-clock", "max_wall_clock_seconds"),
+                        ("--poll-interval", "poll_interval_seconds"),
+                    ] {
+                        if let Some(v) = flag_value(rest, flag) {
+                            obj.insert(key.to_owned(), Value::String(v));
+                        }
+                    }
+                    if rest.iter().any(|a| a == "--default") {
+                        obj.insert("set_as_default_mode".to_owned(), Value::String("true".to_owned()));
+                    }
+                    DispatchPlan::Rpc {
+                        method: "studio.kaggle.configure".to_owned(),
+                        payload: Value::Object(obj),
+                    }
+                }
+                "kaggle-probe" => DispatchPlan::Rpc {
+                    method: "studio.kaggle.probe".to_owned(),
+                    payload: Value::Object(Map::new()),
+                },
+                "kaggle-poll" => {
+                    let run_id = args.get(1).ok_or_else(|| "missing <run_id>".to_owned())?;
+                    let mut obj = Map::new();
+                    obj.insert("run_id".to_owned(), Value::String(run_id.clone()));
+                    DispatchPlan::Rpc {
+                        method: "studio.kaggle.poll_run".to_owned(),
+                        payload: Value::Object(obj),
+                    }
+                }
+                "kaggle-reattach" => {
+                    let run_id = args.get(1).ok_or_else(|| "missing <run_id>".to_owned())?;
+                    let mut obj = Map::new();
+                    obj.insert("run_id".to_owned(), Value::String(run_id.clone()));
+                    DispatchPlan::Rpc {
+                        method: "studio.kaggle.reattach_run".to_owned(),
+                        payload: Value::Object(obj),
+                    }
+                }
                 _ => return Err(format!("unknown studio subcommand: {sub}")),
             }
         }

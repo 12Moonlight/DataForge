@@ -12,6 +12,10 @@ import type {
   BackendStatus,
   DatasetListResult,
   DatasetSummary,
+  DiagnosticsPreflightResult,
+  DiagnosticsMicTestResult,
+  StudioColabStatus,
+  PreflightEngineItem,
   DiagnosticDoctorResult,
   DiagnosticFindingView,
   DiagnosticReportResult,
@@ -601,17 +605,43 @@ export function DiagnosticsPage({ backend, workspace }: { backend: BackendStatus
   const [fixAcknowledged, setFixAcknowledged] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [openSetup, setOpenSetup] = useState<"cloud" | "ssh" | "hf" | null>(null);
+  const [preflight, setPreflight] = useState<DiagnosticsPreflightResult | null>(null);
+  const [mic, setMic] = useState<DiagnosticsMicTestResult | null>(null);
+  const [studio, setStudio] = useState<StudioColabStatus | null>(null);
+  const [hf, setHf] = useState(false);
+  const [engines, setEngines] = useState<Pick<PreflightEngineItem, "id" | "label" | "available">[]>([]);
+  const [pluginCount, setPluginCount] = useState<number | null>(null);
+  const [notice, setNotice] = useState("");
+  const [download, setDownload] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sshReachable, setSshReachable] = useState<boolean>();
+  const [kaggleReady, setKaggleReady] = useState<boolean>();
 
   const refreshAll = useCallback(async () => {
     if (!ready) return;
     setConfirmFix(false); setFixAcknowledged(false);
     setLoading(true);
+    setNotice("");
     try {
-      const [statusResult, doctorResult, pluginResult] = await Promise.all([
+      const [statusResult, doctorResult, pluginResult, check, cloud, auth, catalog] = await Promise.all([
         desktopIpc.diagnosticStatus(),
         desktopIpc.diagnosticDoctor(),
         desktopIpc.listPlugins().catch(() => null),
+        desktopIpc.diagnosticsPreflight().catch(() => null),
+        desktopIpc.studioColabStatus().catch(() => null),
+        desktopIpc.studioHfStatus(false).catch(() => null),
+        desktopIpc.researchAgentEngines().catch(() => null),
       ]);
+      setPreflight(check);
+      setMic(null);
+      setStudio(cloud);
+      setSshReachable(undefined);
+      setKaggleReady(undefined);
+      setHf(Boolean(auth?.authenticated));
+      setPluginCount(pluginResult?.plugins?.length ?? null);
+      const cli = catalog?.engines?.filter(item => item.kind !== "local_ai");
+      setEngines(cli?.length ? cli : check?.engines ?? []);
       setStatus(statusResult); setDoctor(doctorResult);
       setRecentCapabilityFailure(pluginResult?.recent_capability_failure ?? null);
       setRecentPluginFailure(pluginResult?.recent_plugin_failure ?? null);
@@ -619,22 +649,54 @@ export function DiagnosticsPage({ backend, workspace }: { backend: BackendStatus
     } catch (reason) { setError(safeError(reason, t)); }
     finally { setLoading(false); }
   }, [ready, t]);
-  const refreshStatus = useCallback(async () => {
-    if (!ready) return;
-    setLoading(true);
-    try {
-      const [nextStatus, pluginResult] = await Promise.all([
-        desktopIpc.diagnosticStatus(),
-        desktopIpc.listPlugins().catch(() => null),
-      ]);
-      setStatus(nextStatus);
-      setRecentCapabilityFailure(pluginResult?.recent_capability_failure ?? null);
-      setRecentPluginFailure(pluginResult?.recent_plugin_failure ?? null);
-      setError(null);
-    }
+  async function perform(action: () => Promise<string>) {
+    setBusy(true);
+    setError(null);
+    setNotice("");
+    setDownload("");
+    try { setNotice(await action()); }
     catch (reason) { setError(safeError(reason, t)); }
-    finally { setLoading(false); }
-  }, [ready, t]);
+    finally { setBusy(false); }
+  }
+
+  async function saveSetup(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const field = (name: string) => String(data.get(name) ?? "").trim();
+    const secret = openSetup === "ssh" ? String(data.get("secret") ?? "") : field("secret");
+    if (!secret.trim()) { setError(t("diagnostics.errorInput")); return; }
+    (form.elements.namedItem("secret") as HTMLInputElement | HTMLTextAreaElement).value = "";
+    await perform(async () => {
+      if (openSetup === "ssh") {
+        const hostname = field("host"), username = field("user"), remoteWorkDir = field("path");
+        if (!hostname || !username || !remoteWorkDir) return t("diagnostics.errorInput");
+        await desktopIpc.secretsSet("ssh_key:default", secret);
+        setStudio(await desktopIpc.studioSshConfigure({
+          hostId: "default", hostname, username, remoteWorkDir, port: Number(field("port")), setAsDefaultMode: false,
+        }));
+        setSshReachable(false);
+        const probe = await desktopIpc.studioSshProbe("default");
+        setSshReachable(probe.reachable);
+        return probe.reachable ? "SSH · Connected" : "SSH · Unreachable";
+      }
+      if (openSetup === "cloud") {
+        const username = field("user");
+        if (!username) return t("diagnostics.errorInput");
+        await desktopIpc.secretsSet("kaggle_credentials", secret);
+        setStudio(await desktopIpc.studioKaggleConfigure({ username, setAsDefaultMode: false }));
+        setKaggleReady(false);
+        const probe = await desktopIpc.studioKaggleProbe();
+        setKaggleReady(probe.ready);
+        return probe.ready ? "Kaggle · Ready" : "Kaggle · Unavailable";
+      }
+      await desktopIpc.studioHfAuth("set", secret);
+      const auth = await desktopIpc.studioHfStatus(true);
+      setHf(auth.authenticated && auth.verified);
+      return auth.verified ? "HF · Verified" : "HF · Not verified";
+    });
+  }
+
   useEffect(() => { void refreshAll(); }, [refreshAll]);
   useEffect(() => {
     if (!ready) return;
@@ -677,18 +739,144 @@ export function DiagnosticsPage({ backend, workspace }: { backend: BackendStatus
   </section>;
   const reports = doctor?.reports ?? [];
   const capabilities = capabilitySummaries(status, doctor, ready, t);
-  const needsAttention = capabilities.filter((item) => item.state === "Unavailable" || item.state === "Needs attention");
-  const readyCapabilities = capabilities.filter((item) => item.state === "Ready");
-  const unchecked = capabilities.filter((item) => item.state === "Checking" || item.state === "Not checked");
+  const micStatus = mic?.status ?? preflight?.mic_status ?? "unknown";
+  const micReady = micStatus === "authorized" && (mic?.input_available ?? preflight?.mic_input_available);
+  const services = [
+    { id: "cloud", label: "Cloud GPU", ok: studio?.connected || (kaggleReady ?? (studio?.kaggle?.configured && studio.kaggle.has_credentials)) },
+    { id: "ssh", label: "SSH Remote GPU", ok: sshReachable ?? (studio?.ssh?.configured && studio.ssh.has_key) },
+    { id: "hf", label: "HF Token", ok: hf },
+  ] as const;
+  const checks = [
+    { label: "Python Core", ok: preflight?.python_core_ok },
+    { label: "PTY/WebGL", ok: preflight?.pty_available },
+    { label: "OS Sandbox", ok: preflight?.sandbox_offline, detail: preflight?.sandbox_offline ? "offline" : undefined },
+    { label: "MCP", ok: preflight?.mcp_tools_count === 15, detail: preflight && preflight.mcp_tools_count + " tools" },
+    { label: "Micro/Voice STT", ok: micReady, detail: micStatus, microphone: true },
+  ];
+  const items = [...checks, ...services];
+  const count = items.filter(item => item.ok).length;
+  const percent = Math.round(100 * count / items.length);
+  const disabled = loading || busy;
+  const host = studio?.ssh_host?.host_id === "default" ? studio.ssh_host : undefined;
   return <section className="d5-page" aria-label={t("diagnostics.notReadyTitle")}>
     <div className="d5-panel">
-      <div className="d5-toolbar"><p>{t("diagnostics.localReadOnly")}</p><button type="button" className="secondary-action" onClick={() => void refreshStatus()} disabled={loading}>{t("diagnostics.refresh")}</button></div>
-      <section className="d5-system-summary" aria-label={t("diagnostics.systemStatus")} aria-live="polite">
-        <h2>{t("diagnostics.systemStatus")}</h2><p>{t("diagnostics.statusExplainer")}</p>
-        <div className="d5-capability-group"><h3>{t("diagnostics.needsAttentionPlural")}</h3>{needsAttention.length ? needsAttention.map((item) => <CapabilityCard key={item.name} capability={item} t={t} />) : <p className="d5-compact-state">{t("diagnostics.noAttention")}</p>}</div>
-        <div className="d5-capability-group"><h3>{t("diagnostics.ready")}</h3>{readyCapabilities.length ? readyCapabilities.map((item) => <CapabilityCard key={item.name} capability={item} t={t} />) : <p className="d5-compact-state">{t("diagnostics.noReady")}</p>}</div>
-        {unchecked.length > 0 && <div className="d5-capability-group"><h3>{t("diagnostics.notChecked")}</h3>{unchecked.map((item) => <CapabilityCard key={item.name} capability={item} t={t} />)}</div>}
+      <div className="d5-toolbar">
+        <h2>Setup · Thiết lập &amp; Kiểm tra môi trường</h2>
+        <button className="primary-action" disabled={disabled} onClick={() => void refreshAll()}>Run full Doctor</button>
+        <button className="secondary-action" disabled={disabled} onClick={() => void perform(async () => {
+          await navigator.clipboard.writeText(preflight?.redacted_report_json || JSON.stringify({
+            core_ok: status?.ok ?? null, optional_checks: reports.length, plugins: pluginCount,
+          }, null, 2));
+          return "Redacted report copied";
+        })}>Export redacted report</button>
+      </div>
+      <section className="d5-system-summary" aria-label={t("diagnostics.systemStatus")}>
+        <h3>[ TIẾN ĐỘ SẴN SÀNG TRƯỚC KHI DÙNG APP ]</h3>
+        <div className="d5-readiness-bar">
+          <div className="d5-readiness-head" aria-live="polite">
+            <span>{count} / {items.length} {t("diagnostics.ready")} · {percent}%</span>
+            {preflight?.system_ram_gb != null && <span>RAM · {preflight.system_ram_gb} GB</span>}
+          </div>
+          <div className="d5-readiness-track" role="progressbar" aria-label={t("diagnostics.ready")} aria-valuenow={percent}>
+            <div className="d5-readiness-fill" style={{ width: percent + "%" }} />
+          </div>
+        </div>
+        <div className="d5-cap-grid">
+          {[false, true].map(ok => <div className="d5-capability-group" key={String(ok)}>
+            <h3>{ok ? "SẴN SÀNG" : "CẦN CHÚ Ý"} ({ok ? count : items.length - count})</h3>
+            {services.filter(item => Boolean(item.ok) === ok).map(item =>
+              <article className="d5-capability-card" key={item.id}>
+                <strong>{item.label}</strong>
+                <button className="secondary-action" disabled={disabled} aria-expanded={openSetup === item.id}
+                  aria-label={(ok ? "Quản lý " : "Thiết lập ") + item.label}
+                  onClick={() => { setNotice(""); setOpenSetup(openSetup === item.id ? null : item.id); }}>
+                  {ok ? "Quản lý" : "Thiết lập"}
+                </button>
+              </article>)}
+            {checks.filter(item => Boolean(item.ok) === ok).map(item =>
+              <article className="d5-capability-card" key={item.label}>
+                <strong>{item.label}</strong> {item.detail ?? (item.ok == null ? "—" : ok ? "✓" : "×")}
+                {item.microphone && <>
+                  <button className="secondary-action" disabled={disabled} onClick={() => void perform(async () => {
+                    const result = await desktopIpc.diagnosticsMicTest();
+                    setMic(result);
+                    return result.message;
+                  })}>Test Micro</button>
+                </>}
+              </article>)}
+            {ok && <button className="secondary-action" disabled={disabled} onClick={() => void refreshAll()}>Kiểm tra lại</button>}
+          </div>)}
+          <div className="d5-capability-group">
+            <h3>TÙY CHỌN</h3>
+            <p>Plugins · {pluginCount ?? "—"}</p>
+            <div className="d5-actions"><button type="button" className="primary-action" onClick={() => void runDoctor()} disabled={disabled}>{loading ? t("diagnostics.checking") : t("diagnostics.checkOptional")}</button><p>{t("diagnostics.featureChecks")}</p></div>
+            {doctor && doctor.safeFixCandidateCount > 0 && <section className="d5-safe-fix">
+              <p>{doctor.safeFixCandidateCount <= doctor.safeFixLimit ? t("diagnostics.repairCandidates", { count: doctor.safeFixCandidateCount }) : t("diagnostics.tooManyCandidates", { count: doctor.safeFixLimit })}</p>
+              {doctor.safeFixAvailable && !confirmFix && <button type="button" className="secondary-action" onClick={() => setConfirmFix(true)} disabled={disabled}>{t("diagnostics.fixReview")}</button>}
+              {confirmFix && <div role="alertdialog" aria-label={t("diagnostics.confirmFix")}><p>{t("diagnostics.confirmFixText")}</p><label><input type="checkbox" checked={fixAcknowledged} onChange={(event) => setFixAcknowledged(event.target.checked)} /> {t("diagnostics.acknowledgeFix")}</label><button type="button" className="danger-button" onClick={() => void applySafeFix()} disabled={!fixAcknowledged || disabled}>{t("diagnostics.fixNow")}</button><button type="button" className="secondary-action" onClick={() => { setConfirmFix(false); setFixAcknowledged(false); }}>{t("diagnostics.cancel")}</button></div>}
+            </section>}
+            {fixResults && <p className="d5-success" role="status">{t("diagnostics.fixComplete", { count: fixResults.appliedCount })}</p>}
+          </div>
+        </div>
       </section>
+      {openSetup && <section className="d5-panel d5-setup-drawer" key={openSetup}>
+        <div className="d5-setup-head">
+          <h3>{services.find(item => item.id === openSetup)?.label}</h3>
+          <button className="secondary-action" onClick={() => setOpenSetup(null)}>Đóng</button>
+        </div>
+        {openSetup === "cloud" && <div className="d5-actions">
+          <button className="secondary-action" disabled={disabled} onClick={() => void perform(async () => {
+            if (studio?.connected) {
+              if (!window.confirm("Disconnect Colab?")) return "";
+              await desktopIpc.studioColabDisconnect(false);
+            } else if (!await desktopIpc.studioColabLogin(studio?.client_id ?? "", !studio?.client_id)) return "";
+            const next = await desktopIpc.studioColabStatus();
+            setStudio(next);
+            return next.connected ? "Colab · Connected" : "Colab · Disconnected";
+          })}>{studio?.connected ? "Disconnect Colab" : "Connect Colab"}</button>
+        </div>}
+        <form className="d5-setup-grid" autoComplete="off" onSubmit={saveSetup}>
+          {openSetup === "cloud" && <>
+            <label>Kaggle username<input required name="user" defaultValue={studio?.kaggle?.username} /></label>
+            <label>Kaggle credentials<input required name="secret" type="password" /></label>
+          </>}
+          {openSetup === "ssh" && <>
+            <label>Host<input required name="host" defaultValue={host?.hostname} /></label>
+            <label>Port<input required name="port" type="number" min="1" max="65535" defaultValue={host?.port ?? 22} /></label>
+            <label>User<input required name="user" defaultValue={host?.username} /></label>
+            <label>Remote path<input required name="path" defaultValue={host?.remote_work_dir} /></label>
+            <label>Private Key<textarea required name="secret" spellCheck={false} autoCapitalize="off" /></label>
+          </>}
+          {openSetup === "hf" && <label>HF Token<input required name="secret" type="password" /></label>}
+          <button className="primary-action" disabled={disabled} type="submit">
+            {openSetup === "cloud" ? "Configure Kaggle" : openSetup === "ssh" ? "Save & probe SSH" : "Verify HF Token"}
+          </button>
+        </form>
+      </section>}
+      {notice && <p className="d5-notice" aria-live="polite">{notice}</p>}
+      {download && <a href={download} target="_blank" rel="noopener noreferrer">Download Antigravity CLI</a>}
+      <section className="d5-cli-section">
+        <h3>[ AGENT CLI · CÀI NHANH ]</h3>
+        <div className="d5-cli-quick-row">
+          {engines.map(engine => <article key={engine.id} className="d5-cli-item">
+            <strong>{engine.id === "claude" ? "Claude Code" : engine.label}</strong>
+            <span className={engine.available ? "d5-capability-state ready" : "d5-capability-state pending"}>
+              {engine.available ? "Đã cài" : "Chưa cài"}
+            </span>
+            {!engine.available && <button className="secondary-action" disabled={disabled}
+              aria-label={"Cài nhanh " + engine.label} onClick={() => void perform(async () => {
+                const result = await desktopIpc.researchAgentInstall(crypto.randomUUID(), engine.id);
+                if (result.started) return "Đã bắt đầu cài đặt. Chọn Kiểm tra lại khi hoàn tất.";
+                if (engine.id === "agy" && result.open_url?.startsWith("https://")) setDownload(result.open_url);
+                return "Chưa cài đặt";
+              })}>Cài nhanh</button>}
+          </article>)}
+          {!engines.length && <p>{t("diagnostics.statusUnavailable")}</p>}
+        </div>
+      </section>
+      <div className="d5-capabilities">
+        {capabilities.map(item => <CapabilityCard key={item.name} capability={item} t={t} />)}
+      </div>
       {recentCapabilityFailure && <section className="d5-capability-install-failure" role="status">
         <strong>{t("diagnostics.recentCapabilityFailure")}</strong>
         <p>{t(recentCapabilityFailure.capability === "documents" ? "plugins.documents" : "plugins.asr")} — {t("plugins.installFailed", { code: recentCapabilityFailure.error_code || "DF910" })}</p>
@@ -701,18 +889,11 @@ export function DiagnosticsPage({ backend, workspace }: { backend: BackendStatus
         <strong>{t("diagnostics.recentPluginFailure")}</strong>
         <p><code>{recentPluginFailure.diagnostic_code}</code> · {recentPluginFailure.phase}</p>
       </section>}
-      <div className="d5-actions"><button type="button" className="primary-action" onClick={() => void runDoctor()} disabled={loading}>{loading ? t("diagnostics.checking") : t("diagnostics.checkOptional")}</button><p>{t("diagnostics.featureChecks")}</p></div>
       {error && <p className="d5-error" role="alert">{error}</p>}
       <details className="d5-technical-details"><summary>{t("diagnostics.technicalDetails")}</summary>
         {status && <Report report={status} t={t} />}
         {reports.map((report) => <Report key={report.command} report={report} t={t} />)}
         {doctor && <pre>{JSON.stringify(doctor.capabilities, null, 2)}</pre>}
-        {doctor && doctor.safeFixCandidateCount > 0 && <section className="d5-safe-fix">
-          <p>{doctor.safeFixCandidateCount <= doctor.safeFixLimit ? t("diagnostics.repairCandidates", { count: doctor.safeFixCandidateCount }) : t("diagnostics.tooManyCandidates", { count: doctor.safeFixLimit })}</p>
-          {doctor.safeFixAvailable && !confirmFix && <button type="button" className="secondary-action" onClick={() => setConfirmFix(true)} disabled={loading}>{t("diagnostics.fixReview")}</button>}
-          {confirmFix && <div role="alertdialog" aria-label={t("diagnostics.confirmFix")}><p>{t("diagnostics.confirmFixText")}</p><label><input type="checkbox" checked={fixAcknowledged} onChange={(event) => setFixAcknowledged(event.target.checked)} /> {t("diagnostics.acknowledgeFix")}</label><button type="button" className="danger-button" onClick={() => void applySafeFix()} disabled={!fixAcknowledged || loading}>{t("diagnostics.fixNow")}</button><button type="button" className="secondary-action" onClick={() => { setConfirmFix(false); setFixAcknowledged(false); }}>{t("diagnostics.cancel")}</button></div>}
-        </section>}
-        {fixResults && <p className="d5-success" role="status">{t("diagnostics.fixComplete", { count: fixResults.appliedCount })}</p>}
       </details>
     </div>
     <details className="d5-advanced"><summary>{t("diagnostics.advanced")}</summary>

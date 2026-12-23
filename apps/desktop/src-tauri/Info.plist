@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>DataForge uses the microphone for optional voice-to-text input in the Agent CLI terminal.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>DataForge uses speech recognition to transcribe your voice into text before sending it to your selected CLI agent.</string>
+</dict>
+</plist>

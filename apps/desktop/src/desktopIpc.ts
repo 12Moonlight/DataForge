@@ -2,12 +2,109 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { redactSensitiveText } from "./cliRedaction";
 
 export function subscribeStudioRefresh(refresh: () => void, listenNative: boolean) {
+  return subscribeRefresh(refresh, listenNative, "dataforge:studio-runs-changed");
+}
+
+export function subscribeResearchRefresh(refresh: () => void) {
+  const dispose = subscribeRefresh(refresh, true, "dataforge:research-changed");
+  const timer = window.setInterval(refresh, 5000);
+  return () => { window.clearInterval(timer); dispose(); };
+}
+
+export type Paper2ExecAgentEngine = {
+  vendor?: string;
+  install_supported?: boolean;
+  install_hint?: string;
+  docs_url?: string;
+  id: string;
+  label: string;
+  available: boolean;
+  executable_path?: string | null;
+  kind: "cli" | "local_ai";
+};
+
+export type Paper2ExecAgentEnginesResponse = {
+  engines: Paper2ExecAgentEngine[];
+  workspace_path: string;
+  cli_command: string;
+};
+
+export type Paper2ExecAgentChatTurn = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type Paper2ExecAgentRunRequest = {
+  run_id: string;
+  project_id?: string | null;
+  engine: string;
+  prompt: string;
+  history?: Paper2ExecAgentChatTurn[];
+};
+
+export type Paper2ExecAgentEvent = {
+  run_id: string;
+  project_id?: string | null;
+  kind: "started" | "log" | "delta" | "message" | "done" | "cancelled";
+  engine?: string;
+  phase?: string;
+  text?: string;
+  ok?: boolean;
+  exit_code?: number | null;
+  final_text?: string;
+  error?: string | null;
+};
+
+export type AgentModelOption = { id: string; label: string };
+export type PtyLaunchOptions = { model?: string; effort?: string; mode?: string };
+export type AgentVoiceEvent = {
+  kind: "listening" | "partial" | "final" | "stopped" | "cancelled" | "error";
+  text?: string;
+};
+
+export async function subscribeAgentVoiceEvents(handler: (event: AgentVoiceEvent) => void) {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<AgentVoiceEvent>("dataforge:agent-voice-event", event => handler(event.payload));
+}
+
+export type AgentPtyEvent =
+  | { session_id: string; kind: "data"; data_b64: string }
+  | { session_id: string; kind: "exit"; exit_code: number | null };
+
+export async function subscribeAgentPtyEvents(handler: (event: AgentPtyEvent) => void) {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<AgentPtyEvent>("dataforge:agent-pty-event", event => handler(event.payload));
+}
+
+export function subscribeResearchAgentEvents(
+  handler: (event: Paper2ExecAgentEvent) => void,
+) {
+  let active = true;
+  let unlisten: (() => void) | undefined;
+  void import("@tauri-apps/api/event")
+    .then(({ listen }) =>
+      listen<Paper2ExecAgentEvent>("dataforge:research-agent-event", (ev) => {
+        if (active && ev?.payload) handler(ev.payload);
+      }),
+    )
+    .then((dispose) => {
+      if (active) unlisten = dispose;
+      else dispose();
+    })
+    .catch(() => undefined);
+  return () => {
+    active = false;
+    unlisten?.();
+  };
+}
+
+function subscribeRefresh(refresh: () => void, listenNative: boolean, event: string) {
   let active = true;
   let unlisten: (() => void) | undefined;
   window.addEventListener("focus", refresh);
   if (listenNative) {
     void import("@tauri-apps/api/event")
-      .then(({ listen }) => listen("dataforge:studio-runs-changed", () => {
+      .then(({ listen }) => listen(event, () => {
         if (active) refresh();
       }))
       .then((dispose) => {
@@ -422,6 +519,34 @@ export type DiagnosticFindingView = {
   evidence: Record<string, string | number | boolean>;
 };
 
+export type PreflightEngineItem = {
+  id: string;
+  label: string;
+  available: boolean;
+  version_hint: string | null;
+  install_hint: string | null;
+};
+
+export type DiagnosticsPreflightResult = {
+  python_core_ok: boolean;
+  pty_available: boolean;
+  sandbox_offline: boolean;
+  mcp_tools_count: number;
+  mic_status: string;
+  mic_input_available: boolean;
+  system_ram_gb: number | null;
+  engines: PreflightEngineItem[];
+  workspace_configured: boolean;
+  redacted_report_json: string;
+};
+
+export type DiagnosticsMicTestResult = {
+  status: string;
+  input_available: boolean;
+  prompt_triggered: boolean;
+  message: string;
+};
+
 export type DiagnosticReportResult = {
   schemaVersion: "dataforge.diagnostics.v1";
   command: string;
@@ -499,7 +624,38 @@ export type PluginManagerResult = {
   recent_plugin_failure?: RecentPluginFailure | null;
 };
 
-export type StudioExecutionMode = "colab_api" | "notebook_fallback" | "local" | "local_mlx" | "ssh_remote";
+export type StudioExecutionMode = "colab_api" | "notebook_fallback" | "local" | "local_mlx" | "ssh_remote" | "kaggle_api";
+export type StudioKaggleAcceleratorSpec = "gpu_t4_x2" | "gpu_p100";
+export type StudioKaggleConfig = {
+  username: string;
+  default_spec: StudioKaggleAcceleratorSpec;
+  dataset_slug: string;
+  kernel_slug: string;
+  enable_internet: boolean;
+  max_wall_clock_seconds: number;
+  poll_interval_seconds: number;
+};
+export type StudioKaggleStatusSummary = StudioKaggleConfig & {
+  configured: boolean;
+  has_credentials: boolean;
+};
+export type StudioKaggleProbeResult = {
+  backend: "kaggle_api";
+  ready: boolean;
+  username: string;
+  has_credentials: boolean;
+  auth_type?: string;
+  specs: StudioColabSpec[];
+  warning?: string;
+  note?: string;
+};
+export type StudioKagglePollResult = {
+  run_id: string;
+  kernel_ref: string;
+  status: string;
+  failure_message: string;
+  polled_at: string;
+};
 export type StudioLocalDevicePreference = "auto" | "cuda" | "mps" | "cpu";
 export type StudioBakeMode = "none" | "orthogonalize" | "bias_shift";
 export type StudioStreamSurgeryMode = "orthogonalize" | "bias_shift" | "layer_scale";
@@ -963,6 +1119,7 @@ export type StudioColabStatus = {
   oauth_checklist?: StudioOauthCheckItem[];
   ssh_host?: StudioSshHostConfig;
   ssh?: StudioSshSummary;
+  kaggle?: StudioKaggleStatusSummary;
 };
 
 export type StudioColabExecCellResult = {
@@ -1597,11 +1754,17 @@ export type DroppedWeightsResult = {
   sourcePath: string;
 };
 
+export type ResearchSourceSelection = {
+  path: string;
+  displayName: string;
+  isDir: boolean;
+  suffix: string;
+};
 export type DroppedFileEventPayload = {
   displayName: string;
   suffix: string;
   sizeBytes: number;
-  kind: "source" | "pairs" | "weights" | "unsupported";
+  kind: "source" | "pairs" | "weights" | "research" | "directory" | "unsupported";
 };
 export type PluginInstallOperation = {
   install_id: string;
@@ -2129,7 +2292,18 @@ export interface BehaviorExportResult {
 }
 
 type CommandPayloads = {
+  research_accept_dropped: undefined;
+  research_pick_source: { mode: "file" | "folder" };
   research_map: { project: string; request: ResearchRequest };
+  research_agent_engines: undefined;
+  research_agent_install: { runId: string; engine: string };
+  research_agent_models: { engine: string };
+  research_agent_pty_start: PtyLaunchOptions & { sessionId: string, engine: string, cols: number, rows: number, projectId: string | null };
+  research_agent_pty_write: { sessionId: string, data: string };
+  research_agent_pty_resize: { sessionId: string, cols: number, rows: number };
+  research_agent_pty_kill: { sessionId: string };
+  research_agent_run: { request: Paper2ExecAgentRunRequest };
+  research_agent_cancel: { runId: string };
   behavior_list: { status?: "pending" | "approved" | "rejected"; split?: "train" | "holdout" } | undefined;
   behavior_capture: {
     task?: string;
@@ -2236,6 +2410,8 @@ type CommandPayloads = {
   export_pick_destination: undefined;
   export_prepare: { manifestArtifactId: string; manifestContentHash: string };
   export_run: { manifestArtifactId: string; manifestContentHash: string };
+  diagnostics_preflight: undefined;
+  diagnostics_mic_test: undefined;
   diagnostics_status: undefined;
   diagnostics_doctor: undefined;
   diagnostics_verify: { kind: "run" | "artifact"; identifier: string };
@@ -2473,6 +2649,19 @@ type CommandPayloads = {
     setAsDefaultMode?: boolean;
   };
   studio_ssh_probe: { hostId?: string };
+  studio_kaggle_configure: {
+    username?: string;
+    defaultSpec?: StudioKaggleAcceleratorSpec;
+    datasetSlug?: string;
+    kernelSlug?: string;
+    enableInternet?: boolean;
+    maxWallClockSeconds?: number;
+    pollIntervalSeconds?: number;
+    setAsDefaultMode?: boolean;
+  };
+  studio_kaggle_probe: undefined;
+  studio_kaggle_poll_run: { runId: string };
+  studio_kaggle_reattach_run: { runId: string };
   secrets_status: { slot?: string };
   secrets_set: { slot: string; value: string };
   secrets_delete: { slot: string };
@@ -2574,10 +2763,45 @@ function normalizeDatasetSummary(raw: DatasetSummary | Record<string, unknown>):
 }
 
 export const desktopIpc = {
+  researchAcceptDropped: () =>
+    call<"research_accept_dropped", ResearchSourceSelection | null>("research_accept_dropped", undefined),
+  researchPickSource: (mode: "file" | "folder") =>
+    call<"research_pick_source", ResearchSourceSelection | null>("research_pick_source", { mode }),
+  researchAgentEngines: () =>
+    call<"research_agent_engines", Paper2ExecAgentEnginesResponse>("research_agent_engines", undefined),
+  researchAgentInstall: (runId: string, engine: string) =>
+    call<"research_agent_install", { run_id: string; started: boolean; open_url?: string | null; message?: string | null }>(
+      "research_agent_install", { runId, engine }),
+  researchAgentModels: (engine: string) => call<"research_agent_models", AgentModelOption[]>("research_agent_models", { engine }),
+  // Preserve voice_unsupported so callers can select Web Speech.
+  researchAgentVoiceStart: (locale?: string) => invoke<void>("research_agent_voice_start", { locale }),
+  researchAgentVoiceStop: () => invoke<void>("research_agent_voice_stop"),
+  researchAgentVoiceCancel: () => invoke<void>("research_agent_voice_cancel"),
+  researchAgentPtyStart: (sessionId: string, engine: string, cols: number, rows: number, projectId: string | null, options?: PtyLaunchOptions) =>
+    call<"research_agent_pty_start", void>("research_agent_pty_start", { sessionId, engine, cols, rows, projectId, ...options }),
+  researchAgentPtyWrite: (sessionId: string, data: string) =>
+    call<"research_agent_pty_write", void>("research_agent_pty_write", { sessionId, data }),
+  researchAgentPtyResize: (sessionId: string, cols: number, rows: number) =>
+    call<"research_agent_pty_resize", void>("research_agent_pty_resize", { sessionId, cols, rows }),
+  researchAgentPtyKill: (sessionId: string) =>
+    call<"research_agent_pty_kill", void>("research_agent_pty_kill", { sessionId }),
+  researchAgentRun: (request: Paper2ExecAgentRunRequest) =>
+    call<"research_agent_run", { run_id: string; started: boolean }>("research_agent_run", { request }),
+  researchAgentCancel: (runId: string) =>
+    call<"research_agent_cancel", { run_id: string; cancelled: boolean }>("research_agent_cancel", { runId }),
   researchMap: <R extends ResearchRequest>(project: string, request: R) =>
-    call<"research_map", R extends { action: "run" } ? { run: ResearchRun; revision: number }
-      : R extends { action: "inspect" } ? ResearchProject | { missing: true } : ResearchProject>(
-      "research_map", { project, request }),
+    call<
+      "research_map",
+      R extends { action: "run" } ? { run: ResearchRun; revision: number }
+        : R extends { action: "inspect" } ? ResearchProject | { missing: true }
+          : R extends { action: "list" } ? { projects: ResearchProjectSummary[] }
+            : R extends { action: "sessions" } ? { sessions: ResearchSession[] }
+            : R extends { action: "session_heartbeat" } ? ResearchSession
+            : R extends { action: "fidelity_get" } ? { fidelity_refs?: ClaimFidelitySummary[]; record?: ClaimRecord; ref?: ClaimFidelitySummary }
+            : R extends { action: "simulate" } ? SimulationResult
+            : R extends { action: "revision_propose" | "skill_export" | "oracle_verify" | "discrepancy_resolve" | "upgrade_v2" } ? Record<string, unknown>
+            : ResearchProject
+    >("research_map", { project, request }),
   behaviorList: (payload?: CommandPayloads["behavior_list"]) =>
     call<"behavior_list", { ok: boolean; cases: BehaviorCaseRecord[]; count: number }>(
       "behavior_list",
@@ -2648,6 +2872,8 @@ export const desktopIpc = {
   selectExportDestination: () => call<"export_pick_destination", ExportDestination>("export_pick_destination", undefined),
   prepareExport: (manifestArtifactId: string, manifestContentHash: string) => call<"export_prepare", ExportPreparation>("export_prepare", { manifestArtifactId, manifestContentHash }),
   runExport: (manifestArtifactId: string, manifestContentHash: string) => call<"export_run", ExportResult>("export_run", { manifestArtifactId, manifestContentHash }),
+  diagnosticsPreflight: () => call<"diagnostics_preflight", DiagnosticsPreflightResult>("diagnostics_preflight", undefined),
+  diagnosticsMicTest: () => call<"diagnostics_mic_test", DiagnosticsMicTestResult>("diagnostics_mic_test", undefined),
   diagnosticStatus: () => call<"diagnostics_status", DiagnosticReportResult>("diagnostics_status", undefined),
   diagnosticDoctor: () => call<"diagnostics_doctor", DiagnosticDoctorResult>("diagnostics_doctor", undefined),
   diagnosticVerify: (kind: "run" | "artifact", identifier: string) => call<"diagnostics_verify", DiagnosticReportResult>("diagnostics_verify", { kind, identifier }),
@@ -2880,6 +3106,14 @@ export const desktopIpc = {
     call<"studio_ssh_configure", StudioColabStatus>("studio_ssh_configure", payload),
   studioSshProbe: (hostId?: string) =>
     call<"studio_ssh_probe", StudioSshProbeResult>("studio_ssh_probe", hostId ? { hostId } : {}),
+  studioKaggleConfigure: (payload: CommandPayloads["studio_kaggle_configure"]) =>
+    call<"studio_kaggle_configure", StudioColabStatus>("studio_kaggle_configure", payload),
+  studioKaggleProbe: () =>
+    call<"studio_kaggle_probe", StudioKaggleProbeResult>("studio_kaggle_probe", undefined),
+  studioKagglePollRun: (runId: string) =>
+    call<"studio_kaggle_poll_run", StudioKagglePollResult>("studio_kaggle_poll_run", { runId }),
+  studioKaggleReattachRun: (runId: string) =>
+    call<"studio_kaggle_reattach_run", Record<string, unknown>>("studio_kaggle_reattach_run", { runId }),
   secretsStatus: (slot?: string) =>
     call<"secrets_status", SecretsStatusResult>("secrets_status", slot ? { slot } : {}),
   secretsSet: (slot: string, value: string) =>
@@ -2942,11 +3176,91 @@ export type ResearchRun = {
     per_question: ResearchQuestion[];
   };
 };
+export type ResearchProjectSummary = {
+  id: string;
+  title: string;
+  executable: boolean;
+  draft_status?: string | null;
+  source_type?: string | null;
+  revision: number;
+};
+export type ResearchFindings = {
+  math_fidelity?: string;
+  pdf_extraction_status?: string;
+  extractor?: string;
+  extraction_hint?: string;
+  raw_source_sha256?: string;
+  extracted_text_sha256?: string;
+  source_type?: string;
+  has_code?: boolean;
+  missing_code?: boolean;
+  paper_code_discrepancy?: boolean;
+  unmatched_claims?: string[];
+  security_flags?: string[];
+  broken_links?: string[];
+  missing_citations?: boolean;
+  requires_agent_compile?: boolean;
+  social_content_hint?: string;
+};
+export type ResearchSession = {
+  session_id: string; agent_name?: string; status?: string; active?: boolean;
+  project_id?: string | null; last_heartbeat?: number; stale?: boolean;
+  current_action?: string | null; client_kind?: string; capabilities?: string[];
+};
+export type ResearchUiState = "UNVERIFIED" | "SPEC_LOCKED" | "VERIFIED" | "STALE_OR_FAILED";
+export type ClaimFidelitySummary = {
+  claim_id: string; ui_state: ResearchUiState; reason_code: string; sha256?: string;
+};
+export type SymbolBinding = {
+  symbol: string; file_path: string; function_name: string; function_ast_hash?: string;
+};
+export type ClaimRecord = {
+  claim_id: string; math_anchors?: unknown[]; symbol_bindings?: SymbolBinding[];
+  hyperparameters?: unknown; assumptions?: unknown; metric_contract?: unknown;
+  discrepancies?: { entries: Array<{
+    id: string; topic: string; paper_claim: string; repo_behavior: string; resolution: string;
+  }> };
+};
+export type SimulationValue = string | boolean | number;
+export type SimulationWidget = {
+  type: "slider" | "select" | "toggle" | "number" | "table" | "bar_chart" | "line_chart" | "symbol_table" | "prediction_card";
+  id?: string; key?: string; param?: string; label?: string; min?: number; max?: number; step?: number;
+  options?: string[]; default?: SimulationValue; value?: SimulationValue;
+  rows?: Record<string, SimulationValue>[]; data?: number[];
+};
+export type SimulationSpec = {
+  algorithm_id?: string;
+  origin: "paper_method" | "simplified_illustration" | "user_variant";
+  widgets: Array<SimulationWidget | SimulationWidget["type"] |
+    (Omit<SimulationWidget, "type"> & { widget?: SimulationWidget["type"]; kind?: SimulationWidget["type"] })>;
+  symbol_bindings?: SymbolBinding[];
+  symbol_code_map?: Record<string, string | Partial<SymbolBinding>>;
+  prediction_prompt?: string | null;
+};
+export type SimulationResult = {
+  simulation_spec?: SimulationSpec; outputs?: Record<string, unknown>;
+  tables?: Record<string, SimulationValue>[][];
+  chart_series?: { labels: string[]; values: number[] }[];
+  origin?: SimulationSpec["origin"]; symbol_code_map?: SimulationSpec["symbol_code_map"];
+  prediction?: { prompt: string; answer: string | null; matches: boolean | null };
+};
+export type ResearchRevision = { revision: number; target?: string; summary?: string };
 export type ResearchProject = {
+  revision_log?: { revision: number; payload: { target?: string; summary?: string; note?: string } }[];
+  simulation_spec?: SimulationSpec;
+  revision_history?: ResearchRevision[];
   id: string;
   revision: number;
   map: {
+    schema_version?: string;
+    profile?: string;
+    title?: string;
     executable: boolean;
+    draft_status?: string | null;
+    findings?: ResearchFindings;
+    fidelity_refs?: ClaimFidelitySummary[];
+    simulation_spec?: SimulationSpec;
+    revision_history?: ResearchRevision[];
     sources: { title: string; url: string; section: string; equation: string; code_ref: string; notes: string }[];
   };
   branches: Record<string, {
@@ -2954,8 +3268,31 @@ export type ResearchProject = {
   }>;
   runs: ResearchRun[];
 };
-type ResearchRequest =
+export type ResearchRequest =
+  | { action: "sessions" }
+  | { action: "session_heartbeat"; session_id: string; status?: string; current_action?: string }
+  | { action: "revision_propose"; expected_revision: number; payload: { target: string; note: string } }
+  | { action: "skill_export"; out_dir: string }
+  | { action: "simulate"; algorithm_id?: string; params?: Record<string, SimulationValue> }
+  | { action: "oracle_verify"; suite?: string }
+  | { action: "fidelity_get"; claim_id?: string }
+  | { action: "discrepancy_resolve"; claim_id: string; discrepancy_id: string; resolution: "paper_literal" | "repo_canonical"; rationale?: string }
+  | { action: "upgrade_v2"; profile?: string }
+  | { action: "compile_get"; artifact_id?: string }
+  | { action: "approve_bundle"; artifact_id: string; bundle_sha256: string; actor: string }
+  | { action: "verify_run"; artifact_id: string }
+  | { action: "smoke_check"; payload: Record<string, unknown> }
+  | { action: "hypothesis_add"; payload: Record<string, unknown> }
+  | { action: "negative_result_add"; payload: Record<string, unknown> }
+  | { action: "negative_result_list" }
+  | { action: "eval_compare"; payload: Record<string, unknown> }
+  | { action: "studio_handoff"; branch: string; target: "local_mps" | "local_ssh" | "colab" | "kaggle"; smoke_report: Record<string, unknown>; merge_method?: string }
+  | { action: "formal_status" }
+  | { action: "formal_verify"; engine: "sympy" | "z3" | "lean4"; opt_in: boolean; payload: Record<string, unknown> }
+  | { action: "proof_list" }
+  | { action: "list" }
   | { action: "inspect" }
   | { action: "init"; example: ResearchExample }
+  | { action: "ingest"; source: string; title?: string; text?: string }
   | { action: "branch"; parent: string; id: string; name: string; rule: ResearchRule; revision: number }
   | { action: "run"; branch: string; key: string; revision: number };

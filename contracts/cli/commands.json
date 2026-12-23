@@ -723,6 +723,17 @@
       "options": [],
       "subcommands": [
         {
+          "name": "approve-bundle",
+          "options": [
+            "--actor",
+            "--artifact-id",
+            "--bundle-sha256",
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "branch",
           "options": [
             "--branch-id",
@@ -744,10 +755,125 @@
           "subcommands": []
         },
         {
+          "name": "compile-analysis",
+          "options": [
+            "--artifact-id",
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "compile-codegen",
+          "options": [
+            "--artifact-id",
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "compile-get",
+          "options": [
+            "--artifact-id",
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "compile-plan",
+          "options": [
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "decision-upsert",
+          "options": [
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "discrepancy-resolve",
+          "options": [
+            "--claim-id",
+            "--discrepancy-id",
+            "--json",
+            "--rationale",
+            "--resolution",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "eval-compare",
+          "options": [
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "export-bundle",
           "options": [
             "--json",
             "--out-dir",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "fidelity-get",
+          "options": [
+            "--claim-id",
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "fidelity-put",
+          "options": [
+            "--claim-id",
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "formal-status",
+          "options": [
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "formal-verify",
+          "options": [
+            "--engine",
+            "--json",
+            "--opt-in",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "hypothesis-add",
+          "options": [
+            "--json",
+            "--payload",
             "--workspace"
           ],
           "subcommands": []
@@ -758,6 +884,7 @@
             "--json",
             "--project-id",
             "--repo",
+            "--text",
             "--title",
             "--workspace"
           ],
@@ -782,9 +909,53 @@
           "subcommands": []
         },
         {
+          "name": "invalidate",
+          "options": [
+            "--hash",
+            "--json",
+            "--level",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "list-examples",
           "options": [
             "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "list-projects",
+          "options": [
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "negative-result-add",
+          "options": [
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "negative-result-list",
+          "options": [
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "oracle-verify",
+          "options": [
+            "--json",
+            "--suite",
             "--workspace"
           ],
           "subcommands": []
@@ -811,6 +982,24 @@
           "subcommands": []
         },
         {
+          "name": "proof-list",
+          "options": [
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "revision-propose",
+          "options": [
+            "--expected-revision",
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "run",
           "options": [
             "--branch",
@@ -822,10 +1011,98 @@
           "subcommands": []
         },
         {
+          "name": "session-heartbeat",
+          "options": [
+            "--action",
+            "--json",
+            "--status",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "session-list",
+          "options": [
+            "--json",
+            "--stale-after",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "session-register",
+          "options": [
+            "--agent-name",
+            "--client-kind",
+            "--json",
+            "--project-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "simulate",
+          "options": [
+            "--algorithm-id",
+            "--json",
+            "--params",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "skill-export",
+          "options": [
+            "--json",
+            "--out-dir",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "smoke-check",
+          "options": [
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "studio-handoff",
+          "options": [
+            "--branch",
+            "--json",
+            "--merge-method",
+            "--smoke-report",
+            "--target",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "unpack",
           "options": [
             "--json",
             "--project-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "upgrade-v2",
+          "options": [
+            "--json",
+            "--profile",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "verify-run",
+          "options": [
+            "--artifact-id",
+            "--json",
             "--workspace"
           ],
           "subcommands": []

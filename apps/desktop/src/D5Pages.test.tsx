@@ -487,6 +487,96 @@ describe("D5 search, export, and diagnostics pages", () => {
     expect(invokeMock).not.toHaveBeenCalledWith("export_prepare", expect.anything());
   });
 
+  function renderHub() {
+    let connected = false;
+    invokeMock.mockImplementation(async (command: string, args) => {
+      switch (command) {
+        case "diagnostics_status": return statusReport;
+        case "diagnostics_doctor": return { reports: [], safeFixCandidateCount: 0 };
+        case "diagnostics_preflight": return {
+          python_core_ok: true, pty_available: true, sandbox_offline: true, mcp_tools_count: 15,
+          mic_status: "denied", mic_input_available: true, redacted_report_json: '{"mcp_tools_count":15}',
+          engines: [{ id: "codex", label: "Codex CLI", available: false }],
+        };
+        case "diagnostics_mic_test": return { status: "authorized", input_available: true, message: "Input detected" };
+        case "research_agent_install": return { started: true };
+        case "studio_colab_login": connected = true; return { connected };
+        case "studio_colab_disconnect": connected = false; return { disconnected: true };
+        case "studio_colab_status": return { connected };
+        case "studio_ssh_configure": return { ssh: { configured: true, has_key: true } };
+        case "studio_ssh_probe": return { reachable: true };
+        case "studio_kaggle_configure": return { kaggle: { configured: true, has_credentials: true } };
+        case "studio_kaggle_probe": return { ready: true };
+        case "studio_hf_status": return { authenticated: args.verify, verified: args.verify };
+        case "studio_hf_auth":
+        case "secrets_set": return { present: true };
+        default: throw new Error("Unavailable");
+      }
+    });
+    render(<DiagnosticsPage backend={{ state: "connected", diagnostic: null }} workspace={{ state: "valid" }} />);
+  }
+
+  it("exports only the preflight summary, tests microphone and starts a CLI install", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    try {
+      renderHub();
+      expect(await screen.findByText("Codex CLI")).toBeVisible();
+      expect(screen.getByRole("heading", { name: "Setup · Thiết lập & Kiểm tra môi trường" })).toBeVisible();
+      expect(invokeMock).toHaveBeenCalledWith("diagnostics_preflight", undefined);
+      expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+      fireEvent.click(screen.getByText("Export redacted report"));
+      await screen.findByText("Redacted report copied");
+      expect(writeText).toHaveBeenCalledWith('{"mcp_tools_count":15}');
+      fireEvent.click(screen.getByText("Test Micro"));
+      await screen.findByText("Input detected");
+      expect(invokeMock).toHaveBeenCalledWith("diagnostics_mic_test", undefined);
+      expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "63");
+      fireEvent.click(screen.getByText("Cài nhanh"));
+      await screen.findByText(/Đã bắt đầu cài đặt/);
+      expect(invokeMock).toHaveBeenCalledWith("research_agent_install", { runId: expect.any(String), engine: "codex" });
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("uses one drawer and keeps SSH, Kaggle and HF credentials out of local storage", async () => {
+    const writes = vi.spyOn(window.localStorage, "setItem");
+    const value = crypto.randomUUID();
+    const fill = (name: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    renderHub();
+    await screen.findByText("Codex CLI");
+    expect(screen.queryByLabelText("Host")).toBeNull();
+    click("Thiết lập Cloud GPU");
+    click("Connect Colab");
+    await screen.findByText("Colab · Connected");
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    click("Disconnect Colab");
+    await screen.findByText("Colab · Disconnected");
+    fill("Kaggle username");
+    fill("Kaggle credentials");
+    click("Configure Kaggle");
+    await screen.findByText("Kaggle · Ready");
+    expect(invokeMock).toHaveBeenCalledWith("secrets_set", { slot: "kaggle_credentials", value });
+    click("Thiết lập SSH Remote GPU");
+    expect(screen.queryByLabelText("Kaggle username")).toBeNull();
+    ["Host", "User", "Remote path", "Private Key"].forEach(fill);
+    click("Save & probe SSH");
+    await screen.findByText("SSH · Connected");
+    expect(invokeMock).toHaveBeenCalledWith("secrets_set", { slot: "ssh_key:default", value });
+    expect(invokeMock).toHaveBeenCalledWith("studio_ssh_configure", {
+      hostId: "default", hostname: value, username: value, remoteWorkDir: value, port: 22, setAsDefaultMode: false,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("studio_ssh_probe", { hostId: "default" });
+    click("Thiết lập HF Token");
+    expect(screen.queryByLabelText("Private Key")).toBeNull();
+    fill("HF Token");
+    click("Verify HF Token");
+    await screen.findByText("HF · Verified");
+    expect(invokeMock).toHaveBeenCalledWith("studio_hf_auth", { action: "set", token: value });
+    expect(invokeMock).toHaveBeenCalledWith("studio_hf_status", { verify: true });
+    expect(writes).not.toHaveBeenCalled();
+  });
+
   it("summarizes core and optional capabilities while keeping raw diagnostics in details", async () => {
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "diagnostics_status") return statusReport;

@@ -131,6 +131,7 @@ describe("Forge Impact", () => {
     evalLab.unmount();
 
     await open();
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
     change("Candidate checkpoint", adapter.artifact_id);
     expect(screen.getByLabelText("Candidate checkpoint")).toHaveValue(adapter.artifact_id);
     expect(invokeMock.mock.calls.filter(([command]) => command === "impact_list_artifacts")).toHaveLength(1);

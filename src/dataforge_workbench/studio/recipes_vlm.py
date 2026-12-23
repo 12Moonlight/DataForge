@@ -621,7 +621,7 @@ class TrlVlmSftRecipe:
         return (
             task == "vlm_sft"
             and model_family in _SUPPORTED_VLM_FAMILIES
-            and execution_mode in {"local", "ssh_remote", "colab_api", "notebook_fallback"}
+            and execution_mode in {"local", "ssh_remote", "colab_api", "notebook_fallback", "kaggle_api"}
         )
 
     def compile(

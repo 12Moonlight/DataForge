@@ -57,6 +57,74 @@ def _positive_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
+KAGGLE_T4_X2_USABLE_VRAM_GB = 14.5
+KAGGLE_P100_USABLE_VRAM_GB = 15.0
+KAGGLE_WORKING_CAP_GB = 18.0
+
+
+def estimate_kaggle_working_gb(
+    *,
+    base_model: str,
+    lora_r: int = 16,
+    optim: str = "paged_adamw_8bit",
+    save_total_limit: int = 1,
+    load_best_model_at_end: bool = False,
+    export_format: str | None = None,
+    resume_mode: str = "adapter_weights_warm_start",
+    known_model_params_b: float | None = None,
+) -> dict[str, Any]:
+    """Estimate peak `/kaggle/working` disk usage against the safe 18 GiB ceiling."""
+    params_b = known_model_params_b if (
+        isinstance(known_model_params_b, (int, float))
+        and not isinstance(known_model_params_b, bool)
+        and known_model_params_b > 0
+    ) else _model_params_b(base_model, "text_causal")
+    if params_b is None:
+        return {
+            "estimated_peak_gb": None,
+            "limit_gb": KAGGLE_WORKING_CAP_GB,
+            "status": "unknown",
+            "warnings": ["Model parameter count unknown; verify /kaggle/working stays under 20 GB."],
+        }
+    adapter_gb = max(0.05, 0.08 * params_b * (max(1, lora_r) / 16))
+    if resume_mode == "full_trainer_state":
+        opt_bytes = 2.0 if "8bit" in optim else 12.0
+        trainable_params = params_b * 1e9 * min(0.04, 0.008 * (max(1, lora_r) / 16))
+        optim_gb = (trainable_params * opt_bytes) / (1024**3)
+    else:
+        optim_gb = 0.0
+    ckpt_gb = adapter_gb + optim_gb + 0.05
+    slots = max(1, int(save_total_limit)) + (2 if load_best_model_at_end else 1)
+    export_gb = 0.0
+    if export_format in {"hf_merged", "gguf_f16"}:
+        export_gb = params_b * 2.0
+    elif export_format in {"gguf_q8_0"}:
+        export_gb = params_b * 1.1
+    elif export_format in {"gguf_q4_k_m"}:
+        export_gb = params_b * 0.65
+    peak_gb = math.ceil((slots * ckpt_gb + export_gb + adapter_gb + 0.5) * 100) / 100
+    warnings: list[str] = []
+    if peak_gb > KAGGLE_WORKING_CAP_GB:
+        status = "exceeds"
+        warnings.append(
+            f"Estimated peak /kaggle/working usage ({peak_gb:.2f} GiB) exceeds safe ceiling "
+            f"({KAGGLE_WORKING_CAP_GB:.1f} GiB under Kaggle's 20 GB output cap)."
+        )
+    elif peak_gb > KAGGLE_WORKING_CAP_GB * 0.75:
+        status = "tight"
+        warnings.append("Estimated /kaggle/working usage is close to Kaggle's 20 GB output cap.")
+    else:
+        status = "fits"
+    return {
+        "estimated_peak_gb": peak_gb,
+        "limit_gb": KAGGLE_WORKING_CAP_GB,
+        "checkpoint_gb": round(ckpt_gb, 3),
+        "export_gb": round(export_gb, 3),
+        "status": status,
+        "warnings": warnings,
+    }
+
+
 def estimate_training_vram(
     *,
     base_model: str,

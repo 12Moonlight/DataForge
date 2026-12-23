@@ -139,7 +139,7 @@ def check_split_contamination(samples, *, train_sample_digests=None, dev_sample_
         reasons.append(f"{dev_overlap} sample(s) overlap with dev IDs")
     if reasons:
         return "CONTAMINATED", reasons
-    if train_sample_digests is None and dev_sample_ids is None:
+    if not train and not dev:
         return "CONTAMINATION_UNKNOWN", ["No training digests or dev IDs supplied"]
     if train and missing_digests:
         return "CONTAMINATION_UNKNOWN", [f"{missing_digests} sample(s) lack a digest for the training check"]

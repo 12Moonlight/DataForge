@@ -655,12 +655,12 @@ export function HfModelBrowser({
     .slice(0, 6);
 
   return (
-    <section className="hf-detail-pane" aria-label={labels.inspect}>
+    <section className="hf-detail-pane hf-tui-detail" aria-label={labels.inspect}>
       <header className="hf-hero">
         <div className="hf-hero-main">
           <ModelAvatar repoId={repoId} family={item.model_family_hint} avatarDataUrl={item.avatar_data_url} size="lg" />
           <div className="hf-hero-title">
-            <h3>{hfPreview(shortTitle)}</h3>
+            <h3 className="hf-tui-legend">{hfPreview(shortTitle)}</h3>
             <code className="hf-repo-id">{hfPreview(repoId)}</code>
           </div>
         </div>

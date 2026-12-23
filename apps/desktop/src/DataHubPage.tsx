@@ -158,6 +158,7 @@ export function DataHubPage({
   const runningJobCount = jobs.filter(
     (job) => job.state === "RUNNING" || job.state === "QUEUED",
   ).length;
+  const vi = language === "vi";
   const workspaceReady = workspace.state === "valid";
 
   const statusLabels: Record<string, TranslationKey> = {
@@ -213,200 +214,63 @@ export function DataHubPage({
           />
         </Suspense>
       ) : (
-        <section className="import-hub-surface" aria-label={t("data.tabImport")}>
-          {workspace.state === "missing" && (
-            <div className="import-missing-bar">
-              <span>{t("import.folderMissing")}</span>
-              <button
-                className="primary-action"
-                type="button"
-                onClick={onInitializeWorkspace}
-                disabled={busy}
-              >
-                {t("import.createInFolder")}
-              </button>
+        <section className="import-hub-surface data-tui-grid" aria-label={t("data.tabImport")}
+          style={{ display: "grid", maxWidth: "none", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 420px), 1fr))", alignItems: "start" }}>
+          <div className="studio-stack data-tui-main" style={{ minWidth: 0 }}>
+            <h2 className="data-tui-legend">[ {vi ? "KHU NẠP DỮ LIỆU ĐA ĐỊNH DẠNG" : "MULTI-FORMAT IMPORT"} ]</h2>
+            <div className="data-format-chips">
+              {["TXT", "MD", "PDF", "DOCX", "PPTX", "SRT", "VTT", "JSONL", "CSV", "TSV"].map(ext =>
+                <code className="d5-badge" key={ext}>{ext}</code>)}
             </div>
-          )}
-
-          <button
-            type="button"
-            className={`import-open-dropzone${isDraggingFile ? " is-drag-over" : ""}${selectedFile ? " has-file" : ""}`}
-            data-testid="import-open-dropzone"
-            disabled={busy}
-            onClick={workspaceReady ? onChooseSource : onChooseWorkspace}
-          >
-            <strong>{selectedFile ? selectedFile.displayName : t("import.openDropTitle")}</strong>
-            <span>
-              {selectedFile
-                ? `${formatBytes(selectedFile.sizeBytes)} · ${selectedFile.suffix}`
-                : workspaceReady
-                  ? t("import.openDropSub")
-                  : t("data.openWorkspaceTooltip")}
-            </span>
-          </button>
-
-          {workspaceReady && selectedFile && (
-            <div className="import-selected-actions">
-              {profiles.length === 0 ? (
-                <p className="muted-copy">{t("import.noOptions")}</p>
-              ) : (
-                <div className="profile-options">
-                  {profiles.map((profile) => (
-                    <label
-                      className={`profile-option${profile.available ? "" : " unavailable"}`}
-                      key={profile.id}
-                    >
-                      <input
-                        type="radio"
-                        name="profile"
-                        value={profile.id}
-                        checked={selectedProfile === profile.id}
-                        disabled={!profile.available || busy}
-                        onChange={() => onSelectProfile(profile.id)}
-                      />
-                      <span>
-                        <strong>{profileLabel(profile.id, t)}</strong>
-                        <small>
-                          {profile.available
-                            ? t("import.ready")
-                            : profile.reason === "optional_runtime_unavailable"
-                              ? t("import.optionalNotInstalled")
-                              : t("import.notConfigured")}
-                        </small>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              )}
-              <div className="d5-actions">
+            {workspace.state === "missing" && (
+              <div className="import-missing-bar">
+                <span>{t("import.folderMissing")}</span>
                 <button
                   className="primary-action"
                   type="button"
-                  onClick={onImportAndStart}
-                  disabled={busy || !selectedProfile}
+                  onClick={onInitializeWorkspace}
+                  disabled={busy}
                 >
-                  {busy ? t("import.sending") : t("import.start")}
+                  {t("import.createInFolder")}
                 </button>
               </div>
-              {sourceResult && (
-                <div className="source-result" role="status">
-                  <strong>{t("import.sourcePrepared")}</strong>
-                  <span>
-                    {sourceResult.reused
-                      ? t("import.verifiedReused")
-                      : t("import.addedToWorkspace")}
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
+            )}
 
-          <div className="import-sft-wrap">
-            <div
-              role="button"
-              tabIndex={0}
-              aria-disabled={busy || undefined}
-              data-testid="sft-quick-dropzone"
-              className={`import-sft-bar${isDraggingFile ? " is-drag-over" : ""}${busy ? " is-disabled" : ""}`}
-              onClick={() => {
-                if (busy) return;
-                if (workspaceReady) onImportSftPairs();
-                else onChooseWorkspace();
-              }}
-              onKeyDown={(event) => {
-                if (busy) return;
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  if (workspaceReady) onImportSftPairs();
-                  else onChooseWorkspace();
-                }
-              }}
+            <button
+              type="button"
+              className={`import-open-dropzone${isDraggingFile ? " is-drag-over" : ""}${selectedFile ? " has-file" : ""}`}
+              data-testid="import-open-dropzone"
+              disabled={busy}
+              onClick={workspaceReady ? onChooseSource : onChooseWorkspace}
             >
-              <span className="import-sft-label">{t("import.sftCompactLabel")}</span>
-              <small className="import-sft-exts">.jsonl, .csv, .tsv</small>
-              <span className="import-popover-anchor" onClick={stopBubble} onKeyDown={stopBubble}>
-                <InfoPopover label={t("studio.infoPopoverLabel")} text={t("import.sftBody")} />
-              </span>
-            </div>
-          </div>
-
-          {workspaceReady && sftImportResult && (
-            <div className="source-result" role="status">
-              <strong>{t("import.sftReady")}: {sftImportResult.display_name}</strong>
+              <strong>{selectedFile ? selectedFile.displayName : t("import.openDropTitle")}</strong>
               <span>
-                {t("import.sftSummary", {
-                  accepted: sftImportResult.accepted_count,
-                  format: sftImportResult.source_format.toUpperCase(),
-                })}
+                {selectedFile
+                  ? `${formatBytes(selectedFile.sizeBytes)} · ${selectedFile.suffix}`
+                  : workspaceReady
+                    ? t("import.openDropSub")
+                    : t("data.openWorkspaceTooltip")}
               </span>
-              {(sftImportResult.qa_warnings?.length ?? 0) > 0 && (
-                <div className="sft-qa-warnings">
-                  <strong>{t("import.sftQaTitle")}</strong>
-                  <ul>
-                    {sftImportResult.qa_warnings!.map((warn) => (
-                      <li key={warn.code} className={warn.severity === "warning" ? "qa-warn" : "qa-info"}>
-                        <code>{warn.code}</code>: {warn.message}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <div className="welcome-actions-row">
-                <a
-                  className="primary-action"
-                  href={`#/studio?dataset=${encodeURIComponent(sftImportResult.manifest_artifact_id)}`}
-                >
-                  {t("import.sftGoToStudio")}
-                </a>
-              </div>
-            </div>
-          )}
+            </button>
 
-          <div className="import-url-compact" data-testid="url-import-compact">
-            <span className="import-other-label">{t("import.otherOptions")}</span>
-            <div className="import-url-row">
-              <label className="import-url-inline-label" htmlFor="source-url">
-                {t("import.urlInlineLabel")}
-              </label>
-              <input
-                id="source-url"
-                type="url"
-                autoComplete="url"
-                placeholder="https://example.com/file.txt"
-                value={urlDraft}
-                onChange={(event) => onUrlChange(event.currentTarget.value)}
-                disabled={busy || !workspaceReady}
-              />
-              <button
-                className="secondary-action"
-                type="button"
-                onClick={onInspectUrl}
-                disabled={busy || !workspaceReady || !urlDraft.trim()}
-              >
-                {busy ? t("import.checkingUrl") : t("import.analyzeUrl")}
-              </button>
-              <InfoPopover label={t("studio.infoPopoverLabel")} text={t("import.urlHelp")} />
-            </div>
-            {workspaceReady && urlInspection && (
-              <div className="url-inspection" role="status">
-                <strong>{t("import.urlReady", { kind: urlClassLabel(urlInspection.urlClass, t) })}</strong>
-                <code>{urlInspection.canonicalUrl}</code>
-                {urlProfiles.length === 0 ? (
-                  <p>{t("import.noOptions")}</p>
+            {workspaceReady && selectedFile && (
+              <div className="import-selected-actions">
+                {profiles.length === 0 ? (
+                  <p className="muted-copy">{t("import.noOptions")}</p>
                 ) : (
                   <div className="profile-options">
-                    {urlProfiles.map((profile) => (
+                    {profiles.map((profile) => (
                       <label
                         className={`profile-option${profile.available ? "" : " unavailable"}`}
                         key={profile.id}
                       >
                         <input
                           type="radio"
-                          name="url-profile"
+                          name="profile"
                           value={profile.id}
-                          checked={selectedUrlProfile === profile.id}
+                          checked={selectedProfile === profile.id}
                           disabled={!profile.available || busy}
-                          onChange={() => onSelectUrlProfile(profile.id)}
+                          onChange={() => onSelectProfile(profile.id)}
                         />
                         <span>
                           <strong>{profileLabel(profile.id, t)}</strong>
@@ -422,142 +286,311 @@ export function DataHubPage({
                     ))}
                   </div>
                 )}
-                {urlProfiles.some((profile) => profile.available) && (
+                <div className="d5-actions">
                   <button
                     className="primary-action"
                     type="button"
-                    onClick={onImportUrlAndStart}
-                    disabled={busy || !selectedUrlProfile}
+                    onClick={onImportAndStart}
+                    disabled={busy || !selectedProfile}
                   >
-                    {busy ? t("import.sending") : t("import.importUrl")}
+                    {busy ? t("import.sending") : t("import.start")}
                   </button>
+                </div>
+                {sourceResult && (
+                  <div className="source-result" role="status">
+                    <strong>{t("import.sourcePrepared")}</strong>
+                    <span>
+                      {sourceResult.reused
+                        ? t("import.verifiedReused")
+                        : t("import.addedToWorkspace")}
+                    </span>
+                  </div>
                 )}
               </div>
             )}
-          </div>
 
-          <section className="import-jobs-panel" data-testid="import-jobs-progress" aria-labelledby="import-progress-title">
-            <div className="import-jobs-header">
-              <h2 id="import-progress-title">{t("import.progressTitle")}</h2>
-              <button
-                type="button"
-                className="resource-reprobe-btn"
-                title={t("jobs.refresh")}
-                aria-label={t("jobs.refresh")}
-                disabled={busy || !workspaceReady}
-                onClick={onRefreshJobs}
+            <div className="import-sft-wrap">
+              <div
+                role="button"
+                tabIndex={0}
+                aria-disabled={busy || undefined}
+                data-testid="sft-quick-dropzone"
+                className={`import-sft-bar${isDraggingFile ? " is-drag-over" : ""}${busy ? " is-disabled" : ""}`}
+                onClick={() => {
+                  if (busy) return;
+                  if (workspaceReady) onImportSftPairs();
+                  else onChooseWorkspace();
+                }}
+                onKeyDown={(event) => {
+                  if (busy) return;
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    if (workspaceReady) onImportSftPairs();
+                    else onChooseWorkspace();
+                  }
+                }}
               >
-                ↻
-              </button>
+                <span className="import-sft-label">{t("import.sftCompactLabel")}</span>
+                <small className="import-sft-exts">.jsonl, .csv, .tsv</small>
+                <span className="import-popover-anchor" onClick={stopBubble} onKeyDown={stopBubble}>
+                  <InfoPopover label={t("studio.infoPopoverLabel")} text={t("import.sftBody")} />
+                </span>
+              </div>
             </div>
-            {!workspaceReady ? (
-              <p className="muted-copy">{t("data.openWorkspaceTooltip")}</p>
-            ) : jobs.length === 0 ? (
-              <p className="muted-copy">{t("jobs.none")}</p>
-            ) : (
-              <div className="job-progress-list">
-                {jobs.map((job) => {
-                  const prog = computeJobProgress(job);
-                  const isComplete = prog.tone === "complete";
-                  return (
-                    <article className="job-progress-card" key={job.jobId}>
-                      <div className="job-progress-meta">
-                        <span className={`job-state state-${job.state.toLowerCase()}`}>
-                          {t(statusLabels[job.state] ?? "jobs.statusUnavailable")}
-                        </span>
-                        <span className="job-progress-steps">
-                          {t(job.expectedTaskCount === 1 ? "jobs.oneStep" : "jobs.manySteps", {
-                            count: job.expectedTaskCount,
-                          })}
-                        </span>
-                        <span className="job-progress-time">
-                          {job.updatedAt
-                            ? new Date(job.updatedAt).toLocaleString(language === "vi" ? "vi-VN" : "en-US")
-                            : ""}
-                        </span>
-                      </div>
-                      <div className="job-progress-row">
-                        <div
-                          className="job-progress-track"
-                          role="progressbar"
-                          aria-valuenow={prog.percent}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                        >
-                          <div
-                            className={`job-progress-fill is-${prog.tone}`}
-                            style={{ width: `${prog.percent}%` }}
-                          />
-                        </div>
-                        {job.canCancel && (
-                          <button
-                            type="button"
-                            className="job-progress-cancel"
-                            aria-label={t("jobs.cancel")}
-                            title={t("jobs.cancel")}
-                            disabled={busy}
-                            onClick={() => onChangeJob(job.jobId, "cancel")}
-                          >
-                            ×
-                          </button>
-                        )}
-                      </div>
-                      {(job.canResume || job.canRetry || isComplete) && (
-                        <div className="job-actions">
-                          {job.canResume && (
-                            <button
-                              type="button"
-                              className="text-action"
-                              disabled={busy}
-                              onClick={() => onChangeJob(job.jobId, "resume")}
-                            >
-                              {t("jobs.resume")}
-                            </button>
-                          )}
-                          {job.canRetry && (
-                            <button
-                              type="button"
-                              className="text-action"
-                              disabled={busy}
-                              onClick={() => onChangeJob(job.jobId, "retry")}
-                            >
-                              {t("jobs.retry")}
-                            </button>
-                          )}
-                          {isComplete && (
-                            <>
-                              <button
-                                type="button"
-                                className="secondary-action"
-                                onClick={() => onSelectTab("datasets")}
-                              >
-                                {t("data.tabDatasets")}
-                              </button>
-                              <a className="primary-action" href="#/studio">
-                                {t("jobs.openStudio")}
-                              </a>
-                            </>
-                          )}
-                        </div>
-                      )}
-                      <details className="job-technical-details">
-                        <summary>{t("jobs.workDetails")}</summary>
-                        <div className="job-counts">
-                          {Object.entries(job.counts)
-                            .filter(([, count]) => count > 0)
-                            .map(([state, count]) => (
-                              <span key={state}>
-                                {state}: {count}
-                              </span>
-                            ))}
-                        </div>
-                      </details>
-                    </article>
-                  );
-                })}
+
+            {workspaceReady && sftImportResult && (
+              <div className="source-result" role="status">
+                <strong>{t("import.sftReady")}: {sftImportResult.display_name}</strong>
+                <span>
+                  {t("import.sftSummary", {
+                    accepted: sftImportResult.accepted_count,
+                    format: sftImportResult.source_format.toUpperCase(),
+                  })}
+                </span>
+                {(sftImportResult.qa_warnings?.length ?? 0) > 0 && (
+                  <div className="sft-qa-warnings">
+                    <strong>{t("import.sftQaTitle")}</strong>
+                    <ul>
+                      {sftImportResult.qa_warnings!.map((warn) => (
+                        <li key={warn.code} className={warn.severity === "warning" ? "qa-warn" : "qa-info"}>
+                          <code>{warn.code}</code>: {warn.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <div className="welcome-actions-row">
+                  <a
+                    className="primary-action"
+                    href={`#/studio?dataset=${encodeURIComponent(sftImportResult.manifest_artifact_id)}`}
+                  >
+                    {t("import.sftGoToStudio")}
+                  </a>
+                </div>
               </div>
             )}
-          </section>
+
+            <div className="import-url-compact" data-testid="url-import-compact">
+              <span className="import-other-label">{t("import.otherOptions")}</span>
+              <div className="import-url-row">
+                <label className="import-url-inline-label" htmlFor="source-url">
+                  {t("import.urlInlineLabel")}
+                </label>
+                <input
+                  id="source-url"
+                  type="url"
+                  autoComplete="url"
+                  placeholder="https://example.com/file.txt"
+                  value={urlDraft}
+                  onChange={(event) => onUrlChange(event.currentTarget.value)}
+                  disabled={busy || !workspaceReady}
+                />
+                <button
+                  className="secondary-action"
+                  type="button"
+                  onClick={onInspectUrl}
+                  disabled={busy || !workspaceReady || !urlDraft.trim()}
+                >
+                  {busy ? t("import.checkingUrl") : t("import.analyzeUrl")}
+                </button>
+                <InfoPopover label={t("studio.infoPopoverLabel")} text={t("import.urlHelp")} />
+              </div>
+              {workspaceReady && urlInspection && (
+                <div className="url-inspection" role="status">
+                  <strong>{t("import.urlReady", { kind: urlClassLabel(urlInspection.urlClass, t) })}</strong>
+                  <code>{urlInspection.canonicalUrl}</code>
+                  {urlProfiles.length === 0 ? (
+                    <p>{t("import.noOptions")}</p>
+                  ) : (
+                    <div className="profile-options">
+                      {urlProfiles.map((profile) => (
+                        <label
+                          className={`profile-option${profile.available ? "" : " unavailable"}`}
+                          key={profile.id}
+                        >
+                          <input
+                            type="radio"
+                            name="url-profile"
+                            value={profile.id}
+                            checked={selectedUrlProfile === profile.id}
+                            disabled={!profile.available || busy}
+                            onChange={() => onSelectUrlProfile(profile.id)}
+                          />
+                          <span>
+                            <strong>{profileLabel(profile.id, t)}</strong>
+                            <small>
+                              {profile.available
+                                ? t("import.ready")
+                                : profile.reason === "optional_runtime_unavailable"
+                                  ? t("import.optionalNotInstalled")
+                                  : t("import.notConfigured")}
+                            </small>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {urlProfiles.some((profile) => profile.available) && (
+                    <button
+                      className="primary-action"
+                      type="button"
+                      onClick={onImportUrlAndStart}
+                      disabled={busy || !selectedUrlProfile}
+                    >
+                      {busy ? t("import.sending") : t("import.importUrl")}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <section className="import-jobs-panel" data-testid="import-jobs-progress" aria-labelledby="import-progress-title">
+              <h2 className="data-tui-legend">[ {vi ? "HÀNG ĐỢI XỬ LÝ" : "PROCESSING QUEUE"} ]</h2>
+              <div className="import-jobs-header">
+                <h2 id="import-progress-title">{t("import.progressTitle")}</h2>
+                <button
+                  type="button"
+                  className="resource-reprobe-btn"
+                  title={t("jobs.refresh")}
+                  aria-label={t("jobs.refresh")}
+                  disabled={busy || !workspaceReady}
+                  onClick={onRefreshJobs}
+                >
+                  ↻
+                </button>
+              </div>
+              {!workspaceReady ? (
+                <p className="muted-copy">{t("data.openWorkspaceTooltip")}</p>
+              ) : jobs.length === 0 ? (
+                <p className="muted-copy">{t("jobs.none")}</p>
+              ) : (
+                <div className="job-progress-list">
+                  {jobs.map((job) => {
+                    const prog = computeJobProgress(job);
+                    const isComplete = prog.tone === "complete";
+                    return (
+                      <article className="job-progress-card" key={job.jobId}>
+                        <div className="job-progress-meta data-tui-metrics" style={{ fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums" }}>
+                          <span className={`job-state state-${job.state.toLowerCase()}`}>
+                            {t(statusLabels[job.state] ?? "jobs.statusUnavailable")}
+                          </span>
+                          <span className="job-progress-steps">
+                            {t(job.expectedTaskCount === 1 ? "jobs.oneStep" : "jobs.manySteps", {
+                              count: job.expectedTaskCount,
+                            })}
+                          </span>
+                          <span className="job-progress-time">
+                            {job.updatedAt
+                              ? new Date(job.updatedAt).toLocaleString(language === "vi" ? "vi-VN" : "en-US")
+                              : ""}
+                          </span>
+                        </div>
+                        <div className="job-progress-row">
+                          <div
+                            className="job-progress-track"
+                            role="progressbar"
+                            aria-valuenow={prog.percent}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                          >
+                            <div
+                              className={`job-progress-fill is-${prog.tone}`}
+                              style={{ width: `${prog.percent}%` }}
+                            />
+                          </div>
+                          {job.canCancel && (
+                            <button
+                              type="button"
+                              className="job-progress-cancel"
+                              aria-label={t("jobs.cancel")}
+                              title={t("jobs.cancel")}
+                              disabled={busy}
+                              onClick={() => onChangeJob(job.jobId, "cancel")}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                        {(job.canResume || job.canRetry || isComplete) && (
+                          <div className="job-actions">
+                            {job.canResume && (
+                              <button
+                                type="button"
+                                className="text-action"
+                                disabled={busy}
+                                onClick={() => onChangeJob(job.jobId, "resume")}
+                              >
+                                {t("jobs.resume")}
+                              </button>
+                            )}
+                            {job.canRetry && (
+                              <button
+                                type="button"
+                                className="text-action"
+                                disabled={busy}
+                                onClick={() => onChangeJob(job.jobId, "retry")}
+                              >
+                                {t("jobs.retry")}
+                              </button>
+                            )}
+                            {isComplete && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="secondary-action"
+                                  onClick={() => onSelectTab("datasets")}
+                                >
+                                  {t("data.tabDatasets")}
+                                </button>
+                                <a className="primary-action" href="#/studio">
+                                  {t("jobs.openStudio")}
+                                </a>
+                              </>
+                            )}
+                          </div>
+                        )}
+                        <details className="job-technical-details">
+                          <summary>{t("jobs.workDetails")}</summary>
+                          <div className="job-counts">
+                            {Object.entries(job.counts)
+                              .filter(([, count]) => count > 0)
+                              .map(([state, count]) => (
+                                <span key={state}>
+                                  {state}: {count}
+                                </span>
+                              ))}
+                          </div>
+                        </details>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+          <aside className="studio-stack data-tui-config" style={{ minWidth: 0 }}>
+            <h2 className="data-tui-legend">[ {vi ? "CẤU HÌNH TIỀN XỬ LÝ & NĂNG LỰC" : "PREPROCESSING & CAPABILITIES"} ]</h2>
+            <p>Workspace · <code>{workspace.state}</code></p>
+            <dl className="data-tui-metrics">
+              {(selectedFile ? profiles : urlInspection ? urlProfiles : []).map(profile => (
+                <div key={profile.id}>
+                  <dt>{profileLabel(profile.id, t)}</dt>
+                  <dd>{profile.available ? t("import.ready") : t("import.notConfigured")}</dd>
+                </div>
+              ))}
+              <div><dt>SFT</dt><dd>{workspaceReady ? "JSONL · CSV · TSV" : "—"}</dd></div>
+              <div><dt>QA · SFT</dt><dd>{sftImportResult && workspaceReady
+                ? (vi ? "Cảnh báo · " : "Warnings · ") + (sftImportResult.qa_warnings?.length ?? 0)
+                : "—"}</dd></div>
+              <div><dt>RAG · Dedup · PII scrub</dt><dd>{vi ? "Chưa xác nhận khả dụng" : "Availability unconfirmed"}</dd></div>
+            </dl>
+            <section className="data-tui-invariants">
+              <h3>{vi ? "Điều kiện bắt buộc" : "Required checks"}</h3>
+              <p>{vi ? "Chuẩn hóa UTF-8 · Truy xuất nguồn SHA-256" : "UTF-8 normalization · SHA-256 provenance"}</p>
+              <p>{vi ? "Chỉ dùng tệp cục bộ khi cần ngoại tuyến. Nhập URL cần mạng." : "Use local files for offline work. URL import requires network access."}</p>
+              <small>{vi ? "Chưa xác minh các điều kiện này hoặc việc chặn truyền dữ liệu ra ngoài." : "These checks and zero egress are unverified."}</small>
+            </section>
+          </aside>
         </section>
       )}
     </div>

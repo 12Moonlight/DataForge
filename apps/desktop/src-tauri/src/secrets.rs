@@ -15,11 +15,13 @@ pub const KEYCHAIN_SERVICE: &str = "com.dataforge.desktop";
 pub const SLOT_COLAB_TOKEN: &str = "colab_oauth_token";
 pub const SLOT_GOOGLE_OAUTH_CLIENT: &str = "google_oauth_client";
 pub const SLOT_HF_TOKEN: &str = "hf_token";
+pub const SLOT_KAGGLE_CREDENTIALS: &str = "kaggle_credentials";
 pub const WINDOWS_CREDENTIAL_MAX_BYTES: usize = 2560;
 pub const STANDARD_SLOTS: &[&str] = &[
     SLOT_COLAB_TOKEN,
     SLOT_GOOGLE_OAUTH_CLIENT,
     SLOT_HF_TOKEN,
+    SLOT_KAGGLE_CREDENTIALS,
 ];
 const PAYLOAD_PREFIX: &str = "dfsec1:";
 

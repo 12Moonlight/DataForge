@@ -1454,6 +1454,116 @@ pub(super) async fn studio_ssh_configure(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn studio_kaggle_configure(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<Mutex<Bridge>>>,
+    preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
+    username: Option<String>,
+    default_spec: Option<String>,
+    dataset_slug: Option<String>,
+    kernel_slug: Option<String>,
+    enable_internet: Option<bool>,
+    max_wall_clock_seconds: Option<u32>,
+    poll_interval_seconds: Option<u16>,
+    set_as_default_mode: Option<bool>,
+) -> Result<Value, DesktopDiagnostic> {
+    let mut payload = serde_json::Map::new();
+    if let Some(v) = username {
+        payload.insert("username".to_owned(), Value::String(v));
+    }
+    if let Some(v) = default_spec {
+        payload.insert("default_spec".to_owned(), Value::String(v));
+    }
+    if let Some(v) = dataset_slug {
+        payload.insert("dataset_slug".to_owned(), Value::String(v));
+    }
+    if let Some(v) = kernel_slug {
+        payload.insert("kernel_slug".to_owned(), Value::String(v));
+    }
+    if let Some(b) = enable_internet {
+        payload.insert(
+            "enable_internet".to_owned(),
+            Value::String(if b { "true" } else { "false" }.to_owned()),
+        );
+    }
+    if let Some(v) = max_wall_clock_seconds {
+        payload.insert("max_wall_clock_seconds".to_owned(), Value::String(v.to_string()));
+    }
+    if let Some(v) = poll_interval_seconds {
+        payload.insert("poll_interval_seconds".to_owned(), Value::String(v.to_string()));
+    }
+    if let Some(def) = set_as_default_mode {
+        payload.insert(
+            "set_as_default_mode".to_owned(),
+            Value::String(if def { "true" } else { "false" }.to_owned()),
+        );
+    }
+    workspace_data_request_async(
+        app,
+        Arc::clone(state.inner()),
+        Arc::clone(preferences.inner()),
+        "studio.kaggle.configure",
+        Value::Object(payload),
+    )
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn studio_kaggle_probe(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<Mutex<Bridge>>>,
+    preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
+) -> Result<Value, DesktopDiagnostic> {
+    workspace_data_request_async(
+        app,
+        Arc::clone(state.inner()),
+        Arc::clone(preferences.inner()),
+        "studio.kaggle.probe",
+        Value::Object(serde_json::Map::new()),
+    )
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn studio_kaggle_poll_run(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<Mutex<Bridge>>>,
+    preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
+    run_id: String,
+) -> Result<Value, DesktopDiagnostic> {
+    let mut payload = serde_json::Map::new();
+    payload.insert("run_id".to_owned(), Value::String(run_id));
+    workspace_data_request_async(
+        app,
+        Arc::clone(state.inner()),
+        Arc::clone(preferences.inner()),
+        "studio.kaggle.poll_run",
+        Value::Object(payload),
+    )
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn studio_kaggle_reattach_run(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<Mutex<Bridge>>>,
+    preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
+    run_id: String,
+) -> Result<Value, DesktopDiagnostic> {
+    let mut payload = serde_json::Map::new();
+    payload.insert("run_id".to_owned(), Value::String(run_id));
+    workspace_data_request_async(
+        app,
+        Arc::clone(state.inner()),
+        Arc::clone(preferences.inner()),
+        "studio.kaggle.reattach_run",
+        Value::Object(payload),
+    )
+    .await
+}
+
+#[tauri::command]
 pub(super) async fn studio_ssh_probe(
     app: tauri::AppHandle,
     state: State<'_, Arc<Mutex<Bridge>>>,

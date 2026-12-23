@@ -359,7 +359,7 @@ def _launch_multimodal_training(
     if resolved_mode not in VALID_EXECUTION_MODES:
         raise StudioError(
             "DF618",
-            "execution_mode must be colab_api, notebook_fallback, local, local_mlx, or ssh_remote",
+            "execution_mode must be colab_api, notebook_fallback, local, local_mlx, ssh_remote, or kaggle_api",
         )
     service.recipe_registry.resolve(task=task, model_family=model_family, execution_mode=resolved_mode)
 

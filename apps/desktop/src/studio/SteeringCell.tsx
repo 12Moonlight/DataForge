@@ -33,7 +33,7 @@ export function SteeringCell({
 }: SteeringCellProps) {
   const { t } = useI18n();
   return (
-    <ColabCell
+    <ColabCell className="ft-tui-section"
       index={2}
       status={(overview?.vectors.length ?? 0) > 0 ? "done" : pairs.length > 0 ? "active" : "idle"}
       ariaLabelledBy="steering-extract-title"
@@ -50,7 +50,7 @@ export function SteeringCell({
         <summary>{t("studio.optionalSteeringSummary")}</summary>
       <div className="d5-toolbar">
         <div>
-          <h2 id="steering-extract-title">{t("studio.steeringTitle")}</h2>
+          <h2 className="ft-tui-legend" id="steering-extract-title">{t("studio.steeringTitle")}</h2>
           <p className="d5-subcopy">{t("studio.steeringSubtitle")}</p>
         </div>
         <span className="d5-badge">{t("studio.pairsCount", { count: pairs.length })}</span>
@@ -126,7 +126,7 @@ export function SteeringCell({
       </div>
 
       {pairs.length > 0 && (
-        <ul className="studio-pair-list">
+        <ul className="studio-pair-list ft-tui-metrics">
           {pairs.slice(0, 8).map((pair) => (
             <li key={pair.pair_id} className="studio-pair-item">
               <div>

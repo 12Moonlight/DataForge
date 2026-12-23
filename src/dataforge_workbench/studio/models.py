@@ -15,14 +15,19 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Literal
 
-ExecutionMode = Literal["colab_api", "notebook_fallback", "local", "local_mlx", "ssh_remote"]
+ExecutionMode = Literal["colab_api", "notebook_fallback", "local", "local_mlx", "ssh_remote", "kaggle_api"]
 VALID_EXECUTION_MODES: tuple[str, ...] = (
     "colab_api",
     "notebook_fallback",
     "local",
     "local_mlx",
     "ssh_remote",
+    "kaggle_api",
 )
+KaggleAcceleratorSpec = Literal["gpu_t4_x2", "gpu_p100"]
+VALID_KAGGLE_SPECS: tuple[str, ...] = ("gpu_t4_x2", "gpu_p100")
+_KAGGLE_USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_KAGGLE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,49}$")
 LOCAL_EXECUTION_MODES: frozenset[str] = frozenset({"local", "local_mlx"})
 SshHostKeyPolicy = Literal["strict", "accept_new"]
 
@@ -480,8 +485,94 @@ class ColabFallbackState:
 
 
 @dataclass(frozen=True)
+class KaggleConfig:
+    """Non-secret Kaggle Cloud GPU batch execution configuration.
+
+    API credentials (``KGAT_...`` token or legacy ``kaggle.json`` username/key)
+    are stored exclusively in OS Keyring via slot ``kaggle_credentials``.
+    """
+
+    username: str = ""
+    default_spec: KaggleAcceleratorSpec = "gpu_t4_x2"
+    dataset_slug: str = "dataforge-studio-stage"
+    kernel_slug: str = "dataforge-studio-runner"
+    enable_internet: bool = True
+    max_wall_clock_seconds: int = 40500
+    poll_interval_seconds: int = 15
+
+    def __post_init__(self) -> None:
+        username = str(self.username or "").strip()
+        if username and not _KAGGLE_USERNAME_RE.fullmatch(username):
+            raise StudioError("DF618", "kaggle.username must be 1-64 alphanumeric, underscore, or hyphen characters")
+        spec = str(self.default_spec or "gpu_t4_x2").strip()
+        if spec not in VALID_KAGGLE_SPECS:
+            raise StudioError("DF618", "kaggle.default_spec must be gpu_t4_x2 or gpu_p100")
+        dataset_slug = str(self.dataset_slug or "dataforge-studio-stage").strip().lower()
+        if not _KAGGLE_SLUG_RE.fullmatch(dataset_slug):
+            raise StudioError("DF618", "kaggle.dataset_slug must be 2-50 lowercase alphanumeric or hyphen characters")
+        kernel_slug = str(self.kernel_slug or "dataforge-studio-runner").strip().lower()
+        if not _KAGGLE_SLUG_RE.fullmatch(kernel_slug):
+            raise StudioError("DF618", "kaggle.kernel_slug must be 2-50 lowercase alphanumeric or hyphen characters")
+        if (
+            isinstance(self.max_wall_clock_seconds, bool)
+            or not isinstance(self.max_wall_clock_seconds, int)
+            or self.max_wall_clock_seconds < 600
+            or self.max_wall_clock_seconds > 42300
+        ):
+            raise StudioError("DF618", "kaggle.max_wall_clock_seconds must be an integer between 600 and 42300")
+        if (
+            isinstance(self.poll_interval_seconds, bool)
+            or not isinstance(self.poll_interval_seconds, int)
+            or self.poll_interval_seconds < 5
+            or self.poll_interval_seconds > 120
+        ):
+            raise StudioError("DF618", "kaggle.poll_interval_seconds must be an integer between 5 and 120")
+        object.__setattr__(self, "username", username)
+        object.__setattr__(self, "default_spec", spec)
+        object.__setattr__(self, "dataset_slug", dataset_slug)
+        object.__setattr__(self, "kernel_slug", kernel_slug)
+        object.__setattr__(self, "enable_internet", bool(self.enable_internet))
+
+    def is_configured(self) -> bool:
+        return bool(self.username)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "username": self.username,
+            "default_spec": self.default_spec,
+            "dataset_slug": self.dataset_slug,
+            "kernel_slug": self.kernel_slug,
+            "enable_internet": self.enable_internet,
+            "max_wall_clock_seconds": self.max_wall_clock_seconds,
+            "poll_interval_seconds": self.poll_interval_seconds,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any] | None) -> KaggleConfig:
+        if not isinstance(raw, Mapping):
+            return cls()
+        return cls(
+            username=str(raw.get("username") or "").strip(),
+            default_spec=str(raw.get("default_spec") or "gpu_t4_x2").strip(),  # type: ignore[arg-type]
+            dataset_slug=str(raw.get("dataset_slug") or "dataforge-studio-stage").strip(),
+            kernel_slug=str(raw.get("kernel_slug") or "dataforge-studio-runner").strip(),
+            enable_internet=bool(raw.get("enable_internet", True)),
+            max_wall_clock_seconds=_config_integer(
+                raw.get("max_wall_clock_seconds"),
+                40500,
+                "kaggle.max_wall_clock_seconds must be an integer between 600 and 42300",
+            ),
+            poll_interval_seconds=_config_integer(
+                raw.get("poll_interval_seconds"),
+                15,
+                "kaggle.poll_interval_seconds must be an integer between 5 and 120",
+            ),
+        )
+
+
+@dataclass(frozen=True)
 class ColabConfig:
-    """BYO-account Google Colab, local-compute, and SSH remote execution configuration."""
+    """BYO-account Google Colab, Kaggle Cloud GPU, local-compute, and SSH remote execution configuration."""
 
     client_id: str = ""
     default_spec: str = "gpu_t4"
@@ -493,13 +584,14 @@ class ColabConfig:
     local_device: LocalDevicePreference = "auto"
     idle_timeout_minutes: int = 30
     ssh_host: SshHostConfig = field(default_factory=SshHostConfig)
+    kaggle: KaggleConfig = field(default_factory=KaggleConfig)
     colab_gpu_fallback_order: tuple[str, ...] = DEFAULT_COLAB_FALLBACK_ORDER
 
     def __post_init__(self) -> None:
         if self.execution_mode not in VALID_EXECUTION_MODES:
             raise StudioError(
                 "DF618",
-                "execution_mode must be colab_api, notebook_fallback, local, local_mlx, or ssh_remote",
+                "execution_mode must be colab_api, notebook_fallback, local, local_mlx, ssh_remote, or kaggle_api",
             )
         if not self.byo_account_only:
             raise StudioError("DF618", "byo_account_only must remain true under Google Colab ToS")
@@ -533,6 +625,7 @@ class ColabConfig:
             "local_device": self.local_device,
             "idle_timeout_minutes": self.idle_timeout_minutes,
             "ssh_host": self.ssh_host.to_dict(),
+            "kaggle": self.kaggle.to_dict(),
             "colab_gpu_fallback_order": list(self.colab_gpu_fallback_order),
         }
 
@@ -555,6 +648,7 @@ class ColabConfig:
             local_device=local_device,  # type: ignore[arg-type]
             idle_timeout_minutes=idle_timeout,
             ssh_host=SshHostConfig.from_dict(raw.get("ssh_host")),
+            kaggle=KaggleConfig.from_dict(raw.get("kaggle")),
             colab_gpu_fallback_order=normalize_colab_fallback_order(raw.get("colab_gpu_fallback_order")),
         )
 

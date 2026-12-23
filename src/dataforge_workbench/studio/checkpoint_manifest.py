@@ -24,7 +24,7 @@ from .models import StudioError, _workspace_dir, require_text, utc_now_iso
 
 CHECKPOINT_MANIFEST_FILENAME = "checkpoint_manifest.json"
 CHECKPOINT_MANIFEST_SCHEMA_VERSION = "1.0"
-PROVENANCE_TRUST_LEVELS: tuple[str, ...] = ("local_verified", "remote_self_reported")
+PROVENANCE_TRUST_LEVELS: tuple[str, ...] = ("local_verified", "remote_digest_verified", "remote_self_reported")
 _STREAM_CHUNK_BYTES = 1024 * 1024
 
 
@@ -309,6 +309,7 @@ def verify_checkpoint_manifest(
     expected_dataset_digest: str | None = None,
     expected_effective_settings_digest: str | None = None,
     expected_base_model: str | None = None,
+    expected_model_revision: str | None = None,
     expected_recipe_id: str | None = None,
     require_local_verification: bool = True,
 ) -> CheckpointManifest:
@@ -336,6 +337,7 @@ def verify_checkpoint_manifest(
         ("dataset_digest", expected_dataset_digest, manifest.dataset_digest),
         ("effective_settings_digest", expected_effective_settings_digest, manifest.effective_settings_digest),
         ("base_model", expected_base_model, manifest.base_model),
+        ("model_revision", expected_model_revision, manifest.model_revision),
         ("recipe_id", expected_recipe_id, manifest.recipe_id),
     )
     for label, expected, actual in bindings:
@@ -369,7 +371,14 @@ def verify_checkpoint_manifest(
         if rel not in expected_rels:
             raise StudioError("DF618", f"Unexpected extra file in checkpoint directory: {rel!r}")
 
-    trust = "local_verified" if require_local_verification else manifest.provenance_trust
+    if require_local_verification:
+        trust = (
+            "remote_digest_verified"
+            if manifest.provenance_trust in {"remote_self_reported", "remote_digest_verified"}
+            else "local_verified"
+        )
+    else:
+        trust = manifest.provenance_trust
     return CheckpointManifest(
         schema_version=manifest.schema_version,
         checkpoint_id=manifest.checkpoint_id,

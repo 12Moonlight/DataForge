@@ -369,7 +369,7 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
   const totalLibraryCount = pulledModels.length + pulledDatasets.length;
 
   return (
-    <div className="hf-explorer-shell" data-testid="hf-hub-search-pull">
+    <div className="hf-explorer-shell hf-tui-shell" data-testid="hf-hub-search-pull">
       <div className="hf-topbar">
         {subView === "explore" && (
           <form
@@ -495,7 +495,7 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
 
       {subView === "explore" && (
         <div className="hf-explorer-split">
-          <div className="hf-list-pane" role="region" aria-label={labels.hubResults}>
+          <div className="hf-list-pane hf-tui-list" role="region" aria-label={labels.hubResults}>
             {searching && <p className="d5-subcopy" role="status">{labels.searching}</p>}
             {loadingSizes && <p className="d5-subcopy" role="status">{labels.loadingSizes}</p>}
             {ready && !searching && errorMsg === null && results.length === 0 && (

@@ -294,7 +294,7 @@ class _LegacyTextRecipeBase:
             "lora_alpha": bundle.lora_alpha,
             "learning_rate": bundle.learning_rate,
             "training_objective": bundle.training_objective,
-            "execution_mode": mode,
+            "execution_mode": "cloud_gpu" if mode in {"colab_api", "kaggle_api"} else mode,
         }
         if "effective_settings_digest" in options:
             plan_opts["effective_settings_digest"] = options["effective_settings_digest"]
@@ -328,14 +328,14 @@ class TextCausalRecipe(_LegacyTextRecipeBase):
     recipe_id = "text.causal.v1"
     _tasks = frozenset({"text_sft", "text_dpo", "text_orpo"})
     _families = frozenset({"causal_lm"})
-    _modes = frozenset({"local", "colab_api", "notebook_fallback", "ssh_remote"})
+    _modes = frozenset({"local", "colab_api", "notebook_fallback", "ssh_remote", "kaggle_api"})
 
 
 class TextSeq2SeqRecipe(_LegacyTextRecipeBase):
     recipe_id = "text.seq2seq.v1"
     _tasks = frozenset({"text_seq2seq", "text_sft", "text_dpo", "text_orpo"})
     _families = frozenset({"seq2seq"})
-    _modes = frozenset({"local", "colab_api", "notebook_fallback", "ssh_remote"})
+    _modes = frozenset({"local", "colab_api", "notebook_fallback", "ssh_remote", "kaggle_api"})
 
 
 class TextMlxRecipe(_LegacyTextRecipeBase):

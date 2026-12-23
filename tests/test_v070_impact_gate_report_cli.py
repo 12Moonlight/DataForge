@@ -396,11 +396,11 @@ def test_impact_saved_trial_evidence_and_export(tmp_path):
             model.write_bytes(b"GGUF" + name.encode())
             artifact = svc.import_artifact(model)["artifact"]
             report.write_text(json.dumps({"expected_samples": 3, "samples": [
-                {"sample_id": str(i), "source_group_id": "same", "runs": [
+                {"sample_id": str(i), "sample_digest": f"heldout-{i}", "source_group_id": "same", "runs": [
                     {"score": int(value), "output_tokens": 2, "decode_tok_per_s": 50},
                 ]} for i, value in enumerate(outcomes)
             ]}))
-            run = svc.ingest_eval(artifact["artifact_id"], report, split="held_out", train_sample_digests=[])
+            run = svc.ingest_eval(artifact["artifact_id"], report, split="held_out", train_sample_digests=["train"])
             ids.append(run["eval_run"]["eval_id"])
         comparison = svc.compare_evals(*ids, min_samples=1, aa_noise_band=0.02)
         assert comparison["speed_delta"]["decode_tok_per_s"] == 0

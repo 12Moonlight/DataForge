@@ -88,7 +88,7 @@ function CollateralGate({ copy, language, gate, comparison, metrics }: {
     || metrics?.insufficient_discordant || metrics?.n_paired === 0
     || [...(metrics?.status_reasons ?? []), ...(gate?.reasons ?? [])].some((reason) => reason.startsWith("UNDERPOWERED"));
   return (
-    <section className="wvi-kpi-card" aria-label={copy.collateralGate}>
+    <section className="wvi-kpi-card impact-collateral" aria-label={copy.collateralGate}>
       <h4>{copy.collateralGate}</h4>
       {(threshold || costs) && <div>
         <strong>{copy.collateralProbe}</strong>{" "}
@@ -102,7 +102,7 @@ function CollateralGate({ copy, language, gate, comparison, metrics }: {
       </div>}
       {(threshold || costs || hasCost) && <>
         <h5>{copy.pareto}</h5>
-        <dl className="wvi-kpi-row">
+        <dl className="wvi-kpi-row impact-grid-2">
           <div><dt>{copy.targetGain}</dt><dd>{gain != null && Number.isFinite(gain) ? decimal.format(gain) : copy.unavailable}</dd></div>
           <div><dt>{copy.collateralCost}</dt><dd>{hasCost
             ? decimal.format(cost) : costs || copy.unavailable}</dd></div>
@@ -129,14 +129,14 @@ function PairedMetrics({ copy, metrics, language, noiseBand }: {
   const { matrix, bootstrap_pass_rate, bootstrap_score } = metrics;
   return (
     <>
-      <dl className="wvi-kpi-row">
+      <dl className="wvi-kpi-row impact-grid-2">
         {([
           ["pass_to_fail", metrics.regression_sample_ids],
           ["fail_to_pass", metrics.improvement_sample_ids],
         ] as const).map(([direction, ids]) => (
           <div className="wvi-kpi-card" key={direction}>
-            <dt><strong>{copy[direction]} {matrix[direction]}</strong></dt>
-            <dd style={{ overflowWrap: "anywhere" }}>
+            <dt><strong className={direction === "pass_to_fail" ? "impact-warning" : "impact-success"}>{copy[direction]} {matrix[direction]}</strong></dt>
+            <dd>
               {ids?.length ? ids.join(", ") : matrix[direction] ? copy.unavailable : "—"}
               {ids?.length > 0 && ids.length < matrix[direction] && " …"}
             </dd>
@@ -151,15 +151,15 @@ function PairedMetrics({ copy, metrics, language, noiseBand }: {
         <tbody>
           <tr><th scope="row">{copy.pass}</th>
             <td aria-label={`${copy.pass_to_pass} ${matrix.pass_to_pass}`}>{matrix.pass_to_pass}</td>
-            <td aria-label={`${copy.pass_to_fail} ${matrix.pass_to_fail}`}>{matrix.pass_to_fail}</td>
+            <td className="impact-warning" aria-label={`${copy.pass_to_fail} ${matrix.pass_to_fail}`}>{matrix.pass_to_fail}</td>
           </tr>
           <tr><th scope="row">{copy.fail}</th>
-            <td aria-label={`${copy.fail_to_pass} ${matrix.fail_to_pass}`}>{matrix.fail_to_pass}</td>
+            <td className="impact-success" aria-label={`${copy.fail_to_pass} ${matrix.fail_to_pass}`}>{matrix.fail_to_pass}</td>
             <td aria-label={`${copy.fail_to_fail} ${matrix.fail_to_fail}`}>{matrix.fail_to_fail}</td>
           </tr>
         </tbody>
       </ImpactTable>
-      <dl className="wvi-kpi-row">
+      <dl className="wvi-kpi-row impact-grid-4">
         <div className="wvi-kpi-card"><dt>{copy.pairedSamples}</dt><dd>{metrics.n_paired}</dd></div>
         {metrics.n_clusters != null && <div className="wvi-kpi-card"><dt>{copy.sources}</dt><dd>{metrics.n_clusters}</dd></div>}
         {metrics.coverage_ratio != null && <div className="wvi-kpi-card"><dt>{copy.coverage}</dt><dd>{percent.format(metrics.coverage_ratio)}</dd></div>}
@@ -189,7 +189,7 @@ function XrayMetrics({ copy, result, inspections }: {
   const tensors = diff?.top_changed_tensors ?? [];
   return (
     <>
-      {diff && <dl className="wvi-kpi-row">
+      {diff && <dl className="wvi-kpi-row impact-grid-3">
         <div className="wvi-kpi-card"><dt>{copy.changedTensors}</dt><dd>{diff.changed_tensor_count}</dd></div>
         <div className="wvi-kpi-card"><dt>{copy.maxRelativeDelta}</dt><dd>{diff.max_relative_delta ?? copy.unavailable}</dd></div>
         <div className="wvi-kpi-card"><dt>{copy.meanRelativeDelta}</dt><dd>{diff.mean_relative_delta ?? copy.unavailable}</dd></div>
@@ -237,23 +237,24 @@ function XrayMetrics({ copy, result, inspections }: {
   );
 }
 
-function ImpactStep({ number, title, hasArtifacts, prerequisite, children }: {
+function ImpactStep({ number, title, hasArtifacts, forceOpen, prerequisite, children }: {
   number: number;
   title: string;
   hasArtifacts: boolean;
+  forceOpen: boolean;
   prerequisite: string;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(hasArtifacts);
-  useEffect(() => { setOpen(hasArtifacts); }, [hasArtifacts]);
+  const [open, setOpen] = useState(forceOpen || hasArtifacts);
+  useEffect(() => { setOpen(forceOpen || hasArtifacts); }, [forceOpen, hasArtifacts]);
 
   return (
     <details className="d5-panel impact-step" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="ft-card-head">
+      <summary className="impact-tui-legend">
         {number}. {title}
         {!hasArtifacts && <span className="impact-prerequisite">{prerequisite}</span>}
       </summary>
-      <div className="ft-card impact-step-body">{children}</div>
+      <div className="studio-stack impact-step-body">{children}</div>
     </details>
   );
 }
@@ -283,6 +284,7 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
   const [sweepEnabled, setSweepEnabled] = useState(true);
   const [sweep, setSweep] = useState<ImpactSweepResult["sweep"] | null>(null);
   const [report, setReport] = useState<ImpactReportResult | null>(null);
+  const [activeStep, setActiveStep] = useState<"all" | "import" | "xray" | "regression" | "sweep" | "report">("all");
 
   useEffect(() => {
     let active = true;
@@ -465,18 +467,53 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
   ));
   const staleArtifacts = new Set(evals.filter((item) => item.stale).map((item) => item.artifact_id));
 
+  const showStep = (step: "import" | "xray" | "regression" | "sweep" | "report") => activeStep === "all" || activeStep === step;
+  const stepTabs: { id: typeof activeStep; label: string }[] = language === "vi"
+    ? [
+      { id: "all", label: "Tất cả (5 bước)" },
+      { id: "import", label: "1. Tạo phẩm" },
+      { id: "xray", label: "2. X-Ray" },
+      { id: "regression", label: "3. So sánh & CI Gate" },
+      { id: "sweep", label: "4. Quét LoRA" },
+      { id: "report", label: "5. Xuất báo cáo" },
+    ]
+    : [
+      { id: "all", label: "All (5 steps)" },
+      { id: "import", label: "1. Artifacts" },
+      { id: "xray", label: "2. X-Ray" },
+      { id: "regression", label: "3. Regression & Gate" },
+      { id: "sweep", label: "4. LoRA Sweep" },
+      { id: "report", label: "5. Export Report" },
+    ];
+
   return (
     <div className="impact-page ft-layout">
+      <header className="impact-header">
+        <div className="df-subtabs" role="tablist" aria-label={copy.tabLabel}>
+          {stepTabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeStep === tab.id}
+              className={`df-subtab${activeStep === tab.id ? " active" : ""}`}
+              onClick={() => setActiveStep(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </header>
       {busy && <p className="d5-subcopy" role="status">{copy.busy}</p>}
       {(inputError || error) && <p className="action-error" role="alert">
         {inputError ? copy[inputError] : formatStudioError(error?.cause, t)}
       </p>}
 
-      <section className="d5-panel">
-        <h2 className="ft-card-head"><span aria-hidden="true">1. </span>{copy.importTitle}</h2>
-        <form className="ft-card" onSubmit={(event) => submit(event, importArtifact)}>
-          <div className="studio-form-grid ft-surface-box">
-            <Field label={copy.artifactPath}><input name="path" required /></Field>
+      {showStep("import") && <section className="d5-panel">
+        <h2 className="impact-tui-legend"><span aria-hidden="true">1. </span>{copy.importTitle}</h2>
+        <form className="studio-stack impact-form" onSubmit={(event) => submit(event, importArtifact)}>
+          <div className="studio-form-grid impact-grid-3">
+            <Field label={copy.artifactPath}><input name="path" placeholder="runs/my_adapter" required /></Field>
             <Field label={copy.kind}><select name="kind"><option value="">{copy.auto}</option>
               {artifactKinds.map((kind) => <option key={kind} value={kind}>{copy[kind]}</option>)}
             </select></Field>
@@ -513,41 +550,42 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
             </tr>)}</tbody>
           </ImpactTable>
         )}
-      </section>
+      </section>}
 
-      <ImpactStep number={2} title={copy.xrayTitle} {...stepPrerequisites}>
+      {showStep("xray") && <ImpactStep forceOpen={activeStep !== "all"} number={2} title={copy.xrayTitle} {...stepPrerequisites}>
         <p className="d5-subcopy">{copy.xrayHelp}</p>
-        <form className="studio-stack" onSubmit={(event) => submit(event, runXray)}>
+        <form className="studio-stack impact-form" onSubmit={(event) => submit(event, runXray)}>
           <datalist id={artifactTargets}>{artifactOptions}</datalist>
-          <div className="studio-form-grid ft-surface-box">
+          <div className="studio-form-grid impact-grid-2">
             <Field label={copy.xrayBaseline}><input name="baseline" list={artifactTargets} /></Field>
             <Field label={copy.xrayTarget}><input name="target" list={artifactTargets} required /></Field>
           </div>
           <div className="d5-actions"><button className="primary-action" disabled={busy}>{copy.runXray}</button></div>
         </form>
         {xray && <XrayMetrics copy={copy} result={xray} inspections={inspections} />}
-      </ImpactStep>
+      </ImpactStep>}
 
-      <ImpactStep number={3} title={copy.regressionTitle} {...stepPrerequisites}>
-        <form className="studio-stack" onSubmit={(event) => submit(event, ingestEvaluation)}>
-          <h3 className="ft-card-head">{copy.ingestTitle}</h3>
-          <div className="studio-form-grid ft-surface-box">
+      {showStep("regression") && <ImpactStep forceOpen={activeStep !== "all"} number={3} title={copy.regressionTitle} {...stepPrerequisites}>
+        <form className="studio-stack impact-form" onSubmit={(event) => submit(event, ingestEvaluation)}>
+          <h3 className="impact-subhead">3A · {copy.ingestTitle}</h3>
+          <div className="studio-form-grid impact-grid-4">
             <Field label={copy.artifactId}><select name="artifact" required><option value="">{copy.choose}</option>{artifactOptions}</select></Field>
-            <Field label={copy.reportPath}><input name="reportPath" required /></Field>
-            <Field label={copy.platform}><input name="platform" /></Field>
+            <Field label={copy.reportPath}><input name="reportPath" placeholder="evals/viqa_report.json" required /></Field>
+            <Field label={copy.platform}><input name="platform" placeholder="local-mlx" /></Field>
             <Field label={copy.split}><select name="split"><option value="">{copy.unknown}</option>
               <option value="held_out">{copy.held_out}</option><option value="dev">{copy.dev}</option>
             </select></Field>
-            <Field label={copy.metric}><input name="metric" /></Field>
-            <Field label={copy.threshold}><input name="threshold" type="number" step="any" min="0" /></Field>
-            <Field label={copy.trainDigests}><input name="trainDigests" /></Field>
+            <Field label={copy.metric}><input name="metric" placeholder="exact_match" /></Field>
+            <Field label={copy.threshold}><input name="threshold" placeholder="0.5" type="number" step="any" min="0" /></Field>
+            <Field label={copy.trainDigests}><input name="trainDigests" placeholder="data/train_digests.json" /></Field>
           </div>
           <div className="d5-actions"><button className="primary-action" disabled={busy || artifacts.length === 0}>{copy.ingestEval}</button></div>
         </form>
         {sampleCount !== null && <p className="d5-subcopy" role="status">{copy.sampleCount} ({sampleCount})</p>}
 
-        <form className="studio-stack" onSubmit={(event) => submit(event, compare)}>
-          <div className="studio-form-grid ft-surface-box">
+        <form className="studio-stack impact-form impact-divider" onSubmit={(event) => submit(event, compare)}>
+          <h3 className="impact-subhead">3B · {language === "vi" ? "So sánh đánh giá" : "Compare evaluations"}</h3>
+          <div className="studio-form-grid impact-grid-5">
             <Field label={language === "vi" ? "Biên nhiễu A/A (tùy chọn)" : "A/A noise band (optional)"}>
               <input type="number" min="0" step="any" value={band} disabled={busy}
                 onChange={(event) => { setBand(event.target.value); setGate(null); }} />
@@ -564,16 +602,17 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
               setReport(null);
             }} disabled={busy}><option value="">{copy.choose}</option>{artifactOptions}</select></Field>
           </div>
-          <div className="d5-actions"><button className="primary-action" disabled={busy || evals.length < 2}>{copy.compare}</button></div>
+          <div className="d5-actions impact-comparison">
+            <button className="primary-action" disabled={busy || evals.length < 2}>{copy.compare}</button>
+            <Field label={copy.savedComparison}><select value={comparisonId} disabled={busy} onChange={(event) => chooseComparison(event.target.value)}>
+              <option value="">{copy.choose}</option>
+              {latestComparison && !comparisons.some((item) => item.comparison_id === latestComparison.comparison_id)
+                && <option value={latestComparison.comparison_id}>{latestComparison.comparison_id}</option>}
+              {comparisons.map((item) => <option key={item.comparison_id} value={item.comparison_id}>{item.comparison_id}</option>)}
+            </select></Field>
+            {status && <div role="status"><span className="d5-badge">{copy[status]}</span></div>}
+          </div>
         </form>
-
-        <Field label={copy.savedComparison}><select value={comparisonId} disabled={busy} onChange={(event) => chooseComparison(event.target.value)}>
-          <option value="">{copy.choose}</option>
-          {latestComparison && !comparisons.some((item) => item.comparison_id === latestComparison.comparison_id)
-            && <option value={latestComparison.comparison_id}>{latestComparison.comparison_id}</option>}
-          {comparisons.map((item) => <option key={item.comparison_id} value={item.comparison_id}>{item.comparison_id}</option>)}
-        </select></Field>
-        {status && <div role="status"><span className="d5-badge">{copy[status]}</span></div>}
         {metrics && <>
           {metrics.status_reasons.length > 0 && <ul className="d5-subcopy">
             {metrics.status_reasons.map((reason, index) => <li key={index}>{reason}</li>)}
@@ -584,25 +623,25 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
         </>}
 
         {selected && <CollateralGate copy={copy} language={language} gate={gate} comparison={selected} metrics={metrics} />}
-        <h3 className="ft-card-head">{copy.gateTitle}</h3>
-        <label><input type="checkbox" checked={significance} disabled={busy}
-          onChange={(event) => { setSignificance(event.target.checked); setGate(null); }} />
-          {language === "vi" ? "Yêu cầu cải thiện có ý nghĩa thống kê" : "Require statistically significant improvement"}
-        </label>
-        <div className="d5-actions">
-          <button className="secondary-action" type="button" onClick={() => void run(runGate)} disabled={busy || !selected || Number(band) < 0 || Number(coverage) < 0 || Number(coverage) > 1}>{copy.runGate}</button>
+        <h3 className="impact-subhead impact-divider">{language === "vi" ? "Cổng kiểm tra CI" : "CI Gate"}</h3>
+        <div className="d5-actions impact-gate-actions">
+          <label className="studio-checkbox"><input type="checkbox" checked={significance} disabled={busy}
+            onChange={(event) => { setSignificance(event.target.checked); setGate(null); }} />
+            {language === "vi" ? "Yêu cầu cải thiện có ý nghĩa thống kê" : "Require statistically significant improvement"}
+          </label>
+          <button className="primary-action" type="button" onClick={() => void run(runGate)} disabled={busy || !selected || Number(band) < 0 || Number(coverage) < 0 || Number(coverage) > 1}>{copy.runGate}</button>
         </div>
-        {gate && <div className={gate.verdict === "PASS" ? "wvi-success" : gate.verdict === "FAIL" ? "action-error" : "wvi-notice"} role="status">
+        {gate && <div className={`impact-verdict impact-verdict-${gate.verdict === "INCONCLUSIVE" ? "warn" : gate.verdict.toLowerCase()}`} role="status">
           <strong>{copy.gateTitle}</strong> <span className="d5-badge">{copy[gate.verdict]}</span>
           <div>{gate.release_artifact_verified ? copy.releaseVerified : copy.releaseUnverified}</div>
           {gate.reasons.length > 0 && <ul>{gate.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>}
         </div>}
-      </ImpactStep>
+      </ImpactStep>}
 
-      <ImpactStep number={4} title={copy.sweepTitle} {...stepPrerequisites}>
-        <p className="d5-subcopy">{copy.sweepNotice}</p>
-        <form className="studio-stack" onSubmit={(event) => submit(event, runSweep)}>
-          <div className="studio-form-grid ft-surface-box">
+      {showStep("sweep") && <ImpactStep forceOpen={activeStep !== "all"} number={4} title={copy.sweepTitle} {...stepPrerequisites}>
+        <p className="d5-subcopy impact-warning">{copy.sweepNotice}</p>
+        <form className="studio-stack impact-form" onSubmit={(event) => submit(event, runSweep)}>
+          <div className="studio-form-grid impact-grid-3">
             <Field label={copy.sweepArtifact}><select name="artifact" required onChange={(event) => {
               const adapter = artifacts.find((item) => item.artifact_id === event.target.value);
               setSweepEnabled(adapter?.adapter_enabled ?? true);
@@ -621,21 +660,21 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
             <th scope="row">{point.scale}</th><td>{point.effective_scale}</td>
           </tr>)}</tbody>
         </ImpactTable>}
-      </ImpactStep>
+      </ImpactStep>}
 
-      <ImpactStep number={5} title={copy.reportTitle} {...stepPrerequisites}>
-        <form className="studio-stack" onSubmit={(event) => submit(event, exportReport)}>
-          <div className="studio-form-grid ft-surface-box">
+      {showStep("report") && <ImpactStep forceOpen={activeStep !== "all"} number={5} title={copy.reportTitle} {...stepPrerequisites}>
+        <form className="studio-stack impact-form" onSubmit={(event) => submit(event, exportReport)}>
+          <div className="studio-form-grid impact-grid-2">
             <Field label={copy.reportOutputDir}><input name="outputDir" /></Field>
             <Field label={copy.reportStem}><input name="stem" /></Field>
           </div>
           <div className="d5-actions"><button className="primary-action" disabled={busy || !selected}>{copy.exportReport}</button></div>
         </form>
-        {report && <div className="eval-export-hint" role="status">
+        {report && <div className="impact-output" role="status">
           <div>{copy.jsonPath} <code>{report.json_path}</code></div>
           <div>{copy.htmlPath} <code>{report.html_path}</code></div>
         </div>}
-      </ImpactStep>
+      </ImpactStep>}
     </div>
   );
 }

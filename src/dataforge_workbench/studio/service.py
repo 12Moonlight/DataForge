@@ -101,6 +101,7 @@ from .huggingface import (
     mask_hf_token,
     validate_hf_repo_id,
 )
+from .kaggle import KaggleComputeBackend, safe_extract_kaggle_zip
 from .local import (
     StudioRunCancelled,
     resolve_local_python,
@@ -118,6 +119,8 @@ from .models import (
     ColabConfig,
     ExecutionMode,
     ExportFormat,
+    KaggleAcceleratorSpec,
+    KaggleConfig,
     LocalDevicePreference,
     SshHostConfig,
     SshHostKeyPolicy,
@@ -524,11 +527,16 @@ class StudioService:
             runner_getter=lambda: self._ssh_runner,
             probe_getter=lambda: self._ssh_prober,
         )
+        self._kaggle_backend = KaggleComputeBackend(
+            get_kaggle_config=lambda: self.get_config().kaggle,
+            secret_vault=self.secret_vault,
+        )
         self._compute_backends = ComputeBackendRegistry()
         self._compute_backends.register(self._local_backend)
         self._compute_backends.register(self._local_mlx_backend)
         self._compute_backends.register(self._colab_backend)
         self._compute_backends.register(self._ssh_backend)
+        self._compute_backends.register(self._kaggle_backend)
         self._recipe_registry = build_default_recipe_registry()
 
     @property
@@ -780,6 +788,11 @@ class StudioService:
                 "host_key_policy": cfg.ssh_host.host_key_policy,
                 "has_key": self.secret_vault.has_secret(ssh_key_slot(cfg.ssh_host.host_id)),
             },
+            "kaggle": {
+                **cfg.kaggle.to_dict(),
+                "configured": cfg.kaggle.is_configured(),
+                "has_credentials": self.secret_vault.has_secret("kaggle_credentials"),
+            },
         }
 
     def colab_configure(
@@ -880,10 +893,153 @@ class StudioService:
             local_device=prev.local_device,
             idle_timeout_minutes=prev.idle_timeout_minutes,
             ssh_host=updated_ssh,
+            kaggle=prev.kaggle,
             colab_gpu_fallback_order=prev.colab_gpu_fallback_order,
         )
         self._save_config(cfg)
         return self.colab_status()
+
+    def kaggle_configure(
+        self,
+        *,
+        username: str | None = None,
+        default_spec: KaggleAcceleratorSpec | None = None,
+        dataset_slug: str | None = None,
+        kernel_slug: str | None = None,
+        enable_internet: bool | None = None,
+        max_wall_clock_seconds: int | None = None,
+        poll_interval_seconds: int | None = None,
+        set_as_default_mode: bool = False,
+    ) -> dict[str, Any]:
+        """Persist non-secret Kaggle Cloud GPU batch configuration."""
+        prev = self.get_config()
+        kprev = prev.kaggle
+        updated_kaggle = KaggleConfig(
+            username=kprev.username if username is None else str(username).strip(),
+            default_spec=kprev.default_spec if default_spec is None else default_spec,
+            dataset_slug=kprev.dataset_slug if dataset_slug is None else str(dataset_slug).strip(),
+            kernel_slug=kprev.kernel_slug if kernel_slug is None else str(kernel_slug).strip(),
+            enable_internet=kprev.enable_internet if enable_internet is None else bool(enable_internet),
+            max_wall_clock_seconds=(
+                kprev.max_wall_clock_seconds
+                if max_wall_clock_seconds is None
+                else int(max_wall_clock_seconds)
+            ),
+            poll_interval_seconds=(
+                kprev.poll_interval_seconds
+                if poll_interval_seconds is None
+                else int(poll_interval_seconds)
+            ),
+        )
+        cfg = ColabConfig(
+            client_id=prev.client_id,
+            default_spec=prev.default_spec,
+            execution_mode="kaggle_api" if set_as_default_mode else prev.execution_mode,
+            byo_account_only=prev.byo_account_only,
+            keep_alive=prev.keep_alive,
+            allow_gpu_fallback=prev.allow_gpu_fallback,
+            local_python=prev.local_python,
+            local_device=prev.local_device,
+            idle_timeout_minutes=prev.idle_timeout_minutes,
+            ssh_host=prev.ssh_host,
+            kaggle=updated_kaggle,
+            colab_gpu_fallback_order=prev.colab_gpu_fallback_order,
+        )
+        self._save_config(cfg)
+        return self.colab_status()
+
+    def kaggle_probe(self) -> dict[str, Any]:
+        """Verify Kaggle OS Keyring credentials and return available GPU specs."""
+        return self._kaggle_backend.probe()
+
+    def _kaggle_run_target(self, run_id: str) -> tuple[StudioRunRecord, str, str]:
+        run = self._load_run(run_id)
+        if run.execution_mode != "kaggle_api":
+            raise StudioError("DF618", "The run did not use Kaggle Cloud GPU compute")
+        kmeta = run.config_summary.get("kaggle") if isinstance(run.config_summary, Mapping) else None
+        if isinstance(kmeta, Mapping):
+            owner = str(kmeta.get("username") or "").strip()
+            slug = str(kmeta.get("kernel_slug") or "").strip()
+            if owner and slug:
+                return run, owner, slug
+        cfg = self.get_config().kaggle
+        if not cfg.username or not cfg.kernel_slug:
+            raise StudioError("DF618", "Kaggle run is missing kernel_ref metadata")
+        return run, cfg.username, cfg.kernel_slug
+
+    def kaggle_poll_remote_run(self, *, run_id: str) -> dict[str, Any]:
+        run, owner, slug = self._kaggle_run_target(run_id)
+        polled = self._kaggle_backend.poll_remote_run(owner=owner, slug=slug)
+        return {"run_id": run.run_id, **polled}
+
+    def kaggle_reattach_remote_run(self, *, run_id: str) -> dict[str, Any]:
+        run, owner, slug = self._kaggle_run_target(run_id)
+        download_dir = self.studio_dir / "runs" / run.run_id
+        kmeta = run.config_summary.get("kaggle") if isinstance(run.config_summary, Mapping) else None
+        res = self._kaggle_backend.reattach_remote_run(
+            owner=owner,
+            slug=slug,
+            download_dir=download_dir,
+            kaggle_meta=dict(kmeta) if isinstance(kmeta, Mapping) else None,
+        )
+        return {"run_id": run.run_id, **res}
+
+    def _ingest_downloaded_checkpoint(
+        self,
+        *,
+        run_id: str,
+        checkpoint_zip_path: Path,
+        events: Sequence[Mapping[str, Any]] = (),
+        expected_base_model: str | None = None,
+        expected_dataset_digest: str | None = None,
+        expected_effective_settings_digest: str | None = None,
+        expected_recipe_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Safely extract, verify, and ingest a downloaded checkpoint ZIP into CheckpointStore."""
+        staging_dir = Path(tempfile.mkdtemp(dir=self.studio_dir, prefix="df_ckpt_ingest_"))
+        try:
+            safe_extract_kaggle_zip(checkpoint_zip_path, staging_dir, allow_tier2_pickles=False)
+            manifest = verify_checkpoint_manifest(
+                staging_dir,
+                expected_base_model=expected_base_model,
+                expected_dataset_digest=expected_dataset_digest,
+                expected_effective_settings_digest=expected_effective_settings_digest,
+                expected_recipe_id=expected_recipe_id,
+                require_local_verification=True,
+            )
+            store = CheckpointStore(self.studio_dir / "checkpoints")
+            stored_dir = store.put(staging_dir, manifest)
+        finally:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+        paused = any(
+            isinstance(ev, Mapping) and ev.get("stage") == "training_paused"
+            for ev in events
+        )
+        record = self._load_run(run_id)
+        artifacts = dict(record.artifacts)
+        artifacts["latest_checkpoint"] = str(stored_dir)
+        artifacts["latest_checkpoint_id"] = manifest.checkpoint_id
+        summary = dict(record.config_summary)
+        summary["checkpoint_step"] = manifest.step
+        summary["resumable"] = True
+        summary["checkpoint_provenance_trust"] = manifest.provenance_trust
+        updated = StudioRunRecord(
+            **{
+                **record.to_dict(),
+                "status": "paused_checkpoint" if paused else record.status,
+                "artifacts": artifacts,
+                "config_summary": summary,
+            }
+        )
+        self._save_run(updated)
+        return {
+            "run_id": run_id,
+            "checkpoint_path": str(stored_dir),
+            "checkpoint_id": manifest.checkpoint_id,
+            "step": manifest.step,
+            "status": updated.status,
+            "provenance_trust": manifest.provenance_trust,
+        }
 
     def ssh_probe(self, *, host_id: str = "") -> dict[str, Any]:
         """Probe the configured SSH remote GPU host and Python ML environment."""
@@ -1625,6 +1781,8 @@ class StudioService:
             return f"local_{cfg.local_device}"
         if mode == "ssh_remote":
             return f"ssh:{cfg.ssh_host.display_target()}"
+        if mode == "kaggle_api":
+            return requested_spec or cfg.kaggle.default_spec
         return requested_spec or cfg.default_spec
 
     def _resolve_execution(self, requested_mode: ExecutionMode | None) -> tuple[ExecutionMode, str | None]:
@@ -1633,9 +1791,9 @@ class StudioService:
         if mode not in VALID_EXECUTION_MODES:
             raise StudioError(
                 "DF618",
-                "execution_mode must be colab_api, notebook_fallback, local, local_mlx, or ssh_remote",
+                "execution_mode must be colab_api, notebook_fallback, local, local_mlx, ssh_remote, or kaggle_api",
             )
-        if mode == "notebook_fallback" or mode in LOCAL_EXECUTION_MODES or mode == "ssh_remote":
+        if mode == "notebook_fallback" or mode in LOCAL_EXECUTION_MODES or mode in {"ssh_remote", "kaggle_api"}:
             return mode, None
         token = self.token_store.ensure_fresh_access_token(client_id=cfg.client_id)
         return mode, token

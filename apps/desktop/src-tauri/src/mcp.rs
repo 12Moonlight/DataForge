@@ -32,6 +32,7 @@ const MCP_RESOURCE_NOT_FOUND: i64 = -32002;
 
 #[derive(Clone)]
 struct McpConfig {
+    profile: String,
     opts: CliGlobalOpts,
     max_bytes: usize,
     print_config: Option<String>,
@@ -153,11 +154,26 @@ fn parse_mcp_args(args: &[String], base_opts: &CliGlobalOpts) -> Result<McpConfi
         .unwrap_or(DEFAULT_MAX_BYTES)
         .clamp(MIN_MAX_BYTES, MAX_MAX_BYTES);
     let mut print_config: Option<String> = None;
+    let mut profile = String::from("default");
     let mut show_help = false;
 
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
+        if arg == "--profile" || arg.starts_with("--profile=") {
+            let value = if let Some(value) = arg.strip_prefix("--profile=") {
+                value
+            } else {
+                i += 1;
+                args.get(i).ok_or("Missing MCP profile")?.as_str()
+            };
+            if !matches!(value, "default" | crate::mcp_research::RESEARCH_PROFILE) {
+                return Err("Unknown MCP profile (expected default or paper2exec)".into());
+            }
+            profile = value.to_owned();
+            i += 1;
+            continue;
+        }
         if let Some(val) = arg.strip_prefix("--workspace=").or_else(|| arg.strip_prefix("--ws=")) {
             if val.trim().is_empty() {
                 return Err("missing path for --workspace".to_owned());
@@ -261,6 +277,7 @@ fn parse_mcp_args(args: &[String], base_opts: &CliGlobalOpts) -> Result<McpConfi
     }
 
     Ok(McpConfig {
+        profile,
         opts,
         max_bytes,
         print_config,
@@ -325,6 +342,9 @@ fn mcp_command_and_args(cfg: &McpConfig) -> (String, Vec<String>) {
         cmd_args.push("--cli".to_owned());
     }
     cmd_args.push("mcp".to_owned());
+    if cfg.profile == crate::mcp_research::RESEARCH_PROFILE {
+        cmd_args.extend(["--profile".into(), cfg.profile.clone()]);
+    }
     if cfg.opts.headless {
         cmd_args.push("--headless".to_owned());
     }
@@ -404,6 +424,7 @@ OPTIONS:
   -w, --workspace <DIR>   Default workspace path for the MCP session
   --actor <NAME>          Live timeline actor label (default: $DATAFORGE_ACTOR or mcp)
   --no-follow             Keep Desktop UI on current route during RPC calls
+  --profile <name>        default or paper2exec
   --max-bytes <N>         Max bytes per tool response (default: {DEFAULT_MAX_BYTES}, range: {MIN_MAX_BYTES}..{MAX_MAX_BYTES})
   --timeout <SECS>        Override RPC / wait timeout in seconds
   --print-config [CLIENT] Print MCP client config (claude|cursor|vscode|antigravity|codex)
@@ -566,6 +587,8 @@ impl McpServer {
         let resp = match method {
             "initialize" => self.handle_initialize(req_id, params),
             "ping" => jsonrpc_ok(req_id, json!({})),
+            "tools/list" if self.cfg.profile == crate::mcp_research::RESEARCH_PROFILE =>
+                jsonrpc_ok(req_id, json!({"tools": crate::mcp_research::research_tool_definitions()})),
             "tools/list" => jsonrpc_ok(req_id, json!({ "tools": tool_definitions() })),
             "tools/call" => self.handle_tools_call(req_id, params),
             "resources/list" => jsonrpc_ok(req_id, json!({ "resources": resource_definitions() })),
@@ -629,6 +652,31 @@ impl McpServer {
                 );
             }
         };
+
+        if self.cfg.profile == crate::mcp_research::RESEARCH_PROFILE {
+            if name != crate::mcp_research::RESEARCH_TOOL_NAME {
+                return jsonrpc_error(id, JSONRPC_INVALID_PARAMS, "Tool unavailable in paper2exec");
+            }
+            let workspace = PathBuf::from(self.cfg.opts.workspace.as_deref().unwrap_or("."));
+            let result = crate::mcp_research::handle_research_tool_call(
+                &workspace, &Value::Object(args), |argv| {
+                    use crate::cli_sidecar_passthrough::{resolve_sidecar_target, SidecarCliTarget};
+                    let binary = match resolve_sidecar_target() {
+                        Some(SidecarCliTarget::Binary(path)) => Some(path),
+                        _ => None,
+                    };
+                    crate::impact_commands::run_workbench_cli(argv.to_vec(), binary.as_deref())
+                        .map_err(|e| format!("research-map {} failed ({})", argv[1], e.code))
+                },
+            );
+            return match result {
+                Ok(value) => jsonrpc_ok(id, json!({
+                    "content": [{"type":"text","text":serialize_bounded_json(&value, self.cfg.max_bytes)}],
+                    "isError":false
+                })),
+                Err(message) => jsonrpc_error(id, JSONRPC_INVALID_PARAMS, &message),
+            };
+        }
 
         if !TOOLS.iter().any(|t| t.name == name) {
             return jsonrpc_error(id, JSONRPC_INVALID_PARAMS, &format!("Unknown tool: {name}"));
@@ -1169,6 +1217,10 @@ impl McpServer {
                 ("colab_disconnect", "studio.colab.disconnect"),
                 ("ssh_probe", "studio.ssh.probe"),
                 ("ssh_configure", "studio.ssh.configure"),
+                ("kaggle_probe", "studio.kaggle.probe"),
+                ("kaggle_configure", "studio.kaggle.configure"),
+                ("kaggle_poll_run", "studio.kaggle.poll_run"),
+                ("kaggle_reattach_run", "studio.kaggle.reattach_run"),
             ],
         )
     }
@@ -1885,11 +1937,31 @@ mod tests {
             ..CliGlobalOpts::default()
         };
         McpServer::new(McpConfig {
+            profile: "default".into(),
             opts,
             max_bytes,
             print_config: None,
             show_help: false,
         })
+    }
+
+    #[test]
+    fn mcp_profile_isolation() {
+        let mut server = test_server(true, DEFAULT_MAX_BYTES);
+        let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let research = json!({"name":crate::mcp_research::RESEARCH_TOOL_NAME});
+        assert_eq!(server.handle_raw_line(list).unwrap()["result"]["tools"].as_array().unwrap().len(), 15);
+        assert!(server.handle_tools_call(json!(1), Some(&research))["error"].is_object());
+        let opts = CliGlobalOpts::default();
+        assert!(parse_mcp_args(&["--profile=unknown".into()], &opts).is_err());
+        server.cfg = parse_mcp_args(&["--profile".into(),"paper2exec".into()], &opts).unwrap();
+        assert!(mcp_command_and_args(&server.cfg).1.windows(2).any(|p| p == ["--profile","paper2exec"]));
+        assert_eq!(server.handle_raw_line(list).unwrap()["result"]["tools"].as_array().unwrap().len(), 1);
+        for tool in TOOLS {
+            assert!(server.handle_tools_call(json!(1), Some(&json!({"name":tool.name})))["error"].is_object());
+        }
+        let forbidden = json!({"name":crate::mcp_research::RESEARCH_TOOL_NAME,"arguments":{"action":"broker_sign"}});
+        assert_eq!(server.handle_tools_call(json!(1), Some(&forbidden))["error"]["code"], JSONRPC_INVALID_PARAMS);
     }
 
     fn is_valid_snake_case_tool(name: &str) -> bool {
@@ -2400,6 +2472,7 @@ mod tests {
             ..CliGlobalOpts::default()
         };
         let mut srv = McpServer::new(McpConfig {
+            profile: "default".into(),
             opts,
             max_bytes: DEFAULT_MAX_BYTES,
             print_config: None,

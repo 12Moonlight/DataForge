@@ -261,7 +261,23 @@ def normalize_text_training_settings(
     payload.update(overrides)
     training_settings = {
         key: value for key, value in payload.items()
-        if key not in {"dataset_path", "output_name", "colab_gpu_fallback_order", "preference_source", "pair_trait_filter"}
+        if key not in {
+            "dataset_path",
+            "output_name",
+            "colab_gpu_fallback_order",
+            "preference_source",
+            "pair_trait_filter",
+            "resume_from_checkpoint",
+            "fallback_resume_checkpoint",
+            "strict_resume",
+            "max_wall_clock_seconds",
+            "checkpoint_archive_path",
+            "resume_checkpoint_archive",
+            "output_dir",
+            "execution_mode",
+            "runtime_spec",
+            "pin_single_gpu",
+        }
     }
     training_settings.setdefault("target_modules", "auto")
     source_path = config.sft_jsonl_path if dataset_source_path is None else dataset_source_path
@@ -633,7 +649,11 @@ def main() -> None:
 
     device = _select_device(torch)
     _check_training_runtime(device)
-    has_unsloth = device == "cuda" and importlib.util.find_spec("unsloth") is not None
+    has_unsloth = (
+        device == "cuda"
+        and getattr(torch.cuda, "get_device_capability", lambda: (7, 5))() >= (7, 5)
+        and importlib.util.find_spec("unsloth") is not None
+    )
     checkpointing = CONFIG.get("gradient_checkpointing")
     if checkpointing == "unsloth" and not has_unsloth:
         raise RuntimeError("DF618: Unsloth checkpointing requires NVIDIA CUDA and Unsloth")
@@ -851,6 +871,10 @@ def main() -> None:
         if "max_prompt_length" in cfg_sig:
             common_args["max_prompt_length"] = min(max_seq - 1, 512, max(64, max_seq // 2))
         common_args.update(beta=CONFIG["beta"], save_strategy="steps", save_steps=50, save_total_limit=2)
+    elif CONFIG.get("max_wall_clock_seconds"):
+        common_args.setdefault("save_strategy", "steps")
+        common_args.setdefault("save_steps", max(10, min(200, total_steps // 4 or 10)))
+        common_args.setdefault("save_total_limit", 1)
     _apply_pro_trainer_args(common_args, cfg_sig, eval_dataset)
     if objective == "sft" and "packing" in CONFIG and "packing" in cfg_sig:
         common_args["packing"] = CONFIG["packing"]

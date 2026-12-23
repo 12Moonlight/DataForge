@@ -45,9 +45,14 @@ export function ColabCell({
   return (
     <section
       className={`colab-cell${collapsed ? " is-collapsed" : ""}${className ? ` ${className}` : ""}`}
+      data-tui-cell="true" style={{ display: "block", border: 0, borderRadius: 0 }}
       aria-labelledby={ariaLabelledBy}
     >
-      <div className="colab-gutter">
+      <div className="colab-cell-strip" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <code className="colab-index">[{index}]</code>
+        <strong>{!collapsed && "· "}{collapsedTitle}</strong>
+        <span className="d5-badge">{effectiveStatus}</span>
+        {durationBadge && <span className="d5-badge">{durationBadge}</span>}
         {interactive ? (
           <button
             type="button"
@@ -64,7 +69,6 @@ export function ColabCell({
             {status === "done" ? "✓" : "▶"}
           </span>
         )}
-        <span className="colab-index">[{index}]</span>
         {onToggleCollapse && (
           <button
             type="button"
@@ -79,12 +83,6 @@ export function ColabCell({
         )}
       </div>
       <div className="colab-cell-body">
-        {collapsed && collapsedTitle && (
-          <div className="colab-collapsed-summary">
-            <strong>{collapsedTitle}</strong>
-            {durationBadge && <span className="d5-badge">{durationBadge}</span>}
-          </div>
-        )}
         <div className="colab-cell-content" hidden={collapsed}>
           {children}
         </div>
@@ -127,7 +125,7 @@ export function NotebookToolbar<T extends string>({
   colabSetupActive?: boolean;
 }) {
   return (
-    <div className="studio-notebook-bar">
+    <div className="studio-notebook-bar notebook-tui">
       <div className="notebook-tabs" role="tablist" aria-label={ariaLabel}>
         {tabs.map((tab) => (
           <button
@@ -135,6 +133,7 @@ export function NotebookToolbar<T extends string>({
             id={tab.labelId}
             type="button"
             role="tab"
+            style={{ border: 0, borderRadius: 0, background: "transparent", borderBottom: active === tab.id ? "2px solid currentColor" : "2px solid transparent" }}
             aria-selected={active === tab.id}
             className={`notebook-tab${active === tab.id ? " active" : ""}`}
             onClick={() => onSelect(tab.id)}
@@ -221,5 +220,6 @@ export function formatRunStatus(status: string, t: (key: TranslationKey) => stri
     cancelled: "studio.runStatus.cancelled",
     ready_for_colab_notebook: "studio.runStatus.ready_for_colab_notebook",
   };
+  if (status === "paused_checkpoint") return "Checkpoint saved (paused)";
   return keyMap[status] ? t(keyMap[status]) : status;
 }

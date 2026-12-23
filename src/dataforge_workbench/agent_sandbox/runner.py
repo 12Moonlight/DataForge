@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import signal
 import subprocess
@@ -23,6 +25,38 @@ from .policy import (
     authorize_tool_call,
     valid_timeout,
 )
+
+
+def parse_strict_json_stdout(raw_bytes: bytes) -> object:
+    """Read exactly one UTF-8 JSON value, with unique keys at every depth."""
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON key")
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError(f"Invalid JSON constant: {value}")
+
+    text = raw_bytes.decode("utf-8", errors="strict").lstrip(" \t\r\n")
+    decoder = json.JSONDecoder(object_pairs_hook=unique_object, parse_constant=reject_constant)
+    value, end = decoder.raw_decode(text)
+    if text[end:].strip(" \t\r\n"):
+        raise ValueError("Trailing data after JSON value")
+    return value
+
+
+def _output_fields(stdout: bytes, stderr: bytes) -> dict:
+    return {
+        "stdout_sha256": hashlib.sha256(stdout).hexdigest(),
+        "stderr_sha256": hashlib.sha256(stderr).hexdigest(),
+        "stdout_byte_len": len(stdout),
+        "stderr_byte_len": len(stderr),
+        "stdout": stdout.decode(errors="ignore"),
+        "stderr": stderr.decode(errors="ignore"),
+    }
 
 
 def _capture(proc, limit, deadline, cancelled, external):
@@ -125,8 +159,7 @@ class SandboxedToolRunner:
         def stopped(decision, reason):
             return {
                 "exit_code": None,
-                "stdout": "",
-                "stderr": "",
+                **_output_fields(b"", b""),
                 "truncated": False,
                 "audit": receipt(name, token, decision, reason, start),
             }
@@ -205,8 +238,7 @@ class SandboxedToolRunner:
         reason = "exited" if decision == "allowed" else decision
         return {
             "exit_code": proc.returncode,
-            "stdout": buffers[0].decode(errors="ignore"),
-            "stderr": buffers[1].decode(errors="ignore"),
+            **_output_fields(bytes(buffers[0]), bytes(buffers[1])),
             "truncated": truncated,
             "audit": receipt(
                 name,

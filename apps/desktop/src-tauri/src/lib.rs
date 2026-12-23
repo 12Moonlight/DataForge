@@ -1,6 +1,8 @@
 pub mod cli_fast;
 mod cli_sidecar_passthrough;
 pub mod mcp;
+#[allow(dead_code)]
+mod mcp_research;
 mod live_ipc;
 mod discovery;
 mod update_download;
@@ -16,6 +18,8 @@ mod local_profile_clipboard;
 mod local_chat_v11;
 mod behavior_commands;
 mod research_map_commands;
+mod research_agent_runner;
+mod voice_stt;
 mod impact_commands;
 #[cfg(unix)]
 mod process_tree;
@@ -23,6 +27,7 @@ pub mod secrets;
 mod app_updater;
 mod app_shutdown;
 mod types;
+mod diagnostics_preflight;
 mod workspace_prefs;
 mod sidecar_protocol;
 mod studio_commands;
@@ -96,6 +101,7 @@ const SOURCE_DROP_EXTENSIONS: &[&str] = &[
     ".m4a", ".flac", ".aac", ".ogg", ".mp4", ".mov", ".mkv", ".webm",
 ];
 
+const RESEARCH_DROP_EXTENSIONS: &[&str] = &[".tex", ".bib", ".rst", ".zip", ".gz", ".tgz", ".tar"];
 const PAIRS_DROP_EXTENSIONS: &[&str] = &[".jsonl", ".csv", ".tsv"];
 
 fn classify_dropped_file_path(path: &Path) -> Result<DroppedFilePayload, DesktopDiagnostic> {
@@ -142,7 +148,7 @@ fn classify_dropped_file_path(path: &Path) -> Result<DroppedFilePayload, Desktop
             kind: if has_safetensors {
                 "weights".to_owned()
             } else {
-                "unsupported".to_owned()
+                "directory".to_owned()
             },
         });
     }
@@ -161,6 +167,8 @@ fn classify_dropped_file_path(path: &Path) -> Result<DroppedFilePayload, Desktop
         .unwrap_or_default();
     let kind = if SOURCE_DROP_EXTENSIONS.contains(&suffix.as_str()) {
         "source"
+    } else if RESEARCH_DROP_EXTENSIONS.contains(&suffix.as_str()) {
+        "research"
     } else if PAIRS_DROP_EXTENSIONS.contains(&suffix.as_str()) {
         "pairs"
     } else if suffix == ".safetensors" {
@@ -2465,9 +2473,14 @@ fn request_app_shutdown(app: &tauri::AppHandle, code: i32, prevent_exit: impl Fn
     let live = Arc::clone(app.state::<Arc<live_ipc::LiveState>>().inner());
     let engine = Arc::clone(app.state::<Arc<managed_llama::Controller>>().inner());
     let local_serve = Arc::clone(app.state::<Arc<local_serve_owner::LocalServeController>>().inner());
+    app.state::<voice_stt::VoiceSttController>().shutdown();
+    let pty = Arc::clone(app.state::<Arc<research_agent_runner::AgentPtyController>>().inner());
+    let research_agent = Arc::clone(app.state::<Arc<research_agent_runner::Paper2ExecAgentController>>().inner());
     let app = app.clone();
     ticket.schedule(
         move |deadline| {
+            pty.shutdown_all();
+            research_agent.shutdown();
             local_serve.shutdown();
             engine.shutdown();
             live_ipc::shutdown_live_server(&live);
@@ -2599,6 +2612,9 @@ pub fn run() {
         .manage(control)
         .manage(Arc::new(managed_llama::Controller::default()))
         .manage(Arc::new(local_serve_owner::LocalServeController::new()))
+        .manage(voice_stt::VoiceSttController::default())
+        .manage(Arc::new(research_agent_runner::AgentPtyController::default()))
+        .manage(Arc::new(research_agent_runner::Paper2ExecAgentController::new()))
         .manage(Arc::new(app_shutdown::Gate::default()))
         .manage(Arc::new(Mutex::new(WorkspacePreference::default())))
         .manage(Arc::new(live_ipc::LiveState::default()))
@@ -2642,6 +2658,8 @@ pub fn run() {
             export_pick_destination,
             export_prepare,
             export_run,
+            diagnostics_preflight::diagnostics_preflight,
+            diagnostics_preflight::diagnostics_mic_test,
             diagnostics_status,
             diagnostics_doctor,
             diagnostics_verify,
@@ -2701,6 +2719,20 @@ pub fn run() {
             impact_commands::impact_export_report,
             impact_commands::impact_lora_sweep,
             research_map_commands::research_map,
+            research_map_commands::research_accept_dropped,
+            research_map_commands::research_pick_source,
+            research_agent_runner::research_agent_models,
+            voice_stt::research_agent_voice_start,
+            voice_stt::research_agent_voice_stop,
+            voice_stt::research_agent_voice_cancel,
+            research_agent_runner::research_agent_pty_start,
+            research_agent_runner::research_agent_pty_write,
+            research_agent_runner::research_agent_pty_resize,
+            research_agent_runner::research_agent_pty_kill,
+            research_agent_runner::research_agent_engines,
+            research_agent_runner::research_agent_run,
+            research_agent_runner::research_agent_install,
+            research_agent_runner::research_agent_cancel,
             behavior_commands::behavior_list,
             behavior_commands::behavior_capture,
             behavior_commands::behavior_approve,
@@ -2746,6 +2778,10 @@ pub fn run() {
             studio_hf_push,
             studio_ssh_configure,
             studio_ssh_probe,
+            studio_kaggle_configure,
+            studio_kaggle_probe,
+            studio_kaggle_poll_run,
+            studio_kaggle_reattach_run,
             secrets_status,
             secrets_set,
             secrets_delete,

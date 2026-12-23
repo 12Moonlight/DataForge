@@ -12,7 +12,24 @@ from uuid import uuid4
 
 from ..state.locks import LocalFileLock
 from ..studio.models import atomic_write_text
-from .schema import validate_input_files, validate_research_map, workspace_path
+from .contracts import HASH_FIELDS, ClaimFidelityRecord, compute_spec_hash
+from .fidelity_store import (
+    checked_ref,
+    fidelity_directory,
+    fidelity_ref,
+    load_claim_fidelity,
+    receipt_matches,
+    save_claim_fidelity,
+)
+from .loader import validate_snapshot
+from .schema import validate_input_files, workspace_path
+from .schema_v2 import (
+    PROFILES,
+    SCHEMA_VERSION_V2,
+    check_id,
+    valid_hash,
+    validate_research_map_v2,
+)
 
 STORE_VERSION = "1.0"
 
@@ -38,7 +55,10 @@ class ResearchMapStore:
             r"[\w-][\w.-]*", project_id
         ):
             raise ValueError("Invalid project ID")
-        return workspace_path(Path("research_map") / (project_id + suffix), self.root)
+        path = self.root / "research_map" / (project_id + suffix)
+        if path.parent.is_symlink() or path.is_symlink():
+            raise ValueError("Symlink in project path")
+        return workspace_path(path, self.root)
 
     def _write(self, project):
         atomic_write_text(
@@ -47,7 +67,7 @@ class ResearchMapStore:
         )
 
     def create_project(self, rmap):
-        rmap = validate_research_map(rmap, self.root)
+        rmap = validate_snapshot(rmap, self.root)
         params = (
             rmap.nodes[0].parameters
             if len(rmap.nodes) == 1
@@ -55,7 +75,7 @@ class ResearchMapStore:
         )
         project = {
             "id": rmap.id,
-            "store_version": STORE_VERSION,
+            "store_version": rmap.schema_version,
             "revision": 1,
             "map": rmap.to_dict(),
             "branches": {
@@ -79,13 +99,26 @@ class ResearchMapStore:
             self._write(project)
         return project
 
-    def load_project(self, project_id):
+    def _read_snapshot(self, project_id):
         project = json.loads(self._path(project_id).read_text(encoding="utf-8"))
         if (
-            project.get("store_version") != STORE_VERSION
+            not isinstance(project, dict)
+            or project.get("store_version") not in (STORE_VERSION, SCHEMA_VERSION_V2)
             or project.get("id") != project_id
         ):
             raise ValueError("Unsupported store version or mismatched project ID")
+        return project
+
+    def load_project(self, project_id):
+        project = self._read_snapshot(project_id)
+        if project["store_version"] == SCHEMA_VERSION_V2:
+            rmap = validate_research_map_v2(project.get("map"), self.root)
+            if rmap.id != project_id:
+                raise ValueError("Mismatched map ID")
+            rmap.fidelity_refs = [
+                checked_ref(self.root, rmap, ref) for ref in rmap.fidelity_refs
+            ]
+            project["map"] = rmap.to_dict()
         return project
 
     @contextmanager
@@ -198,4 +231,170 @@ class ResearchMapStore:
             if changed:
                 project["revision"] += 1
                 self._write(project)
+        return project
+
+    def upgrade_project_to_v2(self, project_id, profile="algo.deterministic"):
+        with LocalFileLock(self._path(project_id, ".lock"), timeout=10):
+            project = self.load_project(project_id)
+            if project["store_version"] == SCHEMA_VERSION_V2:
+                return project
+            if profile not in PROFILES:
+                raise ValueError("Invalid profile")
+            data = project["map"]
+            findings = data.get("findings", {})
+            pin = {
+                k: findings[k]
+                for k in ("raw_source_sha256", "extracted_text_sha256", "math_fidelity")
+                if k in findings
+            }
+            data.update(
+                schema_version=SCHEMA_VERSION_V2,
+                profile=profile,
+                source_pin=pin,
+                invalidation={"source_hash": pin.get("raw_source_sha256", "")},
+                fidelity_refs=[],
+            )
+            rmap = validate_research_map_v2(data, self.root)
+            ids = [check_id(n.id) for n in rmap.nodes]
+            folder = fidelity_directory(self.root, project_id)
+            if any((folder / (cid + ".json")).exists() for cid in ids):
+                raise ValueError("Refusing to overwrite existing claim evidence")
+            backup = self._path(project_id, ".v1.backup.json")
+            if (
+                backup.exists()
+                and json.loads(backup.read_bytes()).get("id") != project_id
+            ):
+                raise ValueError("Backup path belongs to another project")
+            if not backup.exists():
+                with backup.open("xb") as stream:
+                    stream.write(self._path(project_id).read_bytes())
+            folder.mkdir(exist_ok=True)
+            project.update(
+                store_version=SCHEMA_VERSION_V2,
+                map=rmap.to_dict(),
+                revision=project["revision"] + 1,
+            )
+            for cid in ids:
+                record = ClaimFidelityRecord(
+                    cid, profile, invalidation=rmap.invalidation
+                )
+                self._save_claim(project, record)
+            self._write(project)
+        return project
+
+    def _claim(self, project, ref):
+        record = load_claim_fidelity(
+            self.root, project["id"], ref["claim_id"], ref["sha256"]
+        )
+        if record.profile != project["map"]["profile"]:
+            raise ValueError("Profile mismatch")
+        return record
+
+    def _save_claim(self, project, record):
+        pid = project["id"]
+        digest = save_claim_fidelity(self.root, pid, record)
+        ref = asdict(fidelity_ref(self.root, pid, record, digest))
+        refs = project["map"]["fidelity_refs"]
+        for existing in refs:
+            if existing["claim_id"] == record.claim_id:
+                existing.update(ref)
+                return existing
+        refs.append(ref)
+        return ref
+
+    @staticmethod
+    def _refs(project, claim_ids=None):
+        if project["store_version"] != SCHEMA_VERSION_V2:
+            raise ValueError("Upgrade project to v2 first")
+        refs = project["map"]["fidelity_refs"]
+        if claim_ids is None:
+            return refs
+        if set(claim_ids) - {r["claim_id"] for r in refs}:
+            raise ValueError("Unknown claim")
+        return [r for r in refs if r["claim_id"] in claim_ids]
+
+    def get_fidelity(self, project_id, claim_id=None):
+        project = self.load_project(project_id)
+        if claim_id is None:
+            return {"fidelity_refs": self._refs(project)}
+        ref = self._refs(project, [claim_id])[0]
+        return {"record": self._claim(project, ref).to_dict(), "ref": ref}
+
+    def put_fidelity(self, project_id, claim_id, payload):
+        if (
+            not isinstance(payload, dict)
+            or payload.get("claim_id", claim_id) != claim_id
+        ):
+            raise ValueError("Invalid claim payload")
+        with self._edit(project_id) as project:
+            refs = self._refs(project)
+            profile = project["map"]["profile"]
+            record = ClaimFidelityRecord.from_dict(
+                {"profile": profile, **payload, "claim_id": claim_id}
+            )
+            if record.profile != profile:
+                raise ValueError("Profile mismatch")
+            prior = next((r for r in refs if r["claim_id"] == claim_id), None)
+            required = project["map"]["invalidation"].copy()
+            if prior:
+                old = self._claim(project, prior)
+                required.update(
+                    {k: v for k, v in vars(old.expected_hashes).items() if v}
+                )
+            for key, value in required.items():
+                if value:
+                    setattr(record.expected_hashes, key, value)
+            if prior is None and not record.invalidation.source_hash:
+                project_source_hash = project["map"]["invalidation"].get(
+                    "source_hash", ""
+                )
+                if project_source_hash:
+                    record.invalidation.source_hash = project_source_hash
+            record.invalidation.spec_hash = compute_spec_hash(record)
+            if not receipt_matches(self.root, project_id, record):
+                record.broker_receipt = None
+            ref = self._save_claim(project, record)
+        return {"ref": ref, "record": record.to_dict()}
+
+    def resolve_discrepancy(
+        self, project_id, claim_id, discrepancy_id, resolution, rationale=""
+    ):
+        if resolution not in ("paper_literal", "repo_canonical"):
+            raise ValueError("Invalid resolution")
+        with self._edit(project_id) as project:
+            record = self._claim(project, self._refs(project, [claim_id])[0])
+            matches = [
+                e for e in record.discrepancies.entries if e.id == discrepancy_id
+            ]
+            if len(matches) != 1:
+                raise ValueError("Unknown or ambiguous discrepancy")
+            matches[0].resolution = resolution
+            matches[0].rationale = rationale
+            record.invalidation.spec_hash = compute_spec_hash(record)
+            record.broker_receipt = None
+            ref = self._save_claim(project, record)
+        return {"ref": ref, "record": record.to_dict()}
+
+    def invalidate_claims(
+        self,
+        project_id,
+        changed_level: str,
+        new_hash: str,
+        claim_ids: list[str] | None = None,
+    ):
+        if changed_level not in HASH_FIELDS or not valid_hash(new_hash):
+            raise ValueError("Invalid level or SHA-256")
+        key = HASH_FIELDS[changed_level]
+        with self._edit(project_id) as project:
+            refs = self._refs(project, claim_ids)
+            if claim_ids is None:
+                project["map"]["invalidation"][key] = new_hash
+            for ref in refs:
+                record = self._claim(project, ref)
+                setattr(record.expected_hashes, key, new_hash)
+                record.broker_receipt = None
+                self._save_claim(project, record)
+                ref.update(
+                    ui_state="STALE_OR_FAILED", reason_code="stale_" + changed_level
+                )
         return project

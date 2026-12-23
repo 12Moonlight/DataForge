@@ -191,6 +191,8 @@ export function SettingsPage({
   workspaceKey,
   theme,
   setTheme,
+  tuiBorder,
+  setTuiBorder,
   language,
   setLanguage,
   liveIpcInfo,
@@ -203,6 +205,8 @@ export function SettingsPage({
   workspaceKey: string;
   theme: Theme;
   setTheme: (value: Theme) => void;
+  tuiBorder?: "tui" | "hairline";
+  setTuiBorder?: (next: "tui" | "hairline") => void;
   language: "en" | "vi";
   setLanguage: (value: "en" | "vi") => void;
   liveIpcInfo: LiveIpcStatus | null;
@@ -249,10 +253,11 @@ export function SettingsPage({
       pushToast({ kind: "success", title: t("settings.cliQuickstartCopied") });
     } catch { /* Clipboard access can be denied by the webview. */ }
   }
-  const choices: { id: Theme; label: TranslationKey; detail: TranslationKey }[] = [
-    { id: "system", label: "settings.system", detail: "settings.followSystem" },
-    { id: "light", label: "settings.light", detail: "settings.bright" },
-    { id: "dark", label: "settings.dark", detail: "settings.lowLight" },
+  const choices: { id: Theme; label: string; detail: string }[] = [
+    { id: "system", label: t("settings.system"), detail: t("settings.followSystem") },
+    { id: "light", label: t("settings.light"), detail: t("settings.bright") },
+    { id: "dark", label: t("settings.dark"), detail: t("settings.lowLight") },
+    { id: "amber", label: "Warm Forge", detail: language === "vi" ? "Hổ phách ấm (Dark)" : "Warm amber dark" },
   ];
 
   const updateButtonLabel =
@@ -288,11 +293,34 @@ export function SettingsPage({
           {choices.map((choice) => (
             <button key={choice.id} className={`theme-choice${theme === choice.id ? " selected" : ""}`} type="button" aria-pressed={theme === choice.id} onClick={() => setTheme(choice.id)}>
               <span className={`theme-preview ${choice.id}`} aria-hidden="true"><span /><span /><span /></span>
-              <span className="theme-choice-copy"><strong>{t(choice.label)}</strong><span>{t(choice.detail)}</span></span>
+              <span className="theme-choice-copy"><strong>{choice.label}</strong><span>{choice.detail}</span></span>
               <span className="theme-check" aria-hidden="true">{theme === choice.id ? "✓" : ""}</span>
             </button>
           ))}
         </div>
+        {setTuiBorder && (
+          <div className="settings-border-row">
+            <span className="settings-border-label">{language === "vi" ? "Kiểu viền khung" : "Frame border style"}</span>
+            <div className="settings-border-toggle" role="group" aria-label={language === "vi" ? "Kiểu viền khung" : "Frame border style"}>
+              <button
+                type="button"
+                className={`df-subtab${tuiBorder !== "hairline" ? " active" : ""}`}
+                aria-pressed={tuiBorder !== "hairline"}
+                onClick={() => setTuiBorder("tui")}
+              >
+                TUI Legend [ ... ]
+              </button>
+              <button
+                type="button"
+                className={`df-subtab${tuiBorder === "hairline" ? " active" : ""}`}
+                aria-pressed={tuiBorder === "hairline"}
+                onClick={() => setTuiBorder("hairline")}
+              >
+                Hairline Grid
+              </button>
+            </div>
+          </div>
+        )}
       </article>
       <ModelStorageCard />
       <article className="settings-card settings-language-card" aria-labelledby="language-title">

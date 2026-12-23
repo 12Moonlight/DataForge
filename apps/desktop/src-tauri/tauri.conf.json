@@ -34,7 +34,8 @@
     "longDescription": "A local desktop shell for the DataForge data preparation workflow.",
     "macOS": {
       "minimumSystemVersion": "11.0",
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "entitlements": "Entitlements.plist"
     },
     "windows": {
       "webviewInstallMode": {

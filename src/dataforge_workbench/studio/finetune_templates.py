@@ -83,7 +83,12 @@ def _bnb_model_kwargs(torch, device, mode):
         )
     else:
         quantization = BitsAndBytesConfig(load_in_8bit=True)
-    return {{"quantization_config": quantization, "device_map": "auto"}}
+    import os
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES", "")
+    single_pin = bool(CONFIG.get("pin_single_gpu")) or (
+        bool(visible.strip()) and "," not in visible.strip()
+    )
+    return {{"quantization_config": quantization, "device_map": {{"": 0}} if single_pin else "auto"}}
 
 
 def _check_loaded_quantization(model):
@@ -553,9 +558,15 @@ def _render_train_telemetry_callback() -> str:
         def __init__(self):
             super().__init__()
             self._started_at = None
+            self._process_started_at = float(globals().get("PROCESS_START_MONOTONIC", time.monotonic()))
+            self._max_wall_clock_s = int(CONFIG.get("max_wall_clock_seconds") or 0)
+            self._step_started_at = None
+            self._max_step_s = 0.0
+            self.wall_clock_triggered = False
 
         def on_train_begin(self, args, state, control, **kwargs):
             self._started_at = time.monotonic()
+            self._step_started_at = self._started_at
             total_steps = int(getattr(state, "max_steps", 0) or 0)
             fields: dict[str, object] = {}
             if total_steps > 0:
@@ -565,15 +576,173 @@ def _render_train_telemetry_callback() -> str:
             return control
 
         def on_step_end(self, args, state, control, **kwargs):
+            now = time.monotonic()
+            if self._step_started_at is not None:
+                step_dt = max(0.0, now - self._step_started_at)
+                if step_dt > self._max_step_s:
+                    self._max_step_s = step_dt
+            self._step_started_at = now
             if save_final_checkpoint and state.global_step == state.max_steps:
                 control.should_save = True
+            if (
+                self._max_wall_clock_s > 0
+                and not self.wall_clock_triggered
+                and getattr(state, "max_steps", 0)
+                and state.global_step < state.max_steps
+            ):
+                elapsed_s = now - self._process_started_at
+                reserve_s = max(120.0, min(1800.0, 3.0 * self._max_step_s + 120.0))
+                if elapsed_s + reserve_s >= self._max_wall_clock_s:
+                    self.wall_clock_triggered = True
+                    control.should_save = True
+                    control.should_training_stop = True
+                    emit(
+                        "training_paused",
+                        reason="wall_clock_guard",
+                        step=int(getattr(state, "global_step", 0) or 0),
+                        total_steps=int(getattr(state, "max_steps", 0) or 0),
+                        elapsed_s=round(elapsed_s, 1),
+                        max_wall_clock_seconds=self._max_wall_clock_s,
+                    )
             return control
+
+        def _write_portable_checkpoint_manifest(self, checkpoint: Path, step: int) -> dict[str, object] | None:
+            import hashlib
+            import os
+            import tempfile
+            import zipfile
+            from datetime import UTC, datetime
+
+            state_file = checkpoint / "trainer_state.json"
+            if state_file.is_file() and not state_file.is_symlink():
+                try:
+                    raw_state = json.loads(state_file.read_text(encoding="utf-8"))
+                    if isinstance(raw_state, dict) and raw_state.get("best_model_checkpoint"):
+                        raw_state["best_model_checkpoint"] = None
+                        tmp_fd, tmp_name = tempfile.mkstemp(dir=checkpoint, prefix=".df_state_")
+                        try:
+                            with os.fdopen(tmp_fd, "w", encoding="utf-8") as fh:
+                                json.dump(raw_state, fh, ensure_ascii=False, indent=2)
+                            os.replace(tmp_name, state_file)
+                        except Exception:
+                            try:
+                                os.unlink(tmp_name)
+                            except OSError:
+                                pass
+                            raise
+                except Exception:
+                    pass
+
+            resume_mode = str(CONFIG.get("resume_mode") or "adapter_weights_warm_start")
+            unsafe_exts = {".pt", ".pth", ".bin", ".pkl", ".ckpt"}
+            files: list[dict[str, object]] = []
+            for item in sorted(checkpoint.rglob("*"), key=lambda p: p.as_posix()):
+                if item.is_symlink():
+                    raise RuntimeError(f"DF618: Symlink detected in checkpoint directory: {item.name}")
+                if not item.is_file():
+                    continue
+                rel = item.relative_to(checkpoint).as_posix()
+                if rel == "checkpoint_manifest.json" or rel.startswith(".df_"):
+                    continue
+                hasher = hashlib.sha256()
+                size = 0
+                with item.open("rb") as fh:
+                    while chunk := fh.read(1024 * 1024):
+                        hasher.update(chunk)
+                        size += len(chunk)
+                files.append({
+                    "rel_path": rel,
+                    "sha256": f"sha256:{hasher.hexdigest()}",
+                    "byte_size": size,
+                })
+            if not files:
+                return None
+            files.sort(key=lambda entry: str(entry["rel_path"]))
+            dataset_sha = str(CONFIG.get("dataset_sha256") or "").strip().removeprefix("sha256:")
+            dataset_digest = f"sha256:{dataset_sha}" if dataset_sha else ""
+            recipe_id = str(CONFIG.get("recipe_id") or "")
+            plan_digest = str(CONFIG.get("plan_digest") or "")
+            eff_digest = str(CONFIG.get("effective_settings_digest") or "")
+            base_model = str(CONFIG.get("base_model") or "")
+            model_revision = str(CONFIG.get("model_revision") or "")
+            canonical_payload = {
+                "schema_version": "1.0",
+                "step": int(step),
+                "recipe_id": recipe_id,
+                "plan_digest": plan_digest,
+                "dataset_digest": dataset_digest,
+                "effective_settings_digest": eff_digest,
+                "base_model": base_model,
+                "model_revision": model_revision,
+                "adapter_format": "peft_lora",
+                "files": files,
+            }
+            cid = "sha256:" + hashlib.sha256(
+                json.dumps(canonical_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            manifest = {
+                **canonical_payload,
+                "checkpoint_id": cid,
+                "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "provenance_trust": "remote_self_reported",
+                "source_provider": str(CONFIG.get("execution_mode") or ""),
+                "resume_mode": resume_mode,
+            }
+            manifest_path = checkpoint / "checkpoint_manifest.json"
+            tmp_fd, tmp_name = tempfile.mkstemp(dir=checkpoint, prefix=".df_manifest_")
+            try:
+                with os.fdopen(tmp_fd, "w", encoding="utf-8") as fh:
+                    json.dump(manifest, fh, ensure_ascii=False, sort_keys=True, indent=2)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp_name, manifest_path)
+            except Exception:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
+
+            out: dict[str, object] = {"checkpoint_id": cid}
+            archive_target = CONFIG.get("checkpoint_archive_path")
+            if archive_target:
+                zip_path = Path(str(archive_target))
+                zip_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp_zip = zip_path.with_name(f".{zip_path.name}.tmp")
+                with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for entry in files:
+                        rel = str(entry["rel_path"])
+                        if resume_mode == "adapter_weights_warm_start" and Path(rel).suffix.lower() in unsafe_exts:
+                            continue
+                        zf.write(checkpoint / rel, arcname=rel)
+                    zf.write(manifest_path, arcname="checkpoint_manifest.json")
+                os.replace(tmp_zip, zip_path)
+                zhash = hashlib.sha256()
+                zsize = 0
+                with zip_path.open("rb") as fh:
+                    while chunk := fh.read(1024 * 1024):
+                        zhash.update(chunk)
+                        zsize += len(chunk)
+                out.update(
+                    checkpoint_zip_path=str(zip_path.resolve()),
+                    checkpoint_zip_bytes=zsize,
+                    checkpoint_zip_sha256=f"sha256:{zhash.hexdigest()}",
+                )
+            return out
 
         def on_save(self, args, state, control, **kwargs):
             if args.should_save:
                 checkpoint = Path(args.output_dir) / f"checkpoint-{state.global_step}"
                 if checkpoint.is_dir():
-                    emit("checkpoint", step=state.global_step, path=str(checkpoint.resolve()))
+                    extra: dict[str, object] = {}
+                    try:
+                        meta = self._write_portable_checkpoint_manifest(checkpoint, int(state.global_step))
+                        if meta:
+                            extra.update(meta)
+                    except Exception as exc:
+                        emit("checkpoint_warning", step=int(state.global_step), error=str(exc))
+                    event_kind = "checkpoint_flushed" if self.wall_clock_triggered else "checkpoint"
+                    emit(event_kind, step=state.global_step, path=str(checkpoint.resolve()), **extra)
             return control
 
         def on_log(self, args, state, control, logs=None, **kwargs):
@@ -690,8 +859,31 @@ def _render_training_resume_helper() -> str:
     raw_files = manifest_data.get("files")
     if not isinstance(raw_files, list) or not raw_files:
         raise ValueError("checkpoint_manifest.json must list at least one file")
+    expected_cid_cfg = str(CONFIG.get("expected_checkpoint_id") or "").strip().lower()
+    if expected_cid_cfg and cid != expected_cid_cfg:
+        raise ValueError(f"Checkpoint checkpoint_id mismatch: expected {expected_cid_cfg!r}, got {cid!r}")
     import hashlib
+    import os
 
+    canonical_payload = {
+        "schema_version": manifest_data.get("schema_version"),
+        "step": manifest_data.get("step"),
+        "recipe_id": manifest_data.get("recipe_id", ""),
+        "plan_digest": manifest_data.get("plan_digest", ""),
+        "dataset_digest": manifest_data.get("dataset_digest", ""),
+        "effective_settings_digest": manifest_data.get("effective_settings_digest", ""),
+        "base_model": manifest_data.get("base_model", ""),
+        "model_revision": manifest_data.get("model_revision", ""),
+        "adapter_format": manifest_data.get("adapter_format", "peft_lora"),
+        "files": sorted(raw_files, key=lambda e: str(e.get("rel_path") or "") if isinstance(e, dict) else ""),
+    }
+    recomputed_cid = "sha256:" + hashlib.sha256(
+        json.dumps(canonical_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    if recomputed_cid != cid:
+        raise ValueError("Checkpoint manifest checkpoint_id does not match content digest")
+
+    listed_rels: set[str] = set()
     for entry in raw_files:
         if not isinstance(entry, dict):
             raise ValueError("checkpoint_manifest.json file entry must be an object")
@@ -724,6 +916,22 @@ def _render_training_resume_helper() -> str:
                 actual_size += len(chunk)
         if f"sha256:{hasher.hexdigest()}" != expected_sha or actual_size != expected_size:
             raise ValueError(f"Checkpoint file integrity mismatch for {rel!r}")
+        listed_rels.add(rel)
+
+    for dirpath, dirnames, filenames in os.walk(checkpoint, followlinks=False):
+        dp = Path(dirpath)
+        for dname in dirnames:
+            if (dp / dname).is_symlink():
+                raise ValueError(f"Symlink directory detected inside checkpoint: {dname!r}")
+        for fname in filenames:
+            fp = dp / fname
+            if fp.is_symlink():
+                raise ValueError(f"Symlink detected inside checkpoint: {fname!r}")
+            rel = fp.relative_to(checkpoint).as_posix()
+            if rel == "checkpoint_manifest.json":
+                continue
+            if rel not in listed_rels:
+                raise ValueError(f"Unexpected extra file in checkpoint directory: {rel!r}")
     return str(checkpoint)'''
 
 

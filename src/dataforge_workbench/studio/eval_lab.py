@@ -454,8 +454,15 @@ class EvalSuiteResult(_EvalContract):
     duplicate_sample_ids: tuple[str, ...] | None = None
     tool_call_breakdown: dict[str, float] | None = None
     runtime_attestation: dict[str, Any] | None = None
+    partial_sample_capped: bool = False
+    total_available_samples: int | None = None
 
     def __post_init__(self) -> None:
+        if type(self.partial_sample_capped) is not bool:
+            raise _invalid("partial_sample_capped")
+        total = self.total_available_samples
+        if total is not None and (type(total) is not int or total < len(self.samples)):
+            raise _invalid("total_available_samples")
         if self.tool_call_breakdown is not None:
             if not isinstance(self.tool_call_breakdown, dict):
                 raise _invalid("tool_call_breakdown")
@@ -525,6 +532,8 @@ class EvalSuiteResult(_EvalContract):
 
     def to_dict(self) -> dict[str, Any]:
         data = {**super().to_dict(), "samples": [sample.to_dict() for sample in self.samples]}
+        if not self.partial_sample_capped and self.total_available_samples is None:
+            del data["partial_sample_capped"], data["total_available_samples"]
         for optional_key in (
             "speech_metrics",
             "tool_call_breakdown",
@@ -1270,6 +1279,7 @@ def _speech_suite(
 def grade_rubric_suite(
     request: EvalSuiteRequest,
     *,
+    total_available_samples: int | None = None,
     include_provenance: bool = False,
     runtime_attestation: dict[str, Any] | None = None,
     requested_runtime: RequestedRuntime | Mapping[str, Any] | None = None,
@@ -1278,6 +1288,9 @@ def grade_rubric_suite(
     schema_budget: SchemaWorkBudget | None = None,
 ) -> EvalSuiteResult:
     """Weight rubric scores and report corpus speech metrics when requested.
+
+    Callers that cap inputs before building the bounded request should pass the
+    original row count. A full request alone does not prove truncation.
 
     Speech rules share a corpus report when their reference source and settings
     agree. Otherwise each group reports its own corpus and rule IDs. Inline
@@ -1293,6 +1306,11 @@ def grade_rubric_suite(
     rules = request.rubric.rules
     rule_metrics = {rule.rule_id: _SPEECH_RULE_METRICS[rule.kind] for rule in rules if rule.kind in _SPEECH_RULE_METRICS}
     submitted_rows = request.samples
+    if total_available_samples is not None and (
+        type(total_available_samples) is not int or total_available_samples < len(submitted_rows)
+    ):
+        raise _invalid("total_available_samples")
+    capped = total_available_samples is not None and total_available_samples > len(submitted_rows)
     submitted_samples = tuple(
         _sample_from_input(sample, index, speech=bool(rule_metrics)) for index, sample in enumerate(submitted_rows, 1)
     )
@@ -1488,6 +1506,8 @@ def grade_rubric_suite(
         sample_count=len(scored),
         passed_count=passed_count,
         samples=tuple(scored),
+        partial_sample_capped=capped,
+        total_available_samples=total_available_samples if capped else None,
         speech_metrics=speech_metrics,
         tool_call_breakdown=breakdown or None,
         rubric_digest=rubric_digest_val,

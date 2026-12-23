@@ -72,13 +72,15 @@ LEGACY_RPC = frozenset({
 NEW_RPC = frozenset({
     "studio.estimate_vram", "studio.export_training_preset",
     "studio.import_training_preset", "studio.whisper.finetune.launch",
+    "studio.kaggle.configure", "studio.kaggle.probe",
+    "studio.kaggle.poll_run", "studio.kaggle.reattach_run",
 })
-MCP_TOOLS = frozenset({
+MCP_TOOLS = [
     "dataforge_status", "dataforge_workspace", "dataforge_ui", "dataforge_source", "dataforge_job",
     "dataforge_dataset", "dataforge_review", "dataforge_search", "dataforge_export",
     "dataforge_diagnostics", "dataforge_studio", "dataforge_eval", "dataforge_hub",
     "dataforge_schema", "dataforge_rpc",
-})
+]
 
 
 # These v0.5.0 imports are deferred until the optional worker runs.
@@ -199,20 +201,30 @@ def _rust_catalog(filename, name, entry_pattern):
 def test_live_ipc_preserves_all_legacy_methods_and_adds_exactly_four():
     live = _rust_catalog("live_ipc.rs", "RPC_METHODS", r'^\s*spec\(\s*"([^"]+)"')
     assert len(LEGACY_RPC) == 87
-    assert len(NEW_RPC) == 4
+    assert len(NEW_RPC) == 8
     assert set(live) == LEGACY_RPC | NEW_RPC
-    assert len(live) == 91
+    assert len(live) == 95
 
 
 def test_python_protocol_adds_only_shutdown_to_live_ipc():
     expected = LEGACY_RPC | NEW_RPC | {"shutdown"}
     assert protocol._REQUEST_METHODS == expected
-    assert len(protocol._REQUEST_METHODS) == 92
+    assert len(protocol._REQUEST_METHODS) == 96
+
+
+def test_default_mcp_tool_names_locked_to_exact_fifteen():
+    contract = json.loads((ROOT / "contracts/mcp/tools.json").read_text(encoding="utf-8"))
+    names = [tool["name"] for tool in contract["tools"]]
+    rust = _rust_catalog("mcp.rs", "TOOLS", r'^\s*ToolSpec\s*\{\s*name:\s*"([^"]+)"')
+    assert contract["tool_count"] == len(MCP_TOOLS) == 15
+    assert "dataforge_research" not in names
+    assert "dataforge_research" not in rust
+    assert names == rust == MCP_TOOLS
 
 
 def test_compact_mcp_exposes_exact_tool_catalog():
     names = _rust_catalog("mcp.rs", "TOOLS", r'^\s*ToolSpec\s*\{\s*name:\s*"([^"]+)"')
-    assert set(names) == MCP_TOOLS
+    assert set(names) == set(MCP_TOOLS)
     assert len(names) == 15
 
 

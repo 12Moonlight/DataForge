@@ -136,5 +136,5 @@ def test_lock_mismatch(key, value):
     base = build_inference_provenance_lock()
     candidate = build_inference_provenance_lock(**{key: value})
     assert compare_inference_provenance(base, candidate) == {
-        "status": "NOT_COMPARABLE", "comparable": False, "mismatched_fields": [key],
+        "status": "NOT_COMPARABLE", "comparable": False, "mismatched_fields": [key, "incomplete_inference_lock"],
     }

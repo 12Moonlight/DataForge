@@ -70,6 +70,7 @@ export function LocalAiPage({ onBrowse }: { onBrowse?: () => void }) {
   const queued = useRef<LocalServingSession | null>(null);
   const switching = useRef<RunnableModel | null>(null);
   const [open, setOpen] = useState<"models" | "context" | null>(null);
+  const [sideTab, setSideTab] = useState<"chats" | "settings">("chats");
   const dialog = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -209,40 +210,95 @@ export function LocalAiPage({ onBrowse }: { onBrowse?: () => void }) {
       chat.unload?.();
     }}>{t("ai.unload")}</button>;
 
-    return <div className="ai-page">
-      <header className="ai-bar">
-        <strong>{t("nav.localAi")}</strong>
-        <span role="status"><i className="ai-dot" data-live={!!session && chat.idle} />{status}</span>
-        {serving && <small>{t("ai.api")}</small>}
-        <div className="ai-tools">
-          {(chat.prompt || chat.turns.length > 0) && <button disabled={blocked} aria-label={t("ai.new")}
-            title={t("ai.new")} onClick={() => { chat.clear(); setDraft(""); field.current?.focus(); }}>
-            <Icon name="plus" />
-          </button>}
-          <button aria-label={t("ai.settings")} title={t("ai.settings")} onClick={settings}><Icon name="settings" size={19} /></button>
+    return <div className="ai-page ai-tui-layout">
+      <aside className="ai-tui-rail" aria-label={t("nav.localAi")}>
+        <div className="ai-tui-side-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={sideTab === "chats"}
+            className={`df-subtab${sideTab === "chats" ? " active" : ""}`}
+            onClick={() => setSideTab("chats")}>
+            {language === "vi" ? "Phiên chat" : "Chats"}
+          </button>
+          <button type="button" role="tab" aria-selected={sideTab === "settings"}
+            className={`df-subtab${sideTab === "settings" ? " active" : ""}`}
+            onClick={() => setSideTab("settings")}>
+            {language === "vi" ? "Cài đặt" : "Settings"}
+          </button>
         </div>
-      </header>
-      <div className="ai-modes d5-actions">
-        <button type="button" onClick={() => field.current?.focus()}>
-          {language === "vi" ? "Trò chuyện tại đây" : "Chat here"}
-        </button>
-        {!session && <button type="button" disabled={pending} onClick={settings}>
-          {language === "vi" ? "Phục vụ API cục bộ" : "Serve locally"}
-        </button>}
-        <div ref={setToolbar} className="d5-actions" />
-        {serving && <button type="button" onClick={settings}>{language === "vi" ? "Kết nối API" : "Connect client"}</button>}
-      </div>
-      {runtimeAvailable === false && <div className="ai-notice" role="status">
-        <span title={t("ai.runtimeOther")}>{t("ai.runtimeMissing")} {t("ai.runtimeMac")} <code>brew install llama.cpp</code></span>
-        <button disabled={pending} onClick={() => {
-          setError("");
-          setPending(true);
-          setStatusCheck(value => value + 1);
-        }}>{t("ai.recheck")}</button>
-      </div>}
-      {error && <div className="ai-notice" role="alert">{error}</div>}
-      <Transcript chat={chat} />
-      <div className="ai-composer">
+        {sideTab === "chats" ? (
+          <div className="ai-tui-side-body">
+            <span role="status" className="ai-tui-status">
+              <i className="ai-dot" data-live={!!session && chat.idle} />{status}
+            </span>
+            {serving && <small>{t("ai.api")}</small>}
+            <div className="ai-modes d5-actions">
+              <button type="button" className="secondary-action" onClick={() => field.current?.focus()}>
+                {language === "vi" ? "Trò chuyện tại đây" : "Chat here"}
+              </button>
+              {!session && <button type="button" className="secondary-action" disabled={pending} onClick={settings}>
+                {language === "vi" ? "Phục vụ API cục bộ" : "Serve locally"}
+              </button>}
+              {serving && <button type="button" className="secondary-action" onClick={settings}>
+                {language === "vi" ? "Kết nối API" : "Connect client"}
+              </button>}
+              <div ref={setToolbar} className="d5-actions" />
+            </div>
+            <select aria-label={t("ai.choose")} value={picked?.path ?? ""}
+              disabled={blocked || inventory.busy || runtimeAvailable === false}
+              onChange={event => {
+                const model = choices.find(item => item.path === event.currentTarget.value);
+                if (model) select(model);
+              }}>
+              <option value="" disabled>{t("ai.choose")}</option>
+              {choices.map(model => <option key={model.path} value={model.path}>{shortName(model)} · {formatBytesCompact(model.size_bytes)}</option>)}
+            </select>
+              <button type="button" className="secondary-action" disabled={blocked} aria-label={t("ai.new")}
+                title={t("ai.new")} onClick={() => { chat.clear(); setDraft(""); field.current?.focus(); }}>
+                + {t("ai.new")}
+              </button>
+            <ul className="ai-tui-sessions">
+              <li><button type="button" aria-current="true" onClick={() => field.current?.focus()}>
+                {language === "vi" ? "Phiên hiện tại" : "Current chat"} · {chat.turns.length}
+              </button></li>
+            </ul>
+          </div>
+        ) : (
+          <div className="ai-tui-side-body">
+            <div className="df-tui-box">
+              <div className="df-tui-legend">[ SERVE GATEWAY ]</div>
+              <dl className="split-kv-list">
+                <div><dt>{language === "vi" ? "Trạng thái" : "Status"}</dt><dd data-tone={serving ? "ok" : "warn"}>{serving ? "RUNNING" : "STOPPED"}</dd></div>
+                <div><dt>Model</dt><dd>{label}</dd></div>
+              </dl>
+              <div ref={setToolbar} className="d5-actions" />
+              {!session && picked && <button disabled={blocked || runtimeAvailable === false}
+                onClick={() => void load(picked)}>{t("ai.load")}</button>}
+              <button type="button" className="primary-action" style={{ marginTop: 10, width: "100%" }}
+                onClick={settings}>
+                {language === "vi" ? "Cài đặt đầy đủ" : "Open full settings"}
+              </button>
+            </div>
+          </div>
+        )}
+      </aside>
+      <div className="ai-tui-main">
+        <header className="ai-bar">
+          <strong>{t("nav.localAi")} · {label}</strong>
+          <button type="button" onClick={browse}>{t("studio.cellModels")}</button>
+          <div className="ai-tools">
+            <button aria-label={t("ai.settings")} title={t("ai.settings")} onClick={settings}><Icon name="settings" size={18} /></button>
+          </div>
+        </header>
+        {runtimeAvailable === false && <div className="ai-notice" role="status">
+          <span title={t("ai.runtimeOther")}>{t("ai.runtimeMissing")} {t("ai.runtimeMac")} <code>brew install llama.cpp</code></span>
+          <button disabled={pending} onClick={() => {
+            setError("");
+            setPending(true);
+            setStatusCheck(value => value + 1);
+          }}>{t("ai.recheck")}</button>
+        </div>}
+        {error && <div className="ai-notice" role="alert">{error}</div>}
+        <Transcript chat={chat} />
+        <div className="ai-composer">
         <button className="ai-add" aria-label={t("ai.manage")} title={t("ai.manage")} onClick={settings}><Icon name="plus" size={21} /></button>
         <textarea rows={1} ref={field} aria-label={t("ai.prompt")} placeholder={t("ai.ask")} maxLength={65536}
           value={draft} readOnly={pending} onChange={e => setDraft(e.target.value)}
@@ -305,6 +361,7 @@ export function LocalAiPage({ onBrowse }: { onBrowse?: () => void }) {
           </>}
         </section>
       </dialog>
+      </div>
     </div>;
   }
 

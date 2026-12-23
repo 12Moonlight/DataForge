@@ -31,7 +31,7 @@ def _relative(name, root):
         PureWindowsPath(name).anchor
         or "\\" in name
         or ":" in name
-        or ".secrets" in Path(name).parts
+        or ".secrets" in Path(name.lower()).parts
     ):
         raise ValueError("Expected portable workspace path")
     path = workspace_path(name, root)
@@ -90,9 +90,12 @@ def pack_experiment_bundle(
 ):
     """Write a new ZIP under the workspace. Inputs remain references only."""
     out = workspace_path(out_path, store.root)
-    if out != store.root / out_path or ".secrets" in out.relative_to(store.root).parts:
+    if out != store.root / out_path or ".secrets" in out.as_posix().lower().split("/"):
         raise ValueError("Unsafe bundle destination")
-    project = store.load_project(project_id)
+    # V1 bundles never need to open a v2 sidecar or the local broker key.
+    project = store._read_snapshot(project_id)
+    if project["store_version"] != STORE_VERSION:
+        raise ValueError("Only v1 projects support this bundle format")
     branches = project["branches"]
     if isinstance(branch_ids, str):
         branch_ids = [branch_ids]
@@ -125,7 +128,11 @@ def pack_experiment_bundle(
 
 
 def _read_bundle(path):
-    if path.is_symlink() or not path.is_file():
+    if (
+        path.is_symlink()
+        or ".secrets" in path.resolve().as_posix().lower().split("/")
+        or not path.is_file()
+    ):
         raise ValueError("Expected regular bundle file")
     try:
         with ZipFile(path) as archive:

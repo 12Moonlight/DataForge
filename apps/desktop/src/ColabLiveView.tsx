@@ -46,6 +46,24 @@ export function buildGpuTargetOptions(
   sshProbe?: StudioSshProbeResult | null,
   sshTarget?: string,
 ): GpuTargetOption[] {
+  if (executionMode === "kaggle_api") {
+    return [
+      {
+        key: "kaggle:gpu_t4_x2",
+        label: "Kaggle · GPU T4 ×2 (14.5 GB usable / GPU)",
+        mode: "kaggle_api",
+        specId: "gpu_t4_x2",
+        vramGb: 14.5,
+      },
+      {
+        key: "kaggle:gpu_p100",
+        label: "Kaggle · GPU P100 (16 GB)",
+        mode: "kaggle_api",
+        specId: "gpu_p100",
+        vramGb: 15,
+      },
+    ];
+  }
   if (executionMode === "ssh_remote") {
     return [{
       key: "ssh_remote",
@@ -133,6 +151,10 @@ export function defaultGpuTargetKey(
   localDevice: StudioLocalDevicePreference,
   defaultSpec: string,
 ): string {
+  if (executionMode === "kaggle_api") {
+    const exactKaggle = options.find((opt) => opt.mode === "kaggle_api" && opt.specId === defaultSpec);
+    return exactKaggle?.key ?? options[0]?.key ?? "kaggle:gpu_t4_x2";
+  }
   if (executionMode === "ssh_remote") return "ssh_remote";
   if (executionMode === "local_mlx") {
     const exactMlx = options.find((opt) => opt.mode === "local_mlx");

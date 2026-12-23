@@ -60,6 +60,8 @@ WRITE_LANE_METHODS: frozenset[str] = frozenset(
         "studio.colab.disconnect",
         "studio.colab.exec_cell",
         "studio.colab.login",
+        "studio.kaggle.configure",
+        "studio.kaggle.reattach_run",
         "studio.dataset.import_pairs",
         "studio.eval.run_rubric",
         "studio.finetune.launch",

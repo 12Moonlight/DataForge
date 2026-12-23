@@ -184,6 +184,29 @@ def extract_emitted_artifact_targets(
         if isinstance(val, str) and val.strip():
             targets.append((local_key, val))
 
+    ckpt_ev = next(
+        (
+            ev for ev in reversed(events)
+            if isinstance(ev, Mapping)
+            and ev.get("stage") in {"checkpoint_flushed", "checkpoint"}
+            and isinstance(ev.get("checkpoint_zip_path"), str)
+            and str(ev.get("checkpoint_zip_path") or "").strip()
+        ),
+        {},
+    )
+    if ckpt_ev:
+        ckpt_zip = str(ckpt_ev["checkpoint_zip_path"]).strip()
+        targets.append(("checkpoint_zip_path", ckpt_zip))
+        ckpt_meta: dict[str, Any] = {}
+        ckpt_size = ckpt_ev.get("checkpoint_zip_bytes")
+        if type(ckpt_size) is int and ckpt_size >= 0:
+            ckpt_meta["size_bytes"] = ckpt_size
+        ckpt_sha = _normalize_optional_sha256(ckpt_ev.get("checkpoint_zip_sha256"))
+        if ckpt_sha is not None:
+            ckpt_meta["sha256"] = ckpt_sha
+        if ckpt_meta:
+            artifact_metadata["checkpoint_zip_path"] = ckpt_meta
+
     adapter_size = completed_ev.get("adapter_zip_bytes")
     if type(adapter_size) is int and adapter_size >= 0:
         artifact_metadata["adapter_zip_path"] = {"size_bytes": adapter_size}

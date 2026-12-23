@@ -701,9 +701,9 @@ function SurgeryWorkbench({ checkpoint, vectors, busy, onBakeBusy, onApplied }: 
     }
   }
 
-  return <fieldset className="ft-card wvi-surgery" disabled={busy || applying}
+  return <fieldset className="eval-tui-section wvi-surgery" disabled={busy || applying}
     onChange={() => { setError(""); setReceipt(""); }}>
-    <legend className="ft-card-head">ViewTuning · <span>{vi ? "Chỉnh sửa trọng số" : "Weight Surgery Workbench"}</span></legend>
+    <legend className="eval-tui-legend">ViewTuning · <span>{vi ? "Chỉnh sửa trọng số" : "Weight Surgery Workbench"}</span></legend>
     <div className="wvi-options">
       <strong className="wvi-step">{t("viewTuning.goal")}</strong>
       <code>{checkpoint.checkpoint_dir}</code>
@@ -1094,10 +1094,10 @@ export const WeightInspectorSection = memo(function WeightInspectorSection({
   const selectedRangeSummary = formatLayerRanges(selectedLayers, allLayerKeys);
 
   return (
-    <section className="d5-panel" aria-labelledby="weights-inspector-title">
+    <section className="eval-tui-section" aria-labelledby="weights-inspector-title">
       <div className="d5-toolbar">
         <div className="d5-inline-head">
-          <h2 id="weights-inspector-title">{t("weights.title")}</h2>
+          <h2 className="eval-tui-legend" id="weights-inspector-title">{t("weights.title")}</h2>
           <InfoPopover label={t("studio.infoPopoverLabel")} text={t("weights.subtitle")} />
         </div>
         <button
@@ -1769,10 +1769,10 @@ export const VectorInspectorSection = memo(function VectorInspectorSection({
   }, [inspection]);
 
   return (
-    <section className="d5-panel" aria-labelledby="vector-inspector-title">
+    <section className="eval-tui-section" aria-labelledby="vector-inspector-title">
       <div className="d5-toolbar">
         <div>
-          <h2 id="vector-inspector-title">{t("vector.title")}</h2>
+          <h2 className="eval-tui-legend" id="vector-inspector-title">{t("vector.title")}</h2>
           <p className="d5-subcopy">{t("vector.subtitle")}</p>
         </div>
         {inspection && (

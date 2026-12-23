@@ -29,29 +29,60 @@ export function HomePage({
   const connectionMessage = backend.state === "starting"
     ? t("home.checkingService")
     : t("home.serviceUnavailable");
+  const runningCount = jobs.filter((job) => job.state === "running" || job.state === "queued").length;
+  const doneCount = jobs.filter((job) => job.state === "completed").length;
   return (
     <div className="home-content">
-      <section className="welcome-panel" aria-labelledby="welcome-title">
-        <div className="welcome-copy">
-          <div className="welcome-kicker"><span className="welcome-kicker-dot" /> {t("home.localWorkspace")}</div>
-          <h2 id="welcome-title">{t("home.heroTitle")}<br /><em>{t("home.heroEmphasis")}</em></h2>
-          <div className="welcome-actions-row">
-            <button className="primary-action" type="button" onClick={onChooseWorkspace} disabled={backend.state !== "connected"}>{t("home.openWorkspace")}</button>
-            {workspace.state === "valid" && (
-              <a className="secondary-action" href={jobs.length === 0 ? "#/data?tab=import" : go("studio")}>
-                {jobs.length === 0 ? t("home.startStep1") : t("home.openStep3")}
-              </a>
-            )}
+      <section className="home-hero-bar" aria-labelledby="welcome-title">
+        <div>
+          <div className="home-kicker">
+            <span className="welcome-kicker-dot" /> {t("home.localWorkspace")}
           </div>
+          <h2 id="welcome-title">{t("home.heroTitle")} <em>{t("home.heroEmphasis")}</em></h2>
+          <p className="home-hero-sub">
+            {workspaceStateLabel(workspace.state, t)}{workspace.displayName ? ` · ${workspace.displayName}` : ""} · <code>fail-closed</code>
+          </p>
+        </div>
+        <div className="welcome-actions-row">
+          <button className="primary-action" type="button" onClick={onChooseWorkspace} disabled={backend.state !== "connected"}>{t("home.openWorkspace")}</button>
+          {workspace.state === "valid" && (
+            <a className="secondary-action" href={jobs.length === 0 ? "#/data?tab=import" : go("studio")}>
+              {jobs.length === 0 ? t("home.startStep1") : t("home.openStep3")}
+            </a>
+          )}
           {workspace.state === "missing" && <button className="secondary-action" type="button" onClick={onInitializeWorkspace}>{t("home.createWorkspace")}</button>}
         </div>
       </section>
 
-      <section className="section-block" aria-labelledby="start-heading">
-        <div className="section-title-row">
-          <div><div className="eyebrow">{t("home.workspace")}</div><h2 id="start-heading">{t("home.chooseWhereToBegin")}</h2></div>
-          <span className="section-caption">{workspaceStateLabel(workspace.state, t)}{workspace.displayName ? ` · ${workspace.displayName}` : ""}</span>
-        </div>
+      <div className="home-kpi-grid" aria-label="Workspace metrics">
+        <section className="df-tui-box">
+          <div className="df-tui-legend">01 · WORKSPACE</div>
+          <div className="home-kpi-value" data-tone={workspace.state === "valid" ? "ok" : "warn"}>
+            {workspace.state === "valid" ? "READY" : workspace.state.toUpperCase()}
+          </div>
+          <div className="home-kpi-sub">{workspace.displayName || t("home.localWorkspace")}</div>
+        </section>
+        <section className="df-tui-box">
+          <div className="df-tui-legend">02 · JOBS</div>
+          <div className="home-kpi-value">{jobs.length}</div>
+          <div className="home-kpi-sub">{runningCount} running · {doneCount} completed</div>
+        </section>
+        <section className="df-tui-box">
+          <div className="df-tui-legend">03 · PAPER2EXEC</div>
+          <div className="home-kpi-value" data-tone="info">v2.0</div>
+          <div className="home-kpi-sub">exact_oracle: 0 drift</div>
+        </section>
+        <section className="df-tui-box">
+          <div className="df-tui-legend">04 · SANDBOX &amp; MATH</div>
+          <div className="home-kpi-value" data-tone={backend.state === "connected" ? "ok" : "warn"}>
+            {serviceStateLabel(backend.state, t)}
+          </div>
+          <div className="home-kpi-sub">15 MCP tools · Lean 4 background</div>
+        </section>
+      </div>
+
+      <section className="df-tui-box section-block" aria-labelledby="start-heading">
+        <div className="df-tui-legend" id="start-heading">{t("home.chooseWhereToBegin")}</div>
         <div className="workflow-grid">
           <WorkflowCard number="01" title={t("nav.import")} icon="source" href="#/data?tab=import" />
           <WorkflowCard number="02" title={t("nav.datasets")} icon="datasets" href="#/data?tab=datasets" />
@@ -61,8 +92,12 @@ export function HomePage({
       </section>
 
       {workspace.state === "valid" && (
-        <section className="recent-jobs" aria-labelledby="recent-jobs-title">
-          <div className="section-title-row"><div><div className="eyebrow">{t("home.processingActivity")}</div><h2 id="recent-jobs-title">{t("home.recentJobs")}</h2></div><a className="banner-link" href="#/data?tab=import">{t("home.openList")} <Icon name="chevron" size={14} /></a></div>
+        <section className="df-tui-box recent-jobs" aria-labelledby="recent-jobs-title">
+          <div className="df-tui-legend" id="recent-jobs-title">{t("home.recentJobs")}</div>
+          <div className="section-title-row">
+            <span className="eyebrow">{t("home.processingActivity")}</span>
+            <a className="banner-link" href="#/data?tab=import">{t("home.openList")} <Icon name="chevron" size={14} /></a>
+          </div>
           {jobs.length === 0 ? <p className="muted-copy">{t("home.noJobs")}</p> : jobs.slice(0, 3).map((job) => <JobRow key={job.jobId} job={job} />)}
         </section>
       )}

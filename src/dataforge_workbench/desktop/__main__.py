@@ -260,6 +260,19 @@ def main() -> int:
         from dataforge_workbench.cli import main as cli_main
 
         return int(cli_main(sys.argv[2:]))
+    if len(sys.argv) == 3 and sys.argv[1] == "--exec-sandbox-script":
+        import os
+        import runpy
+
+        script_path = sys.argv[2]
+        try:
+            cwd = os.getcwd()
+        except OSError:
+            cwd = None
+        sys.path[:] = [p for p in sys.path if p not in ("", cwd)]
+        sys.argv = [script_path]
+        runpy.run_path(script_path, run_name="__main__")
+        return 0
     if sys.argv[1:]:
         return 2
     return serve(sys.stdin.buffer, sys.stdout.buffer)

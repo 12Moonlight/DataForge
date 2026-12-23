@@ -21,11 +21,13 @@ DEFAULT_KEYCHAIN_SERVICE = "com.dataforge.desktop"
 SECRET_COLAB_TOKEN = "colab_oauth_token"
 SECRET_GOOGLE_OAUTH_CLIENT = "google_oauth_client"
 SECRET_HF_TOKEN = "hf_token"
+SECRET_KAGGLE_CREDENTIALS = "kaggle_credentials"
 WINDOWS_CREDENTIAL_MAX_BYTES = 2560
 STANDARD_SECRET_SLOTS = (
     SECRET_COLAB_TOKEN,
     SECRET_GOOGLE_OAUTH_CLIENT,
     SECRET_HF_TOKEN,
+    SECRET_KAGGLE_CREDENTIALS,
 )
 
 _ACCOUNT_PART_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,160}$")
@@ -38,8 +40,11 @@ _LEGACY_FILE_MAP = {
 _SECRET_TEXT_PATTERNS = (
     re.compile(r"(ya29\.|1//)[A-Za-z0-9\-._~+/]+=*"),
     re.compile(r"\bhf_[A-Za-z0-9_-]{6,}"),
+    re.compile(r"\bKGAT_[A-Za-z0-9_-]{12,}"),
     re.compile(r"\b(?:ghp|gho|ghu|ghs)_[A-Za-z0-9]{12,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z\-_]{20,}\b"),
+    re.compile(r"""(?i)"key"\s*:\s*"[0-9a-f]{32}\""""),
+    re.compile(r"https?://[^/\s:@]+:[^/\s@]+@"),
 )
 _PRIVATE_KEY_BLOCK = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
@@ -54,6 +59,7 @@ _BARE_AUTH_VALUE = re.compile(
 )
 _CREDENTIAL_FIELD = re.compile(
     r"""(?i)(?<![\w-])((?:client_secret|access_token|refresh_token|api_key|password|hf_token|"""
+    r"""kaggle_key|kaggle_api_key|kaggle_api_token|kaggle_token|x-kaggle-api-token|"""
     r"""x-colab-runtime-proxy-token)["']?\s*[:=]\s*)"""
     r"""(?:(")(?:[^"\\]|\\[\s\S])*(?:"|\Z)|(')(?:[^'\\]|\\[\s\S])*(?:'|\Z)|"""
     r"""(?!\[REDACTED(?:_[A-Z_]+)?\])[^\s"',;}\]]+)"""
@@ -80,7 +86,7 @@ def validate_secret_slot(slot: str) -> str:
     cleaned = str(slot or "").strip()
     if not is_allowed_secret_slot(cleaned):
         raise ValueError(
-            "Unsupported secret slot; expected colab_oauth_token, google_oauth_client, hf_token, or ssh_key:<host_id>"
+            "Unsupported secret slot; expected colab_oauth_token, google_oauth_client, hf_token, kaggle_credentials, or ssh_key:<host_id>"
         )
     return cleaned
 

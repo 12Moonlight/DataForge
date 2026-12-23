@@ -204,7 +204,7 @@ def validate_pro_config_for_target(
     if config.gradient_checkpointing == "unsloth" and (
         unsloth_active is not True
         or target_family not in ("text_causal", "vlm")
-        or execution_mode not in ("local", "ssh_remote", "colab_api", "notebook_fallback")
+        or execution_mode not in ("local", "ssh_remote", "colab_api", "notebook_fallback", "kaggle_api")
     ):
         raise StudioError("DF618", "Unsloth checkpointing requires an active Unsloth runtime for text_causal or VLM")
 

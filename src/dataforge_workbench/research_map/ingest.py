@@ -2,10 +2,13 @@
 
 import os
 import re
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .pdf_ingest import extract_pdf_offline
 from .schema import ExperimentNode, ResearchMap, SourceCitation, validate_research_map
+from .tex_ingest import SUFFIXES, ingest_tex_or_archive
 
 _CODE = {".py", ".js", ".ts", ".rs", ".go", ".cpp", ".java", ".sh", ".ipynb"}
 _DIRECTIVES = {
@@ -40,10 +43,18 @@ def _valid_url(url):
         return False
 
 
-def _read(path):
-    if path.is_symlink() or not path.is_file() or ".secrets" in path.resolve().parts:
+def _read_bytes(path):
+    if (
+        path.is_symlink()
+        or not path.is_file()
+        or ".secrets" in path.resolve().as_posix().lower().split("/")
+    ):
         raise ValueError("Expected a regular text source")
-    return path.read_text(encoding="utf-8", errors="replace")
+    return path.read_bytes()
+
+
+def _read(path):
+    return _read_bytes(path).decode("utf-8", errors="replace")
 
 
 def _repository_files(root):
@@ -57,11 +68,48 @@ def _repository_files(root):
                 yield file
 
 
+def _classify_source_type(source, links, repo_dir) -> str:
+    if repo_dir is not None and not links:
+        return "local_repo"
+    for link in links:
+        if _valid_url(link):
+            host = (urlsplit(link).hostname or "").lower()
+            if host == "arxiv.org" or host.endswith(".arxiv.org"):
+                return "arxiv"
+            if host in {"github.com", "gitlab.com", "bitbucket.org"}:
+                return "github"
+            if host in {
+                "x.com",
+                "www.x.com",
+                "twitter.com",
+                "www.twitter.com",
+                "mobile.twitter.com",
+            }:
+                return "x_post"
+            if host in {
+                "facebook.com",
+                "www.facebook.com",
+                "m.facebook.com",
+                "fb.com",
+                "fb.watch",
+            }:
+                return "facebook_post"
+            return "web_url"
+    if isinstance(source, dict):
+        return "web_url" if source.get("url") else "local_file"
+    if repo_dir is not None:
+        return "local_repo"
+    return "local_file"
+
+
 def ingest_paper_source(
     source, *, project_id="draft", repo_dir=None, title=None
 ) -> ResearchMap:
     """Accept a URL, {url, title, text} descriptor, UTF-8 extract or repository."""
     links = []
+    extraction = {}
+    anchors = []
+    raw_hash = ""
     if isinstance(source, dict):
         title = title or source.get("title")
         links.append(str(source.get("url", "")))
@@ -80,19 +128,37 @@ def ingest_paper_source(
             repo_dir = path
             paper = ""
         else:
-            paper = _read(path)
+            if path.suffix.lower() == ".pdf":
+                extraction = extract_pdf_offline(path)
+            elif path.name.lower().endswith(SUFFIXES):
+                extraction = ingest_tex_or_archive(path)
+            if extraction:
+                paper = extraction["extracted_text"]
+                anchors.extend(extraction["math_anchors"])
+            else:
+                raw = _read_bytes(path)
+                paper = raw.decode("utf-8", errors="replace")
+                raw_hash = sha256(raw).hexdigest()
 
     flags = set()
     code = {}
     if repo_dir is not None:
         root = Path(repo_dir)
-        if not root.is_dir() or root.is_symlink() or ".secrets" in root.resolve().parts:
+        if (
+            not root.is_dir()
+            or root.is_symlink()
+            or ".secrets" in root.resolve().as_posix().lower().split("/")
+        ):
             raise ValueError("Expected a local repository")
         for file in _repository_files(root):
             rel = file.relative_to(root)
             if file.suffix in _CODE:
                 code[rel.as_posix()] = _read(file)
-            elif file.suffix.lower() in {".md", ".txt", ".rst"}:
+            elif file.suffix.lower() in {".tex", ".bib", ".rst"}:
+                tex = ingest_tex_or_archive(file)
+                paper += "\n" + tex["extracted_text"]
+                anchors.extend(tex["math_anchors"])
+            elif file.suffix.lower() in {".md", ".txt"}:
                 paper += "\n" + _read(file)
 
     for text in (paper, *links, *code.values()):
@@ -137,7 +203,23 @@ def ingest_paper_source(
         and len(urlsplit(s.url).path.strip("/").split("/")) >= 2
         for s in sources
     )
+    source_type = _classify_source_type(source, links, repo_dir)
+    text_hash = sha256(paper.encode()).hexdigest()
     findings = {
+        "raw_source_sha256": extraction.get(
+            "raw_source_sha256", raw_hash or (text_hash if paper else "")
+        ),
+        "extracted_text_sha256": extraction.get("extracted_text_sha256", text_hash),
+        "math_fidelity": extraction.get(
+            "math_fidelity",
+            "tex_verbatim" if anchors else ("text_only" if paper else "source_missing"),
+        ),
+        "pdf_extraction_status": extraction.get("extraction_status")
+        if extraction.get("extractor") in ("stdlib_pdf", "docling", "unstructured")
+        else None,
+        "extractor": extraction.get("extractor", "flat_tex" if anchors else "text"),
+        "math_anchor_count": len(anchors),
+        "unparsed_manual_count": sum(a.unparsed_manual for a in anchors),
         "has_code": has_code,
         "missing_code": not has_code,
         "paper_code_discrepancy": bool(mismatches),
@@ -145,7 +227,15 @@ def ingest_paper_source(
         "security_flags": sorted(flags),
         "broken_links": broken,
         "missing_citations": not sources,
+        "source_type": source_type,
+        "requires_agent_compile": True,
     }
+    if extraction.get("hint"):
+        findings["extraction_hint"] = extraction["hint"]
+    if source_type in {"x_post", "facebook_post"} and not paper.strip():
+        findings["social_content_hint"] = (
+            "Paste post text or let your connected MCP/CLI agent extract thread content."
+        )
     return validate_research_map(
         ResearchMap(
             id=project_id,

@@ -1007,7 +1007,12 @@ fn dropped_file_classification_covers_kinds_rejects_symlinks_and_hides_paths() {
     fs::create_dir(weights_dir.join("nested.safetensors")).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&weights_file, weights_dir.join("linked.safetensors")).unwrap();
-    assert_eq!(classify_dropped_file_path(&weights_dir).unwrap().kind, "unsupported");
+    assert_eq!(classify_dropped_file_path(&weights_dir).unwrap().kind, "directory");
+    for name in ["paper.tex", "repo.zip", "repo.tar.gz", "refs.BIB", "a.rst", "a.tar", "a.tgz"] {
+        let path = dir.join(name);
+        fs::write(&path, b"test").unwrap();
+        assert_eq!(classify_dropped_file_path(&path).unwrap().kind, "research");
+    }
     fs::write(weights_dir.join("MODEL.SAFETENSORS"), b"w3").unwrap();
     assert_eq!(classify_dropped_file_path(&weights_dir).unwrap().kind, "weights");
 
@@ -1023,6 +1028,9 @@ fn dropped_file_classification_covers_kinds_rejects_symlinks_and_hides_paths() {
         std::os::unix::fs::symlink(&src_txt, &link_path).unwrap();
         let p_link = classify_dropped_file_path(&link_path).unwrap();
         assert_eq!(p_link.kind, "unsupported");
+        let alias = dir.join("repo-link");
+        std::os::unix::fs::symlink(&weights_dir, &alias).unwrap();
+        assert_eq!(classify_dropped_file_path(&alias).unwrap().kind, "unsupported");
     }
 
     let _ = fs::remove_dir_all(&dir);

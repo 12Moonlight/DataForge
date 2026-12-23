@@ -23,7 +23,7 @@ export function RunHistoryCell({
 }: RunHistoryCellProps) {
   const { t } = useI18n();
   return (
-    <ColabCell
+    <ColabCell className="ft-tui-section"
       index={3}
       status={hasActiveRun ? "active" : "done"}
       ariaLabelledBy="studio-runs-title"
@@ -39,7 +39,7 @@ export function RunHistoryCell({
       collapsedTitle={t("studio.recentRuns")}
     >
       <div className="d5-toolbar">
-        <h2 id="studio-runs-title">{t("studio.recentRuns")}</h2>
+        <h2 className="ft-tui-legend" id="studio-runs-title">{t("studio.recentRuns")}</h2>
         <div className="welcome-actions-row">
           {hasActiveRun && <span className="d5-badge">{t("studio.activeRunPolling")}</span>}
           <button
@@ -52,7 +52,7 @@ export function RunHistoryCell({
           </button>
         </div>
       </div>
-      <ul className="studio-run-list">
+      <ul className="studio-run-list ft-tui-metrics">
         {overview!.runs.slice(0, 8).map((run) => {
           const events = Array.isArray(run.events) ? run.events : [];
           const latestEvents = [...events].reverse();

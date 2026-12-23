@@ -50,7 +50,7 @@ const WeightInspectorSection = /* @__PURE__ */ lazy(() => import("../WeightVecto
 function EvalFormCell({ children, footer, ...cell }: ComponentProps<typeof ColabCell> & { footer?: ReactNode }) {
   return (
     <ColabCell {...cell}>
-      <div className="ft-card">{children}</div>
+      <div className="eval-tui-section">{children}</div>
       {footer}
     </ColabCell>
   );
@@ -599,7 +599,7 @@ function EvalLabContent({
         expandLabel={t("studio.cellExpand")}
         collapsedTitle={t("eval.adaptersTitle")}
       >
-        <h2 className="ft-card-head" id="eval-adapters-title">{t("eval.adaptersTitle")}</h2>
+        <h2 className="eval-tui-legend" id="eval-adapters-title">{t("eval.adaptersTitle")}</h2>
         {downloadedAdapters.length === 0 ? (
           <p className="d5-subcopy">{t("eval.adaptersEmpty")}</p>
         ) : (
@@ -790,19 +790,32 @@ function EvalLabContent({
           </>
         )}
       </EvalFormCell>
-      <Suspense fallback={null}>
-        <WeightInspectorSection
-          runs={finetuneRuns}
-          selectedAdapterRunId={selectedRunId}
-          vectors={vectors}
-          onBakeBusy={setStreamingBusy}
-          droppedWeightPath={droppedWeightPath}
-          onOverviewChanged={refreshEvalOverview}
-          onAdapterEdited={setSelectedRunId}
-          busy={busy || streamingBusy}
-        />
-      </Suspense>
+
       </>
+      )}
+      {(["all", "adapters", "steering", "surgery"].includes(activeCell)) && (
+        <div className="eval-tui-2col">
+          <Suspense fallback={null}>
+            <WeightInspectorSection
+              runs={finetuneRuns}
+              selectedAdapterRunId={selectedRunId}
+              vectors={vectors}
+              onBakeBusy={setStreamingBusy}
+              droppedWeightPath={droppedWeightPath}
+              onOverviewChanged={refreshEvalOverview}
+              onAdapterEdited={setSelectedRunId}
+              busy={busy || streamingBusy}
+            />
+          </Suspense>
+          <Suspense fallback={null}>
+            <VectorInspectorSection
+              selectedVectorId={selectedVectorId}
+              onOverviewChanged={refreshEvalOverview}
+              onVectorCreated={setSelectedVectorId}
+              busy={busy}
+            />
+          </Suspense>
+        </div>
       )}
       {(activeCell === "all" || activeCell === "surgery") && (
       <EvalFormCell
@@ -826,7 +839,7 @@ function EvalLabContent({
         expandLabel={t("studio.cellExpand")}
         collapsedTitle={t("eval.streamSurgeryTitle")}
       >
-        <div className="ft-card-head">
+        <div className="eval-tui-legend">
           <div className="d5-inline-head">
             <h2 id="stream-surgery-title">{t("eval.streamSurgeryTitle")}</h2>
             <InfoPopover label={t("studio.infoPopoverLabel")} text={t("eval.streamSurgerySubtitle")} />
@@ -1002,7 +1015,7 @@ function EvalLabContent({
         expandLabel={t("studio.cellExpand")}
         collapsedTitle={t("eval.controlsTitle")}
       >
-        <h2 className="ft-card-head" id="eval-controls-title">{t("eval.controlsTitle")}</h2>
+        <h2 className="eval-tui-legend" id="eval-controls-title">{t("eval.controlsTitle")}</h2>
         <div className="studio-form-grid ft-surface-box">
           <label className="studio-field">
             <span>{t("eval.vector")}</span>
@@ -1080,14 +1093,7 @@ function EvalLabContent({
           </button>
         </div>
       </EvalFormCell>
-      <Suspense fallback={null}>
-        <VectorInspectorSection
-          selectedVectorId={selectedVectorId}
-          onOverviewChanged={refreshEvalOverview}
-          onVectorCreated={setSelectedVectorId}
-          busy={busy}
-        />
-      </Suspense>
+
 
       {comparison && (
         <section className="d5-panel" aria-labelledby="eval-results-title">
@@ -1220,7 +1226,7 @@ function EvalLabContent({
           </Suspense>
         }
       >
-        <div className="ft-card-head">
+        <div className="eval-tui-legend">
           <div className="d5-inline-head">
             <h2 id="eval-export-title">{t("eval.exportTitle")}</h2>
             <InfoPopover label={t("studio.infoPopoverLabel")} text={t("eval.exportSubtitle")} />

@@ -115,6 +115,8 @@ def compare_inference_provenance(
         key for key in _INFERENCE_FIELDS
         if key not in base or key not in candidate or base[key] != candidate[key]
     ]
+    if any(all(lock.get(key) is None for key in _INFERENCE_FIELDS) for lock in (base, candidate)):
+        mismatches.append("incomplete_inference_lock")
     if not mismatches:
         for lock in (base, candidate):
             try:

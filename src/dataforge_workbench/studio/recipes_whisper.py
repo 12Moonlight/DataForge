@@ -48,7 +48,7 @@ from .training_config import (
 
 _TASKS = ("audio_stt_sft", "audio_whisper_lora")
 _FAMILIES = ("whisper", "audio_stt")
-_MODES = ("local", "ssh_remote", "colab_api", "notebook_fallback")
+_MODES = ("local", "ssh_remote", "colab_api", "notebook_fallback", "kaggle_api")
 _OUTPUT_SPEC = OutputManifestSpec(
     required_files=("adapter_config.json", "adapter_model.safetensors"),
     optional_files=("tokenizer_config.json", "preprocessor_config.json"),

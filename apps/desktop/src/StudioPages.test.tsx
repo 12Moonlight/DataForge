@@ -82,6 +82,26 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       if (command === "studio_eval_results_list") {
         return { results: [] };
       }
+      if (command === "hf_downloads_list") {
+        return { downloads: [], pulled_models: [], pulled_datasets: [] };
+      }
+      if (command === "list_local_models") {
+        return {
+          models: [
+            {
+              source: "workspace",
+              name: "Qwen2.5-3B-Instruct",
+              path: "/tmp/models/Qwen2.5-3B-Instruct",
+              size_bytes: 6 * 1024 ** 3,
+              format: ".safetensors",
+              quantization: null,
+              runnable_gguf: false,
+            },
+          ],
+          truncated: false,
+          registered_paths: [],
+        };
+      }
       if (command === "studio_steering_compare") {
         return {
           comparison: {
@@ -137,6 +157,9 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     expect(fineTune).toHaveAttribute("aria-selected", "true");
     expect(studioStack).not.toHaveClass("is-model-hub");
     expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("colab-setup-surface")).not.toBeInTheDocument();
+    expect(screen.getByText("Not configured")).toBeVisible();
+    fireEvent.click(screen.getByTestId("cloud-provider-colab"));
     expect(screen.getByTestId("colab-setup-surface")).toBeVisible();
     expect(screen.getByRole("button", { name: "Launch Unsloth Fine-Tune" })).toBeInTheDocument();
   });
@@ -147,12 +170,14 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
 
     const tabs = within(screen.getByRole("tablist", { name: "Compute runtime target" }));
     expect(tabs.getAllByRole("tab")).toHaveLength(3);
-    const colab = tabs.getByRole("tab", { name: "Colab" });
+    const colab = tabs.getByRole("tab", { name: "Cloud GPU" });
     const ssh = tabs.getByRole("tab", { name: "SSH GPU" });
     const local = tabs.getByRole("tab", { name: "Fine-Tune Local" });
     const mode = screen.getByRole("combobox", { name: "Execution mode" });
     expect(colab).toHaveAttribute("aria-selected", "true");
     expect(mode).toHaveValue("notebook_fallback");
+    expect(screen.queryByTestId("colab-connect-btn")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("cloud-provider-colab"));
     expect(screen.getByTestId("colab-connect-btn")).toBeVisible();
 
     fireEvent.click(ssh);
@@ -444,6 +469,9 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     fireEvent.change(objective, { target: { value: "orpo" } });
     expect(screen.getByRole("spinbutton", { name: "Beta" })).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "Open-weight base model" }), {
+      target: { value: "__custom__" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Open-weight base model" }), {
       target: { value: "facebook/nllb-200-distilled-600M" },
     });
     expect(objective).toHaveValue("sft");
@@ -555,6 +583,23 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       if (command === "studio_overview") {
         const overview = await defaultInvoke(command);
         return { ...overview, colab: { ...overview.colab, connected: true, execution_mode: "colab_api" } };
+      }
+      if (command === "list_local_models") {
+        return {
+          models: [
+            {
+              source: "workspace",
+              name: "Qwen2.5-3B-Instruct",
+              path: "/tmp/models/Qwen2.5-3B-Instruct",
+              size_bytes: 6 * 1024 ** 3,
+              format: ".safetensors",
+              quantization: null,
+              runnable_gguf: false,
+            },
+          ],
+          truncated: false,
+          registered_paths: [],
+        };
       }
       if (command === "studio_notebook_export") {
         return { notebook_json: "{}", filename: "ft.ipynb", relative_path: "studio/notebooks/ft.ipynb" };
@@ -754,7 +799,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
 
     fireEvent.click(fineTune.getByRole("tab", { name: "SSH GPU" }));
     expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
-    fireEvent.click(fineTune.getByRole("tab", { name: "Colab" }));
+    fireEvent.click(fineTune.getByRole("tab", { name: "Cloud GPU" }));
     expect(within(screen.getByTestId("colab-resource-strip")).getByRole("combobox", { name: "GPU to enable" }))
       .toHaveValue("colab:gpu_t4");
   });
@@ -817,10 +862,14 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
           <ModelStudioPage ready={true} />
         </LanguageProvider>,
       );
+      expect(await screen.findByTestId("cloud-provider-colab")).toBeVisible();
+      expect(screen.queryByTestId("colab-connect-btn")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("cloud-provider-colab"));
       expect(await screen.findByTestId("colab-connect-btn")).toBeVisible();
       expect(
-        screen.getByRole("option", { name: "Qwen 3 0.6B · Ultra-lightweight & fast (T4 16 GB)" }),
-      ).toBeInTheDocument();
+        screen.queryByRole("option", { name: "Qwen 3 0.6B · Ultra-lightweight & fast (T4 16 GB)" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /No models in Model Library yet/i })).toBeInTheDocument();
       const datasetSelect = screen.getByLabelText("Verified dataset") as HTMLSelectElement;
       await waitFor(() => expect(datasetSelect.value).toBe("manifest-2"));
       studioView.unmount();
@@ -860,6 +909,8 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     });
     render(<LanguageProvider><ModelStudioPage ready /></LanguageProvider>);
     await screen.findByRole("option", { name: "Demo DS (4)" });
+    expect(screen.queryByTestId("colab-setup-surface")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("cloud-provider-colab"));
     const surface = screen.getByTestId("colab-setup-surface");
     const setup = within(surface);
     const connect = setup.getByTestId("colab-connect-btn");
@@ -1009,16 +1060,22 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     }
   });
 
-  it("renders facebook/nllb-200-distilled-600M preset in ModelStudioPage", async () => {
+  it("supports custom facebook/nllb-200-distilled-600M without hardcoded preset suggestions", async () => {
     render(
       <LanguageProvider>
         <ModelStudioPage ready={true} />
       </LanguageProvider>,
     );
-    const nllbOption = (await screen.findByRole("option", {
-      name: "NLLB-200 Distilled 600M · Dedicated translation Seq2Seq (T4 16 GB)",
-    })) as HTMLOptionElement;
-    expect(nllbOption.value).toBe("facebook/nllb-200-distilled-600M");
+    const select = await screen.findByRole("combobox", { name: "Open-weight base model" });
+    expect(
+      within(select).queryByRole("option", {
+        name: "NLLB-200 Distilled 600M · Dedicated translation Seq2Seq (T4 16 GB)",
+      }),
+    ).not.toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "__custom__" } });
+    const input = screen.getByRole("textbox", { name: "Open-weight base model" });
+    fireEvent.change(input, { target: { value: "facebook/nllb-200-distilled-600M" } });
+    expect(input).toHaveValue("facebook/nllb-200-distilled-600M");
   });
 
   it("inspects adapter weights, shows heatmap & tensor detail, and saves edited adapter in EvalLabPage", async () => {
@@ -1855,6 +1912,23 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
           ],
         };
       }
+      if (command === "list_local_models") {
+        return {
+          models: [
+            {
+              source: "workspace",
+              name: "Qwen3-0.6B",
+              path: "/tmp/models/Qwen3-0.6B",
+              size_bytes: 1.2 * 1024 ** 3,
+              format: ".safetensors",
+              quantization: null,
+              runnable_gguf: false,
+            },
+          ],
+          truncated: false,
+          registered_paths: [],
+        };
+      }
       if (command === "studio_finetune_launch") {
         return { run: { run_id: "ft-local-2", status: "completed" }, requires_oauth_for_live_api: false };
       }
@@ -2464,6 +2538,23 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       if (command === "studio_colab_disconnect") {
         runtimeActive = false;
         return { disconnected: true, runtime_name: "rt-warm-7", colab_status: { connected: true } };
+      }
+      if (command === "list_local_models") {
+        return {
+          models: [
+            {
+              source: "workspace",
+              name: "Qwen2.5-3B-Instruct",
+              path: "/tmp/models/Qwen2.5-3B-Instruct",
+              size_bytes: 6 * 1024 ** 3,
+              format: ".safetensors",
+              quantization: null,
+              runnable_gguf: false,
+            },
+          ],
+          truncated: false,
+          registered_paths: [],
+        };
       }
       if (command === "studio_notebook_export") {
         return {
@@ -3216,5 +3307,81 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     const options = within(gpuSelect).getAllByRole("option");
     expect(options).toHaveLength(1);
     expect(options[0]).toHaveTextContent("SSH · NVIDIA H100 (80 GB)");
+  });
+
+  it("populates base model options from Model Library, shows empty guide, and hints GGUF/cloud paths", async () => {
+    const baseImpl = invokeMock.getMockImplementation()!;
+    let emptyLibrary = true;
+    invokeMock.mockImplementation(async (command: string, payload?: unknown) => {
+      if (command === "hf_downloads_list") {
+        return {
+          downloads: [],
+          pulled_datasets: [],
+          pulled_models: emptyLibrary
+            ? []
+            : [
+                {
+                  kind: "model",
+                  repo_id: "org/my-model-gguf",
+                  revision: "deadbeef1234",
+                  local_dir: "/tmp/models/org--my-model-gguf",
+                  base_model_path: "/tmp/models/org--my-model-gguf/my-model.Q4_K_M.gguf",
+                  total_bytes: 2 * 1024 ** 3,
+                  file_count: 1,
+                  gguf_origin: {
+                    source: "hub",
+                    repo_id: "org/my-model-gguf",
+                    revision: "deadbeef1234",
+                    base_models: ["Qwen/Qwen2.5-3B-Instruct"],
+                    file_count: 1,
+                    files: [{ filename: "my-model.Q4_K_M.gguf", sha256: "b".repeat(64) }],
+                  },
+                },
+              ],
+        };
+      }
+      if (command === "list_local_models") {
+        return {
+          models: emptyLibrary
+            ? []
+            : [
+                {
+                  source: "workspace",
+                  name: "Qwen2.5-1.5B-Instruct",
+                  path: "/tmp/models/Qwen2.5-1.5B-Instruct",
+                  size_bytes: 3 * 1024 ** 3,
+                  format: ".safetensors",
+                  quantization: null,
+                  runnable_gguf: false,
+                },
+              ],
+          truncated: false,
+          registered_paths: [],
+        };
+      }
+      return baseImpl(command, payload);
+    });
+
+    const view = render(<LanguageProvider><ModelStudioPage ready /></LanguageProvider>);
+    expect(await screen.findByText(/Download or scan local models in Model Library/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Model Library" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Qwen 3 0\.6B/i })).not.toBeInTheDocument();
+    view.unmount();
+
+    emptyLibrary = false;
+    render(<LanguageProvider><ModelStudioPage ready /></LanguageProvider>);
+    const select = screen.getByRole("combobox", { name: "Open-weight base model" });
+    await waitFor(() =>
+      expect(within(select).getByRole("option", { name: /Qwen2\.5-1\.5B-Instruct · safetensors/ })).toBeInTheDocument(),
+    );
+    expect(select).toHaveValue("/tmp/models/Qwen2.5-1.5B-Instruct");
+    expect(screen.getByText(/Cloud GPU \(Colab \/ Kaggle\) cannot read a local path/i)).toBeInTheDocument();
+
+    fireEvent.change(select, {
+      target: { value: "/tmp/models/org--my-model-gguf/my-model.Q4_K_M.gguf" },
+    });
+    expect(screen.getByText(/GGUF is a quantized inference format/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use HF ID: Qwen/Qwen2.5-3B-Instruct" }));
+    expect(screen.getByRole("textbox", { name: "Open-weight base model" })).toHaveValue("Qwen/Qwen2.5-3B-Instruct");
   });
 });

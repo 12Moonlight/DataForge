@@ -104,6 +104,10 @@ _REQUEST_METHODS = frozenset(
         "studio.hf.push",
         "studio.ssh.configure",
         "studio.ssh.probe",
+        "studio.kaggle.configure",
+        "studio.kaggle.probe",
+        "studio.kaggle.poll_run",
+        "studio.kaggle.reattach_run",
         "secrets.status",
         "secrets.set",
         "secrets.delete",
@@ -219,6 +223,10 @@ _PAYLOAD_KEYS = {
     "studio.hf.push": frozenset({"workspace", "repo_id", "artifact_kind", "confirmation"}),
     "studio.ssh.configure": frozenset({"workspace"}),
     "studio.ssh.probe": frozenset({"workspace"}),
+    "studio.kaggle.configure": frozenset({"workspace"}),
+    "studio.kaggle.probe": frozenset({"workspace"}),
+    "studio.kaggle.poll_run": frozenset({"workspace", "run_id"}),
+    "studio.kaggle.reattach_run": frozenset({"workspace", "run_id"}),
     "secrets.status": frozenset({"workspace"}),
     "secrets.set": frozenset({"workspace", "slot", "value"}),
     "secrets.delete": frozenset({"workspace", "slot"}),
@@ -348,6 +356,18 @@ _OPTIONAL_PAYLOAD_KEYS: dict[str, frozenset[str]] = {
         }
     ),
     "studio.ssh.probe": frozenset({"host_id"}),
+    "studio.kaggle.configure": frozenset(
+        {
+            "username",
+            "default_spec",
+            "dataset_slug",
+            "kernel_slug",
+            "enable_internet",
+            "max_wall_clock_seconds",
+            "poll_interval_seconds",
+            "set_as_default_mode",
+        }
+    ),
     "secrets.status": frozenset({"slot"}),
 }
 _PATH_FIELDS = frozenset({"workspace", "source", "destination_root", "path", "source_path"})
@@ -905,7 +925,7 @@ def parse_request(payload: bytes) -> DesktopRequest:
         if method == "studio.estimate_vram" and key == "objective" and item not in ("sft", "dpo", "orpo"):
             raise ProtocolFault("DF618")
         if method.startswith("studio."):
-            if key == "execution_mode" and item and item not in {"colab_api", "notebook_fallback", "local", "local_mlx", "ssh_remote"}:
+            if key == "execution_mode" and item and item not in {"colab_api", "notebook_fallback", "local", "local_mlx", "ssh_remote", "kaggle_api"}:
                 raise ProtocolFault("DF618")
             if key == "local_device" and item and item not in {"auto", "cuda", "mps", "cpu"}:
                 raise ProtocolFault("DF618")

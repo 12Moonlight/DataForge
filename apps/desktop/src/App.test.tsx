@@ -95,7 +95,7 @@ describe("DataForge desktop D3 product journey", () => {
     document.documentElement.removeAttribute("data-theme");
   });
 
-  it("opens Weight Surgery from Behavior Lab inside Eval Lab with eight primary links", async () => {
+  it("opens Weight Surgery from Behavior Lab inside Eval Lab with nine primary links", async () => {
     const fallback = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command: string, payload?: unknown) => {
       if (command === "workspace_check") return validWorkspace;
@@ -113,17 +113,18 @@ describe("DataForge desktop D3 product journey", () => {
     expect(screen.getByRole("tab", { name: "Behavior Lab" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(action);
     expect(screen.getByRole("tab", { name: /Weight Surgery/ })).toHaveAttribute("aria-selected", "true");
-    expect(within(screen.getByRole("navigation", { name: "Main navigation" })).getAllByRole("link")).toHaveLength(8);
+    expect(within(screen.getByRole("navigation", { name: "Main navigation" })).getAllByRole("link")).toHaveLength(9);
   });
 
-  it("starts first-run onboarding with eight flat sidebar links and live service state", async () => {
+  it("starts first-run onboarding with nine flat sidebar links and live service state", async () => {
     render(<App />);
     const navigation = screen.getByRole("navigation", { name: "Main navigation" });
     expect(navigation).toHaveClass("primary-nav");
-    expect(navigation.querySelectorAll("a")).toHaveLength(8);
-    expect(within(navigation).getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+    expect(navigation.querySelector(".nav-link svg")).toBeNull();
+    expect(navigation.querySelectorAll("a")).toHaveLength(9);
+    expect(within(navigation).getAllByRole("link").map((link) => [link.querySelector(".nav-link-label")?.textContent, link.getAttribute("href")])).toEqual([
       ["Home", "#/home"], ["Data", "#/data"], ["Model Studio", "#/studio"], ["Eval Lab", "#/eval"],
-      ["Research Lab", "#/research"], ["Forge Impact", "#/impact"], ["Local AI", "#/local-ai"], ["Settings", "#/settings"],
+      ["Paper2Exec", "#/research"], ["Forge Impact", "#/impact"], ["Local AI", "#/local-ai"], ["Setup", "#/diagnostics"], ["Settings", "#/settings"],
     ]);
     expect(navigation).not.toHaveTextContent(/START|STEP \d|SYSTEM|BẮT ĐẦU|BƯỚC \d|HỆ THỐNG/);
     expect(navigation.querySelector(".nav-step-pill")).toBeNull();
@@ -136,12 +137,14 @@ describe("DataForge desktop D3 product journey", () => {
     expect(screen.queryByRole("region", { name: "Recent work" })).not.toBeInTheDocument();
   });
 
-  it("opens Research Lab without a workspace", async () => {
+  it("opens Paper2Exec without a workspace", async () => {
     render(<App />);
-    fireEvent.click(screen.getByRole("link", { name: "Research Lab" }));
-    expect(await screen.findByRole("heading", { name: "Research Lab" })).toBeVisible();
+    fireEvent.click(screen.getByRole("link", { name: "Paper2Exec" }));
+    expect(await screen.findByRole("heading", { name: "Paper2Exec" })).toBeVisible();
     expect(window.location.hash).toBe("#/research");
-    expect(await screen.findByRole("button", { name: /^Run · main/ })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Import paper" })).toBeDisabled();
+    expect(screen.getByRole("tab", { name: "MCP" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Run · main/ })).not.toBeInTheDocument();
   });
 
   it("opens Forge Impact as a standalone sidebar route", async () => {
@@ -282,7 +285,7 @@ describe("DataForge desktop D3 product journey", () => {
     expect(await screen.findByRole("heading", { name: "System check", level: 1 })).toBeInTheDocument();
     expect(screen.getByText("Local service connected")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "View system status" }));
-    expect(await screen.findByRole("heading", { name: "Diagnostics", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Setup", level: 1 })).toBeInTheDocument();
   });
 
   it("selects one local file, shows the available profile, and submits through the existing backend", async () => {
@@ -728,6 +731,9 @@ describe("DataForge desktop D3 product journey", () => {
     expect(screen.getByRole("article", { name: "Application language" })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: /Dark/ }));
     expect(window.localStorage.getItem(themeKey)).toBe("dark");
+    const cycle = screen.getByRole("button", { name: "Cycle color theme" });
+    fireEvent.click(cycle);
+    expect(cycle).toHaveTextContent("Warm");
   });
 
   it("renders the streamlined Home from the selected English or Vietnamese catalog", async () => {
@@ -762,11 +768,14 @@ describe("DataForge desktop D3 product journey", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: /^Chuẩn bị dữ liệu/, level: 2 })).toBeVisible();
     const navigation = screen.getByRole("navigation", { name: "Điều hướng chính" });
-    expect(navigation.querySelectorAll("a")).toHaveLength(8);
-    expect(within(navigation).getAllByRole("link").map((link) => link.textContent)).toEqual([
-      "Trang chủ", "Dữ liệu", "Model Studio", "Eval Lab", "Phòng thí nghiệm nghiên cứu", "Forge Impact", "Local AI", "Cài đặt",
+    expect(navigation.querySelectorAll("a")).toHaveLength(9);
+    expect(within(navigation).getAllByRole("link").map((link) => link.querySelector(".nav-link-label")?.textContent)).toEqual([
+      "Trang chủ", "Dữ liệu", "Model Studio", "Eval Lab", "Paper2Exec", "Forge Impact", "Local AI", "Thiết lập", "Cài đặt",
     ]);
     expect(navigation).not.toHaveTextContent(/BẮT ĐẦU|BƯỚC \d|HỆ THỐNG/);
+    expect(Array.from(navigation.querySelectorAll(".nav-link-short"), (span) => span.textContent)).toEqual([
+      "TC", "DL", "MS", "EL", "P2", "FI", "AI", "SU", "CĐ",
+    ]);
     const vietnameseWelcome = screen.getByRole("region", { name: /^Chuẩn bị dữ liệu/ });
     expect(within(vietnameseWelcome).getByText("KHÔNG GIAN TRÊN MÁY")).toBeVisible();
     expect(vietnameseWelcome).not.toHaveTextContent("Không gian đã sẵn sàng: df-work");
@@ -1245,7 +1254,7 @@ describe("DataForge desktop D3 product journey", () => {
     render(<App />);
     const tablist = await screen.findByRole("tablist", { name: "Open tabs" });
     expect(within(tablist).getByRole("tab", { name: "Home" })).toBeInTheDocument();
-    for (const label of ["Data", "Model Studio", "Eval Lab", "Research Lab", "Forge Impact", "Local AI", "Diagnostics", "Settings"]) {
+    for (const label of ["Data", "Model Studio", "Eval Lab", "Paper2Exec", "Forge Impact", "Local AI", "Setup", "Settings"]) {
       expect(within(tablist).queryByRole("tab", { name: label })).not.toBeInTheDocument();
     }
 
@@ -1256,7 +1265,7 @@ describe("DataForge desktop D3 product journey", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Open a view tab" }));
     const menu = screen.getByRole("menu", { name: "Open a view tab" });
-    expect(within(menu).getByRole("menuitem", { name: "Diagnostics" })).toBeEnabled();
+    expect(within(menu).getByRole("menuitem", { name: "Setup" })).toBeEnabled();
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Settings" }));
     const settingsTab = await within(tablist).findByRole("tab", { name: "Settings" });
     expect(settingsTab).toHaveAttribute("aria-selected", "true");
@@ -1271,9 +1280,13 @@ describe("DataForge desktop D3 product journey", () => {
 
     async function setupTabs(last = "studio") {
       if (!window.PointerEvent) vi.stubGlobal("PointerEvent", MouseEvent);
-      window.localStorage.setItem(openTabsKey, JSON.stringify(["home", "data", last]));
       render(<App />);
       const list = await screen.findByRole("tablist", { name: "Open tabs" });
+      const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
+      for (const name of ["Data", last === "local-ai" ? "Local AI" : "Model Studio"]) {
+        fireEvent.click(nav.getByRole("link", { name }));
+        expect(await within(list).findByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+      }
       // jsdom has no layout. Model flex slots and the live pointer translation.
       const data = within(list).getByRole("tab", { name: "Data" });
       const width = (tab: Element) => tab.contains(data) ? 120 : 100;
@@ -1361,21 +1374,24 @@ describe("DataForge desktop D3 product journey", () => {
     });
   });
 
-  it("persists openTabs and sidebarCollapsed across remounts", async () => {
+  it.each(["", "#/home"])("ignores stale tabs at %s and restores sidebar state", async (hash) => {
+    window.history.replaceState(null, "", window.location.pathname + hash);
     window.localStorage.setItem(openTabsKey, JSON.stringify(["home", "data", "studio"]));
     window.localStorage.setItem(sidebarCollapsedKey, "true");
 
     const { container, unmount } = render(<App />);
     const tablist = await screen.findByRole("tablist", { name: "Open tabs" });
-    expect(within(tablist).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Home", "Data", "Model Studio"]);
+    expect(within(tablist).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Home"]);
     expect(container.querySelector(".desktop-shell")).toHaveClass("sidebar-collapsed");
+    expect(window.localStorage.getItem(openTabsKey)).toBe(JSON.stringify(["home"]));
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
     await waitFor(() => expect(window.localStorage.getItem(sidebarCollapsedKey)).toBe("false"));
     unmount();
+    window.history.replaceState(null, "", "#/studio");
     const remounted = render(<App />);
     const restoredTabs = within(screen.getByRole("tablist", { name: "Open tabs" }));
-    expect(restoredTabs.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Home", "Data", "Model Studio"]);
+    expect(restoredTabs.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Home", "Model Studio"]);
     expect(remounted.container.querySelector(".desktop-shell")).not.toHaveClass("sidebar-collapsed");
   });
 
@@ -1441,9 +1457,9 @@ describe("DataForge desktop D3 product journey", () => {
 
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const paletteInput = await screen.findByRole("combobox", { name: "Command Palette" });
-    fireEvent.change(paletteInput, { target: { value: "Diagnostics" } });
+    fireEvent.change(paletteInput, { target: { value: "Setup" } });
     fireEvent.keyDown(paletteInput, { key: "Enter" });
-    expect(await screen.findByRole("heading", { name: "Diagnostics", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Setup", level: 1 })).toBeInTheDocument();
 
     pushToast({ kind: "success", title: "Ready for export", detail: "1 item processed" });
     expect(await screen.findByText("Ready for export")).toBeInTheDocument();
@@ -1457,7 +1473,7 @@ describe("DataForge desktop D3 product journey", () => {
     await waitFor(() => expect(window.location.hash).toBe("#/home"));
     expect(within(screen.getByRole("tablist", { name: "Open tabs" })).getByRole("tab", { name: "Home" })).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(window, { key: "2", ctrlKey: true });
-    expect(await screen.findByRole("heading", { name: "Diagnostics", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Setup", level: 1 })).toBeInTheDocument();
 
     const fallback = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command: string) => {
@@ -1608,7 +1624,7 @@ describe("DataForge desktop D3 product journey", () => {
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("app_relaunch", undefined));
   });
 
-  it("keeps all eight sidebar icons and tooltips when collapsed, supports Split View, Output filter, and QA deep-link", async () => {
+  it("shows all nine sidebar abbreviations and tooltips when collapsed, supports Split View, Output filter, and QA deep-link", async () => {
     window.localStorage.setItem(sidebarCollapsedKey, "true");
     invokeMock.mockImplementation(async (command: string, payload?: { reviewId?: string }) => {
       if (command === "initialize_backend" || command === "backend_status") return connected;
@@ -1658,8 +1674,11 @@ describe("DataForge desktop D3 product journey", () => {
     const navigation = screen.getByRole("navigation", { name: "Main navigation" });
     expect(container.querySelector(".sidebar")).toHaveClass("collapsed");
     const links = within(navigation).getAllByRole("link");
-    expect(links.map((link) => link.getAttribute("data-tooltip"))).toEqual(["Home", "Data", "Model Studio", "Eval Lab", "Research Lab", "Forge Impact", "Local AI", "Settings"]);
-    for (const link of links) expect(link.querySelector("svg")).toBeInTheDocument();
+    expect(links.map((link) => link.getAttribute("data-tooltip"))).toEqual(["Home", "Data", "Model Studio", "Eval Lab", "Paper2Exec", "Forge Impact", "Local AI", "Setup", "Settings"]);
+    expect(container.querySelectorAll(".primary-nav .nav-link svg")).toHaveLength(0);
+    expect(links.map((link) => link.querySelector(".nav-link-short")?.textContent)).toEqual([
+      "HM", "DT", "MS", "EL", "P2", "FI", "AI", "SU", "ST",
+    ]);
     expect(within(navigation).getByRole("link", { name: "Data" })).toHaveAttribute("aria-current", "page");
     expect(navigation.querySelector(".nav-step-pill")).toBeNull();
 
@@ -1838,6 +1857,7 @@ describe("DataForge desktop D3 product journey", () => {
     expect(screen.queryByTestId("colab-connect-btn")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("studio-colab-gear-btn"));
     expect(studioTabs.getByRole("tab", { name: "Fine-Tune" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(await screen.findByTestId("cloud-provider-colab"));
     const connect = await screen.findByTestId("colab-connect-btn");
     expect(connect).toHaveAccessibleName("Connect");
     fireEvent.click(connect);

@@ -1,18 +1,5 @@
 import type { ProTrainingConfig } from "../desktopIpc";
 
-export const MODEL_PRESETS = [
-  { id: "unsloth/Qwen3-0.6B-unsloth-bnb-4bit", labelKey: "studio.modelPresetTinyQwen3" },
-  { id: "unsloth/Qwen2.5-0.5B-Instruct-bnb-4bit", labelKey: "studio.modelPresetTinyQwen25" },
-  { id: "unsloth/Llama-3.2-1B-Instruct-bnb-4bit", labelKey: "studio.modelPresetSmallLlama" },
-  { id: "unsloth/Qwen2.5-3B-Instruct-bnb-4bit", labelKey: "studio.modelPresetFast" },
-  { id: "unsloth/Llama-3.2-3B-Instruct-bnb-4bit", labelKey: "studio.modelPresetCompact" },
-  { id: "unsloth/Qwen2.5-7B-Instruct-bnb-4bit", labelKey: "studio.modelPresetStrong" },
-  { id: "unsloth/gemma-2-2b-it-bnb-4bit", labelKey: "studio.modelPresetLight" },
-  { id: "facebook/nllb-200-distilled-600M", labelKey: "studio.modelPresetNllb600m" },
-  { id: "Qwen/Qwen2.5-0.5B-Instruct", labelKey: "studio.modelPresetLocalQwen25" },
-  { id: "Qwen/Qwen3-0.6B", labelKey: "studio.modelPresetLocalQwen3" },
-] as const;
-
 const SEQ2SEQ_MODEL_MARKERS = ["nllb", "m2m100", "mbart", "opus-mt", "helsinki-nlp/", "mt5"];
 export const DEFAULT_COLAB_GPU_FALLBACK_ORDER = ["A100", "L4", "T4"];
 export const COLAB_GPU_FALLBACK_PRESETS = [DEFAULT_COLAB_GPU_FALLBACK_ORDER.join(","), "A100,L4,G4,T4", "L4,T4"];
@@ -43,7 +30,7 @@ export const MODEL_STUDIO_DEFAULTS = {
   executionMode: "notebook_fallback",
   localDevice: "auto",
   idleTimeoutMinutes: 30,
-  baseModel: MODEL_PRESETS[0].id,
+  baseModel: "",
   epochs: "1",
   loraRank: "16",
   learningRate: "0.0002",

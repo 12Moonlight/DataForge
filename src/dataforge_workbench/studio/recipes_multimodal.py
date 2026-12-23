@@ -35,7 +35,7 @@ _DEFAULT_OUTPUT_SPEC = OutputManifestSpec(
     required_files=("adapter_config.json", "adapter_model.safetensors"),
     optional_files=("output_manifest.json", "metrics.json"),
 )
-_SUPPORTED_MODES = frozenset({"local", "local_mlx", "ssh_remote", "colab_api", "notebook_fallback"})
+_SUPPORTED_MODES = frozenset({"local", "local_mlx", "ssh_remote", "colab_api", "notebook_fallback", "kaggle_api"})
 
 
 def _bundle_digest(bundle: Any, options: Mapping[str, Any]) -> str:

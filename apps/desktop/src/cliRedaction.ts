@@ -10,7 +10,7 @@ export function hasSensitiveCliText(text: string, command = true): boolean {
   const normalized = text
     .replace(/\\u([0-9a-f]{4})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/[\\'"]/g, "");
-  if (/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|\bhf_[a-z0-9]{20,}\b|\bBearer\s+[a-z0-9._~+\/-]+=*/i.test(normalized)) return true;
+  if (/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|\bhf_[a-z0-9]{20,}\b|\bKGAT_[a-z0-9_-]{12,}\b|\bBearer\s+[a-z0-9._~+\/-]+=*|\bBasic\s+[a-z0-9+\/=]{12,}/i.test(normalized)) return true;
   // Inspect even rejected URLs: an invalid host or port does not make credentials safe.
   for (const candidate of normalized.match(/\b[a-z][a-z0-9+.-]*:\/\/[^\s<>]+/gi) ?? []) {
     try {

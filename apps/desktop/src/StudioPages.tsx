@@ -42,15 +42,20 @@ import { appendOutput, pushToast, subscribeAgentPageSync, subscribeRefreshScopes
 import { buildGpuTargetOptions, defaultGpuTargetKey, ResourceMonitorStrip } from "./ColabLiveView";
 import { ColabCell, NotebookToolbar, formatStudioError } from "./studio/NotebookWidgets";
 import { FineTuneComputeTabs } from "./studio/FineTuneComputeTabs";
+import { KaggleConfig } from "./studio/KaggleConfig";
 import {
   COLAB_FALLBACK_GPUS,
   DEFAULT_COLAB_GPU_FALLBACK_ORDER,
   isSeq2SeqModelName,
   LORA_RANKS,
-  MODEL_PRESETS,
   MODEL_STUDIO_DEFAULTS,
   TARGET_MODULE_PRESETS,
 } from "./studio/modelStudioConstants";
+import {
+  buildLibraryBaseModels,
+  isLocalFilesystemPath,
+  type LibraryBaseModelOption,
+} from "./studio/libraryBaseModels";
 import { useVramEstimate } from "./studio/useVramEstimate";
 import { LocalConfig } from "./studio/LocalConfig";
 import { ColabConfig } from "./studio/ColabConfig";
@@ -93,7 +98,7 @@ function ModelStudioContent({
   onChooseWorkspace,
   onInitializeWorkspace,
 }: StudioPageProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const draftWsKey = workspace?.workspaceId || "__default__";
   const mounted = useRef(false);
   useEffect(() => {
@@ -110,7 +115,8 @@ function ModelStudioContent({
   const [cancellingRunId, setCancellingRunId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [fineTuneConfig, setFineTuneConfig] = useState<"local" | "ssh" | "colab" | null>(null);
+  const [fineTuneConfig, setFineTuneConfig] = useState<"local" | "ssh" | "colab" | "kaggle" | null>(null);
+  const [cloudProviderChoice, setCloudProviderChoice] = useState<"colab" | "kaggle" | null>(null);
   const [colabNeedsClientId, setColabNeedsClientId] = useState(false);
   const [colabConnecting, setColabConnecting] = useState(false);
   const [activeCell, setActiveCell] = useState<StudioCellTab>(() =>
@@ -191,6 +197,11 @@ function ModelStudioContent({
   // Unsloth fine-tune form
   const [baseModel, setBaseModel] = useState<string>(() => initialDraft.baseModel ?? MODEL_STUDIO_DEFAULTS.baseModel);
   const [customModelSelected, setCustomModelSelected] = useState(() => initialDraft.customModelSelected ?? false);
+  const [libraryModels, setLibraryModels] = useState<LibraryBaseModelOption[]>([]);
+  const [loadingLibraryModels, setLoadingLibraryModels] = useState(false);
+  const customModelSelectedRef = useRef(customModelSelected);
+  customModelSelectedRef.current = customModelSelected;
+  const libraryRequestSeq = useRef(0);
   const [manifestId, setManifestId] = useState(() => initialDraft.manifestId ?? "");
   const [epochs, setEpochs] = useState(() => initialDraft.epochs ?? MODEL_STUDIO_DEFAULTS.epochs);
   const [loraR, setLoraR] = useState(() => initialDraft.loraR ?? MODEL_STUDIO_DEFAULTS.loraRank);
@@ -388,17 +399,58 @@ function ModelStudioContent({
     return refreshFlight.current;
   }, []);
 
+  const refreshModelLibrary = useCallback(async () => {
+    if (!readyRef.current || !mounted.current) return;
+    const seq = ++libraryRequestSeq.current;
+    setLoadingLibraryModels(true);
+    try {
+      const [dlRes, localRes] = await Promise.allSettled([
+        desktopIpc.hfDownloadsList(),
+        desktopIpc.listLocalModels(),
+      ]);
+      if (!mounted.current || !readyRef.current || seq !== libraryRequestSeq.current) return;
+      const pulledModels = dlRes.status === "fulfilled" && Array.isArray(dlRes.value?.pulled_models)
+        ? dlRes.value.pulled_models
+        : [];
+      const localModels = localRes.status === "fulfilled" && Array.isArray(localRes.value?.models)
+        ? localRes.value.models
+        : [];
+      const next = buildLibraryBaseModels(pulledModels, localModels);
+      setLibraryModels(next);
+      setBaseModel((prev) => {
+        const trimmed = prev.trim();
+        if (!trimmed && !customModelSelectedRef.current && next.length > 0) {
+          return next[0].value;
+        }
+        return prev;
+      });
+    } finally {
+      if (mounted.current && seq === libraryRequestSeq.current) {
+        setLoadingLibraryModels(false);
+      }
+    }
+  }, []);
+
   const manualRefresh = () => {
     void refreshAll(true).catch((error) => {
       if (mounted.current) setErrorMsg(formatStudioError(error, t));
     });
+    void refreshModelLibrary();
   };
 
   useEffect(() => {
     void refreshAll(true).catch(() => {
       if (mounted.current) setErrorMsg(t("common.error.action"));
     });
-  }, [ready, refreshAll, t]);
+    void refreshModelLibrary();
+  }, [ready, refreshAll, refreshModelLibrary, t]);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (activeCell === "finetune" || activeCell === "all") {
+      void refreshModelLibrary();
+    }
+  }, [ready, activeCell, refreshModelLibrary]);
 
   useEffect(() => {
     if (!ready || !pairsRefreshNonce) return;
@@ -658,18 +710,36 @@ function ModelStudioContent({
       ? "APPLE MLX"
       : executionMode === "ssh_remote"
         ? `SSH${overview?.colab.ssh?.configured ? ` (${overview.colab.ssh.target})` : ""}`
+        : executionMode === "kaggle_api"
+          ? `KAGGLE${overview?.colab.kaggle?.configured ? ` (${overview.colab.kaggle.default_spec === "gpu_p100" ? "P100" : "T4×2"})` : ""}`
         : executionMode === "local"
           ? (localProbe?.accelerator?.toUpperCase() || "LOCAL")
           : (overview?.colab.connected ? "COLAB GPU" : "COLAB");
 
-  const isColabMode = !isLocalExecutionMode(executionMode) && executionMode !== "ssh_remote";
+  const isKaggleMode = executionMode === "kaggle_api";
+  const isColabMode = executionMode === "colab_api" || executionMode === "notebook_fallback";
+  const kaggleReady = Boolean(overview?.colab.kaggle?.configured && overview?.colab.kaggle?.has_credentials);
+  const effectiveCloudProvider: "colab" | "kaggle" | null =
+    cloudProviderChoice
+    ?? (isColabMode && overview?.colab.connected ? "colab"
+      : isKaggleMode && kaggleReady ? "kaggle"
+      : null);
   const isLocalInfraReady = isLocalExecutionMode(executionMode) && Boolean(localProbe);
   const isSshInfraReady = executionMode === "ssh_remote" && isSshReady && Boolean(sshProbe?.reachable);
   const isColabInfraReady = isColabMode && Boolean(overview?.colab.connected);
   const showResourceMonitor = activeCell !== "models" && (isLocalInfraReady || isSshInfraReady || isColabInfraReady);
-  const showColabSurface = isColabMode && (!overview?.colab.connected || fineTuneConfig === "colab");
+  const showColabSurface = isColabMode && effectiveCloudProvider === "colab" && (!overview?.colab.connected || fineTuneConfig === "colab");
+  const showKaggleSurface = isKaggleMode && effectiveCloudProvider === "kaggle" && (!kaggleReady || fineTuneConfig === "kaggle");
 
-  function changeExecutionMode(mode: StudioExecutionMode) {
+  function changeExecutionMode(
+    mode: StudioExecutionMode,
+    options?: { cloudProvider?: "colab" | "kaggle" | null },
+  ) {
+    if (options?.cloudProvider !== undefined) {
+      setCloudProviderChoice(options.cloudProvider);
+    } else if (isLocalExecutionMode(mode) || mode === "ssh_remote") {
+      setCloudProviderChoice(null);
+    }
     if (mode === executionMode) return;
     executionModeEdited.current = true;
     setExecutionMode(mode);
@@ -1131,7 +1201,7 @@ function ModelStudioContent({
       }
       // Validate the entire preset before changing any live form state.
       setBaseModel(model.trim());
-      setCustomModelSelected(!MODEL_PRESETS.some((p) => p.id === model.trim()));
+      setCustomModelSelected(!libraryModels.some((p) => p.value === model.trim()));
       setEpochs(String(Number(parsed.epochs)));
       setLoraR(String(Number(parsed.loraR)));
       setLearningRate(String(parsed.learningRate));
@@ -1234,10 +1304,12 @@ function ModelStudioContent({
           <HuggingFaceHubSearchPullPanel
             ready={ready}
             onSelectBaseModel={(modelPath) => {
-              setCustomModelSelected(true);
-              setBaseModel(modelPath);
+              const trimmed = modelPath.trim();
+              setBaseModel(trimmed);
+              setCustomModelSelected(!libraryModels.some((item) => item.value === trimmed));
+              void refreshModelLibrary();
               setActiveCell("finetune");
-              pushToast({ kind: "info", title: t("studio.hf.baseModelSelected", { model: modelPath }) });
+              pushToast({ kind: "info", title: t("studio.hf.baseModelSelected", { model: trimmed }) });
             }}
           />
         </Suspense>
@@ -1284,38 +1356,6 @@ function ModelStudioContent({
             </button>
           </div>
         </div>
-        <FineTuneComputeTabs
-          executionMode={executionMode}
-          onChangeExecutionMode={changeExecutionMode}
-          sshTarget={isSshReady ? overview?.colab.ssh?.target : undefined}
-          colabConnected={Boolean(overview?.colab.connected)}
-          colabGpu={defaultSpec}
-          onOpenLocalConfig={() => setFineTuneConfig((prev) => (prev === "local" ? null : "local"))}
-          localConfigOpen={fineTuneConfig === "local"}
-          configOpen={fineTuneConfig === "ssh" || showColabSurface}
-          onOpenSshConfig={() => setFineTuneConfig((prev) => (prev === "ssh" ? null : "ssh"))}
-          onOpenColabConfig={() => setFineTuneConfig((prev) => (prev === "colab" ? null : "colab"))}
-          disabled={busy}
-        />
-        {isLocalExecutionMode(executionMode) && fineTuneConfig === "local" && <LocalConfig {...{
-            localPython, setLocalPython, busy, probingLocal, executionMode, localDevice, setLocalDevice,
-            localProbe, runBusy, clientId, defaultSpec, allowGpuFallback, idleTimeoutMinutes,
-            colabInitRef, setNotice, probeLocalHardware,
-          }} />}
-        {executionMode === "ssh_remote" && fineTuneConfig === "ssh" && <SshConfig {...{
-            overview, sshHostId, setSshHostId, busy, sshHostname, setSshHostname, sshPort, setSshPort,
-            sshUsername, setSshUsername, sshWorkDir, setSshWorkDir, sshPython, setSshPython,
-            sshHostKeyPolicy, setSshHostKeyPolicy, sshKnownHosts, setSshKnownHosts, runBusy,
-            setSavedSshConfigKey, sshConfigKey, colabInitRef, setNotice, probingSsh, savedSshConfigKey,
-            probeSshHardware, sshPrivateKey, setSshPrivateKey, setSshKeyWarning, sshKeyWarning, sshProbe,
-          }} />}
-        {showColabSurface && <ColabConfig {...{
-            overview, busy, colabConnecting, handleColabConnect, colabNeedsClientId, clientId,
-            setClientId, defaultSpec, setDefaultSpec, specs, idleTimeoutMinutes, setIdleTimeoutMinutes,
-            allowGpuFallback, setAllowGpuFallback, colabGpuFallbackOrder, setColabGpuFallbackOrder,
-            savedFallbackOrder, disconnectingRuntime, handleDisconnectRuntime, runBusy, executionMode,
-            colabInitRef, setNotice,
-          }} />}
         {showFinetuneCode && (
           <div className="colab-code-preview-box">
             <div className="colab-code-preview-bar">
@@ -1357,8 +1397,8 @@ function ModelStudioContent({
           </div>
         )}
         <div className="ft-layout">
-          <section className="ft-card">
-            <h3 className="ft-card-head">{t("studio.ft.cardDataModel")}</h3>
+          <section className="ft-tui-section">
+            <h3 className="ft-tui-legend">[ 01 · {language === "vi" ? "MÔ HÌNH NỀN & DATASET" : "BASE MODEL & DATASET"} ]</h3>
             <div className="ft-grid-2" role="group" aria-label={t("studio.pro.basic")}>
               {!usesPreferencePairs && (
                 <div className="studio-stack">
@@ -1386,184 +1426,321 @@ function ModelStudioContent({
                   </label>
                 </div>
               )}
-              <div className="studio-field">
-                <div className="hf-section-head">
-                  <span>{t("studio.baseModel")}</span>
-                  <button
-                    type="button"
-                    className="hf-link-btn hf-inline-browse-btn"
-                    onClick={() => setActiveCell("models")}
-                  >
-                    {t("studio.browseHfHub")}
-                  </button>
-                </div>
-                <select
-                  aria-label={t("studio.baseModel")}
-                  value={customModelSelected ? "__custom__" : baseModel}
-                  onChange={(e) => {
-                    const chosen = e.currentTarget.value;
-                    if (chosen === "__custom__") {
-                      setCustomModelSelected(true);
-                    } else {
-                      setCustomModelSelected(false);
-                      setBaseModel(chosen);
-                    }
-                  }}
-                  disabled={busy}
-                >
-                  {MODEL_PRESETS.map((preset) => (
-                    <option key={preset.id} value={preset.id}>{t(preset.labelKey)}</option>
-                  ))}
-                  <option value="__custom__">{t("studio.modelPresetCustom")}</option>
-                </select>
-                {customModelSelected && (
-                  <label className="studio-field">
-                    <span>{t("studio.baseModel")}</span>
-                    <input
-                      type="text"
-                      value={baseModel}
-                      onChange={(e) => setBaseModel(e.currentTarget.value)}
+              {(() => {
+                const trimmedBaseModel = baseModel.trim();
+                const selectedLibraryModel = libraryModels.find((item) => item.value === trimmedBaseModel) ?? null;
+                const showingCustomModel = customModelSelected || (trimmedBaseModel !== "" && !selectedLibraryModel);
+                const isGgufSelected = trimmedBaseModel.toLowerCase().endsWith(".gguf");
+                const isCloudLocalPath = (isColabMode || isKaggleMode) && isLocalFilesystemPath(trimmedBaseModel);
+                return (
+                  <div className="studio-field">
+                    <div className="hf-section-head">
+                      <span>{t("studio.baseModel")}</span>
+                      <button
+                        type="button"
+                        className="hf-link-btn hf-inline-browse-btn"
+                        onClick={() => setActiveCell("models")}
+                      >
+                        {t("studio.browseHfHub")}
+                      </button>
+                    </div>
+                    <select
+                      aria-label={t("studio.baseModel")}
+                      value={showingCustomModel ? "__custom__" : baseModel}
+                      onChange={(e) => {
+                        const chosen = e.currentTarget.value;
+                        if (chosen === "__custom__") {
+                          setCustomModelSelected(true);
+                        } else {
+                          setCustomModelSelected(false);
+                          setBaseModel(chosen);
+                        }
+                      }}
                       disabled={busy}
-                    />
-                  </label>
+                    >
+                      {libraryModels.length === 0 ? (
+                        <option value="">{t("studio.libraryEmptyOption")}</option>
+                      ) : (!trimmedBaseModel && !showingCustomModel) ? (
+                        <option value="">{t("studio.chooseLibraryModel")}</option>
+                      ) : null}
+                      {libraryModels.map((item) => (
+                        <option key={item.value} value={item.value}>{item.label}</option>
+                      ))}
+                      <option value="__custom__">{t("studio.modelPresetCustom")}</option>
+                    </select>
+                    {showingCustomModel && (
+                      <label className="studio-field">
+                        <span>{t("studio.baseModel")}</span>
+                        <input
+                          type="text"
+                          value={baseModel}
+                          onChange={(e) => setBaseModel(e.currentTarget.value)}
+                          disabled={busy}
+                        />
+                      </label>
+                    )}
+                    {!loadingLibraryModels && libraryModels.length === 0 && !showingCustomModel && !trimmedBaseModel && (
+                      <div className="d5-actions">
+                        <small className="d5-subcopy">{t("studio.libraryEmptyHint")}</small>
+                        <button
+                          type="button"
+                          className="secondary-action"
+                          onClick={() => setActiveCell("models")}
+                        >
+                          {t("studio.openModelLibrary")}
+                        </button>
+                      </div>
+                    )}
+                    {isGgufSelected ? (
+                      <div className="d5-actions">
+                        <small className="d5-subcopy">{t("studio.libraryGgufHint")}</small>
+                        {selectedLibraryModel?.repoId && (
+                          <button
+                            type="button"
+                            className="secondary-action"
+                            onClick={() => {
+                              setCustomModelSelected(true);
+                              setBaseModel(selectedLibraryModel.repoId!);
+                            }}
+                          >
+                            {t("studio.useHfRepoId", { repo: selectedLibraryModel.repoId })}
+                          </button>
+                        )}
+                      </div>
+                    ) : isCloudLocalPath ? (
+                      <div className="d5-actions">
+                        <small className="d5-subcopy">{t("studio.libraryCloudPathHint")}</small>
+                        {selectedLibraryModel?.repoId && (
+                          <button
+                            type="button"
+                            className="secondary-action"
+                            onClick={() => {
+                              setCustomModelSelected(true);
+                              setBaseModel(selectedLibraryModel.repoId!);
+                            }}
+                          >
+                            {t("studio.useHfRepoId", { repo: selectedLibraryModel.repoId })}
+                          </button>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })()}
+            </div>
+          </section>
+          <div className="ft-tui-2col">
+            <section className="ft-tui-section">
+              <h3 className="ft-tui-legend">[ 02 · {language === "vi" ? "SIÊU THAM SỐ LORA / QLORA" : "LORA / QLORA HYPERPARAMETERS"} ]</h3>
+              <div className="ft-tui-presets">
+                {([
+                  ["Fast QLoRA 4-bit", "8", "0.0002", "1", "1024"],
+                  ["Balanced LoRA r=16", "16", "0.0001", "2", "2048"],
+                  ["High-Rank r=32", "32", "0.00005", "3", "4096"],
+                ] as const).map(([name, rank, rate, count, context]) => (
+                  <button key={name} type="button" disabled={busy || workingOnPreset || (mlxTraining && rank === "8")}
+                    onClick={() => {
+                      setLoraR(rank);
+                      setLearningRate(rate);
+                      setEpochs(count);
+                      setEstimatorContextLength(context);
+                      setProOverrides(current => ({ ...current, lora_alpha: Number(rank) * 2,
+                        quantization_mode: rank === "8" ? "4bit" : "none" }));
+                    }}>{name}</button>
+                ))}
+              </div>
+              <div className="ft-grid-2">
+                <label className="studio-field">
+                  <span>{t("studio.trainingObjective")}</span>
+                  <select
+                    value={effectiveTrainingObjective}
+                    onChange={(e) => setTrainingObjective(e.currentTarget.value as StudioTrainingObjective)}
+                    disabled={busy || seq2seq}
+                  >
+                    <option value="sft">SFT</option>
+                    <option value="dpo" disabled={mlxTraining}>DPO</option>
+                    <option value="orpo" disabled={mlxTraining}>ORPO</option>
+                  </select>
+                  {seq2seq && <small className="d5-subcopy">{t("studio.seq2seqSftOnly")}</small>}
+                </label>
+                {renderExecutionModeField()}
+                {isPreferenceTraining && (
+                  <>
+                    <div className="studio-field">
+                      <label className="studio-field">
+                        <span>{t("studio.preferenceBeta")}</span>
+                        <input type="number" min={0.01} max={5} step="any" value={beta}
+                          onChange={(e) => setBeta(e.currentTarget.value)} disabled={busy}
+                          aria-invalid={!validBeta} aria-describedby={betaHintId} />
+                      </label>
+                      <small id={betaHintId} className="d5-subcopy" hidden={validBeta}>{t("studio.preferenceBetaRange")}</small>
+                    </div>
+                    <label className="studio-field">
+                      <span>{t("studio.preferenceSource")}</span>
+                      <select value={preferenceSource} disabled={busy}
+                        onChange={(e) => setPreferenceSource(e.currentTarget.value as StudioPreferenceSource)}>
+                        <option value="pairs">{t("studio.preferencePairs")}</option>
+                        <option value="dataset">{t("studio.preferenceDataset")}</option>
+                      </select>
+                    </label>
+                    <label className="studio-field">
+                      <span>{t("studio.pairTraitFilter")}</span>
+                      <input value={pairTraitFilter} maxLength={128} disabled={busy}
+                        onChange={(e) => setPairTraitFilter(e.currentTarget.value)} />
+                    </label>
+                  </>
                 )}
               </div>
-            </div>
-          </section>
-          <section className="ft-card">
-            <h3 className="ft-card-head">{t("studio.ft.cardTraining")}</h3>
-            <div className="ft-grid-2">
-              <label className="studio-field">
-                <span>{t("studio.trainingObjective")}</span>
-                <select
-                  value={effectiveTrainingObjective}
-                  onChange={(e) => setTrainingObjective(e.currentTarget.value as StudioTrainingObjective)}
-                  disabled={busy || seq2seq}
-                >
-                  <option value="sft">SFT</option>
-                  <option value="dpo" disabled={mlxTraining}>DPO</option>
-                  <option value="orpo" disabled={mlxTraining}>ORPO</option>
-                </select>
-                {seq2seq && <small className="d5-subcopy">{t("studio.seq2seqSftOnly")}</small>}
-              </label>
-              {renderExecutionModeField()}
-              {isPreferenceTraining && (
+              <div className="ft-grid-3">
+                <label className="studio-field">
+                  <span>{t("studio.epochs")}</span>
+                  <input type="number" min={1} max={20} step={1} value={epochs}
+                    onChange={(e) => setEpochs(e.currentTarget.value)} disabled={busy} aria-invalid={!validEpochs} />
+                </label>
+                <label className="studio-field">
+                  <span>{t("studio.loraRank")}</span>
+                  <select value={loraR} onChange={(e) => setLoraR(e.currentTarget.value)} disabled={busy}>
+                    {!LORA_RANKS.includes(loraR) && <option value={loraR}>{loraR ? `r=${loraR}` : "—"}</option>}
+                    {LORA_RANKS.map((r) => <option key={r} value={r}>r={r}</option>)}
+                  </select>
+                </label>
+                <label className="studio-field">
+                  <span>{t("studio.learningRate")}</span>
+                  <input type="text" value={learningRate} onChange={(e) => setLearningRate(e.currentTarget.value)} disabled={busy} />
+                </label>
+                <label className="studio-field">
+                  <span>{t("studio.pro.lora_alpha")}</span>
+                  <input type="number" min={1} step={1} value={proOverrides.lora_alpha ?? ""} disabled={busy || workingOnPreset}
+                    placeholder={t("studio.pro.runtimeDefault")}
+                    onChange={(e) => setProValue("lora_alpha", e.currentTarget.value ? e.currentTarget.valueAsNumber : undefined)} />
+                </label>
+                <label className="studio-field">
+                  <span>{t("studio.ft.batchSize")}</span>
+                  <input value={t("studio.pro.runtimeDefault")} readOnly />
+                </label>
+              </div>
+              {mlxTraining && proOverrides.eval_split_ratio !== 0 && (
+                <p className="d5-subcopy">{t("studio.mlxValidationBatch")}</p>
+              )}
+              {mlxTraining && <p className="d5-subcopy" role={unsupportedMlxTraining ? "alert" : undefined}>{t("studio.mlxTrainingLimits")}</p>}
+              {(!validEpochs || !validLoraRank) && <p className="d5-subcopy" role="alert">{t("studio.trainingIntegerInputs")}</p>}
+              {usesPreferencePairs && (
                 <>
-                  <div className="studio-field">
-                    <label className="studio-field">
-                      <span>{t("studio.preferenceBeta")}</span>
-                      <input type="number" min={0.01} max={5} step="any" value={beta}
-                        onChange={(e) => setBeta(e.currentTarget.value)} disabled={busy}
-                        aria-invalid={!validBeta} aria-describedby={betaHintId} />
-                    </label>
-                    <small id={betaHintId} className="d5-subcopy" hidden={validBeta}>{t("studio.preferenceBetaRange")}</small>
+                  {!trainingDataReady && <p className="d5-subcopy">{t("studio.preferencePairsMissing")}</p>}
+                  <div className="d5-actions">
+                    <button type="button" className="secondary-action" disabled={busy} onClick={exportPreferencePairs}>
+                      {t("studio.preferenceExport")}
+                    </button>
                   </div>
-                  <label className="studio-field">
-                    <span>{t("studio.preferenceSource")}</span>
-                    <select value={preferenceSource} disabled={busy}
-                      onChange={(e) => setPreferenceSource(e.currentTarget.value as StudioPreferenceSource)}>
-                      <option value="pairs">{t("studio.preferencePairs")}</option>
-                      <option value="dataset">{t("studio.preferenceDataset")}</option>
-                    </select>
-                  </label>
-                  <label className="studio-field">
-                    <span>{t("studio.pairTraitFilter")}</span>
-                    <input value={pairTraitFilter} maxLength={128} disabled={busy}
-                      onChange={(e) => setPairTraitFilter(e.currentTarget.value)} />
-                  </label>
+                  {qaResult && (
+                    <div className="studio-path" role="status">
+                      <span className="d5-badge">{t("studio.preferenceQaSummary", { valid: qaResult.valid_count, dropped: qaResult.dropped_count })}</span>
+                      <div>SHA-256 <code>{qaResult.sha256}</code></div>
+                      <div><code>{qaResult.path}</code></div>
+                      {qaWarnings.map(([key, count]) => count > 0 &&
+                        <div className="d5-subcopy" key={key}>{t(key, { count })}</div>)}
+                      {qaResult.valid_count === 0 && <div className="d5-subcopy">{t("studio.preferenceQaEmpty")}</div>}
+                    </div>
+                  )}
                 </>
               )}
-            </div>
-            <div className="ft-grid-3">
-              <label className="studio-field">
-                <span>{t("studio.epochs")}</span>
-                <input type="number" min={1} max={20} step={1} value={epochs}
-                  onChange={(e) => setEpochs(e.currentTarget.value)} disabled={busy} aria-invalid={!validEpochs} />
-              </label>
-              <label className="studio-field">
-                <span>{t("studio.loraRank")}</span>
-                <select value={loraR} onChange={(e) => setLoraR(e.currentTarget.value)} disabled={busy}>
-                  {!LORA_RANKS.includes(loraR) && <option value={loraR}>{loraR ? `r=${loraR}` : "—"}</option>}
-                  {LORA_RANKS.map((r) => <option key={r} value={r}>r={r}</option>)}
-                </select>
-              </label>
-              <label className="studio-field">
-                <span>{t("studio.learningRate")}</span>
-                <input type="text" value={learningRate} onChange={(e) => setLearningRate(e.currentTarget.value)} disabled={busy} />
-              </label>
-              <label className="studio-field">
-                <span>{t("studio.pro.lora_alpha")}</span>
-                <input type="number" min={1} step={1} value={proOverrides.lora_alpha ?? ""} disabled={busy || workingOnPreset}
-                  placeholder={t("studio.pro.runtimeDefault")}
-                  onChange={(e) => setProValue("lora_alpha", e.currentTarget.value ? e.currentTarget.valueAsNumber : undefined)} />
-              </label>
-              <label className="studio-field">
-                <span>{t("studio.ft.batchSize")}</span>
-                <input value={t("studio.pro.runtimeDefault")} readOnly />
-              </label>
-            </div>
-            {mlxTraining && proOverrides.eval_split_ratio !== 0 && (
-              <p className="d5-subcopy">{t("studio.mlxValidationBatch")}</p>
-            )}
-            {mlxTraining && <p className="d5-subcopy" role={unsupportedMlxTraining ? "alert" : undefined}>{t("studio.mlxTrainingLimits")}</p>}
-            {(!validEpochs || !validLoraRank) && <p className="d5-subcopy" role="alert">{t("studio.trainingIntegerInputs")}</p>}
-            {usesPreferencePairs && (
-              <>
-                {!trainingDataReady && <p className="d5-subcopy">{t("studio.preferencePairsMissing")}</p>}
-                <div className="d5-actions">
-                  <button type="button" className="secondary-action" disabled={busy} onClick={exportPreferencePairs}>
-                    {t("studio.preferenceExport")}
-                  </button>
-                </div>
-                {qaResult && (
-                  <div className="studio-path" role="status">
-                    <span className="d5-badge">{t("studio.preferenceQaSummary", { valid: qaResult.valid_count, dropped: qaResult.dropped_count })}</span>
-                    <div>SHA-256 <code>{qaResult.sha256}</code></div>
-                    <div><code>{qaResult.path}</code></div>
-                    {qaWarnings.map(([key, count]) => count > 0 &&
-                      <div className="d5-subcopy" key={key}>{t(key, { count })}</div>)}
-                    {qaResult.valid_count === 0 && <div className="d5-subcopy">{t("studio.preferenceQaEmpty")}</div>}
-                  </div>
-                )}
-              </>
-            )}
-          </section>
-          <ProTrainingCard
-            proOpen={proOpen}
-            setProOpen={setProOpen}
-            proPanelId={proPanelId}
-            vramEstimatorId={vramEstimatorId}
-            proOverrides={proOverrides}
-            busy={busy}
-            workingOnPreset={workingOnPreset}
-            setProValue={setProValue}
-            targetModules={targetModules}
-            changeTargetModules={changeTargetModules}
-            estimatorContextLength={estimatorContextLength}
-            setEstimatorContextLength={setEstimatorContextLength}
-            availableVram={availableVram}
-            setAvailableVram={setAvailableVram}
-            canEstimate={canEstimate}
-            estimatingVram={estimatingVram}
-            estimateVram={estimateVram}
-            supported={supported}
-            estimate={estimate}
-            effectiveTrainingObjective={effectiveTrainingObjective}
-            exportProTrainingPreset={exportProTrainingPreset}
-            proPresetDraft={proPresetDraft}
-            setProPresetDraft={setProPresetDraft}
-            setProPresetError={setProPresetError}
-            proPresetError={proPresetError}
-            importProTrainingPreset={importProTrainingPreset}
-            resumeFromCheckpoint={resumeFromCheckpoint}
-            setResumeFromCheckpoint={setResumeFromCheckpoint}
-            mlxTraining={mlxTraining}
-            lisaLayers={lisaLayers}
-            setLisaLayers={setLisaLayers}
-            vaccineVectorId={vaccineVectorId}
-            setVaccineVectorId={setVaccineVectorId}
-            vectors={overview?.vectors ?? []}
-          />
+            <ProTrainingCard
+              proOpen={proOpen}
+              setProOpen={setProOpen}
+              proPanelId={proPanelId}
+              vramEstimatorId={vramEstimatorId}
+              proOverrides={proOverrides}
+              busy={busy}
+              workingOnPreset={workingOnPreset}
+              setProValue={setProValue}
+              targetModules={targetModules}
+              changeTargetModules={changeTargetModules}
+              estimatorContextLength={estimatorContextLength}
+              setEstimatorContextLength={setEstimatorContextLength}
+              availableVram={availableVram}
+              setAvailableVram={setAvailableVram}
+              canEstimate={canEstimate}
+              estimatingVram={estimatingVram}
+              estimateVram={estimateVram}
+              supported={supported}
+              estimate={estimate}
+              effectiveTrainingObjective={effectiveTrainingObjective}
+              exportProTrainingPreset={exportProTrainingPreset}
+              proPresetDraft={proPresetDraft}
+              setProPresetDraft={setProPresetDraft}
+              setProPresetError={setProPresetError}
+              proPresetError={proPresetError}
+              importProTrainingPreset={importProTrainingPreset}
+              resumeFromCheckpoint={resumeFromCheckpoint}
+              setResumeFromCheckpoint={setResumeFromCheckpoint}
+              mlxTraining={mlxTraining}
+              lisaLayers={lisaLayers}
+              setLisaLayers={setLisaLayers}
+              vaccineVectorId={vaccineVectorId}
+              setVaccineVectorId={setVaccineVectorId}
+              vectors={overview?.vectors ?? []}
+            />
+            </section>
+            <section className="ft-tui-section">
+              <h3 className="ft-tui-legend">[ 03 · {language === "vi" ? "HẠ TẦNG CHẠY & CLOUD GPU" : "RUNTIME & CLOUD GPU"} ]</h3>
+              <FineTuneComputeTabs
+                executionMode={executionMode}
+                onChangeExecutionMode={changeExecutionMode}
+                selectedCloudProvider={effectiveCloudProvider}
+                onSelectCloudProvider={(provider) => {
+                  setCloudProviderChoice(provider);
+                  changeExecutionMode(
+                    provider === "kaggle"
+                      ? "kaggle_api"
+                      : overview?.colab.connected ? "colab_api" : "notebook_fallback",
+                    { cloudProvider: provider },
+                  );
+                }}
+                sshTarget={isSshReady ? overview?.colab.ssh?.target : undefined}
+                colabConnected={Boolean(overview?.colab.connected)}
+                colabGpu={defaultSpec}
+                onOpenLocalConfig={() => setFineTuneConfig((prev) => (prev === "local" ? null : "local"))}
+                localConfigOpen={fineTuneConfig === "local"}
+                configOpen={fineTuneConfig === "ssh" || showColabSurface || showKaggleSurface}
+                kaggleReady={kaggleReady}
+                kaggleSpec={overview?.colab.kaggle?.default_spec}
+                onOpenSshConfig={() => setFineTuneConfig((prev) => (prev === "ssh" ? null : "ssh"))}
+                onOpenColabConfig={() => setFineTuneConfig((prev) => (prev === "colab" ? null : "colab"))}
+                onOpenKaggleConfig={() => setFineTuneConfig((prev) => (prev === "kaggle" ? null : "kaggle"))}
+                disabled={busy}
+              />
+              {showKaggleSurface && (
+                <KaggleConfig
+                  kaggle={overview?.colab.kaggle}
+                  busy={busy}
+                  onUpdated={(status) => {
+                    setOverview((prev) => (prev ? { ...prev, colab: status } : prev));
+                    setNotice("Kaggle configuration saved.");
+                  }}
+                  onError={(msg) => setNotice(msg)}
+                />
+              )}
+              {isLocalExecutionMode(executionMode) && fineTuneConfig === "local" && <LocalConfig {...{
+                  localPython, setLocalPython, busy, probingLocal, executionMode, localDevice, setLocalDevice,
+                  localProbe, runBusy, clientId, defaultSpec, allowGpuFallback, idleTimeoutMinutes,
+                  colabInitRef, setNotice, probeLocalHardware,
+                }} />}
+              {executionMode === "ssh_remote" && fineTuneConfig === "ssh" && <SshConfig {...{
+                  overview, sshHostId, setSshHostId, busy, sshHostname, setSshHostname, sshPort, setSshPort,
+                  sshUsername, setSshUsername, sshWorkDir, setSshWorkDir, sshPython, setSshPython,
+                  sshHostKeyPolicy, setSshHostKeyPolicy, sshKnownHosts, setSshKnownHosts, runBusy,
+                  setSavedSshConfigKey, sshConfigKey, colabInitRef, setNotice, probingSsh, savedSshConfigKey,
+                  probeSshHardware, sshPrivateKey, setSshPrivateKey, setSshKeyWarning, sshKeyWarning, sshProbe,
+                }} />}
+              {showColabSurface && <ColabConfig {...{
+                  overview, busy, colabConnecting, handleColabConnect, colabNeedsClientId, clientId,
+                  setClientId, defaultSpec, setDefaultSpec, specs, idleTimeoutMinutes, setIdleTimeoutMinutes,
+                  allowGpuFallback, setAllowGpuFallback, colabGpuFallbackOrder, setColabGpuFallbackOrder,
+                  savedFallbackOrder, disconnectingRuntime, handleDisconnectRuntime, runBusy, executionMode,
+                  colabInitRef, setNotice,
+                }} />}
+            </section>
+          </div>
           <div className="ft-launch-bar">
             <span>{t(trainingDataReady ? "studio.ft.readyLaunch" : "studio.ft.launchTarget", { mode: t(fineTuneTargetKey) })}</span>
             <div className="d5-actions">

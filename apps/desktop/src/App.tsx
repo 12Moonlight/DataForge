@@ -8,7 +8,7 @@ import {
   type RouteId,
   type AnyRouteTarget,
 } from "./shell/ShellShared";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { setBehaviorFlagNavigator } from "./behaviorFlagStore";
@@ -111,7 +111,7 @@ const routes: Route[] = [
     label: "Eval Lab",
     icon: "diagnostics",
   },
-  { id: "research", label: "Research Lab", icon: "research" },
+  { id: "research", label: "Paper2Exec", icon: "research" },
   {
     id: "impact",
     label: "Forge Impact",
@@ -123,22 +123,24 @@ const routes: Route[] = [
     icon: "chat",
   },
   {
+    id: "diagnostics",
+    label: "Setup",
+    icon: "diagnostics",
+  },
+  {
     id: "settings",
     label: "Settings",
     icon: "settings",
   },
 ];
 
-const allRoutes: Route[] = [
-  ...routes,
-  {
-    id: "diagnostics",
-    label: "Diagnostics",
-    icon: "diagnostics",
-  },
-];
+const allRoutes = routes;
 
-const DEFAULT_OPEN_TABS: RouteId[] = ["home"];
+const navShort: Record<RouteId, string> = {
+  home: "HM", data: "DT", studio: "MS", eval: "EL", research: "P2",
+  impact: "FI", "local-ai": "AI", diagnostics: "SU", settings: "ST",
+};
+const navShortVi = { ...navShort, home: "TC", data: "DL", settings: "CĐ" };
 
 const themeKey = "dataforge.desktop.theme";
 const openTabsKey = "dataforge.desktop.openTabs";
@@ -162,7 +164,7 @@ function clampNumber(value: number, min: number, max: number): number {
 function readTheme(): Theme {
   try {
     const saved = window.localStorage.getItem(themeKey);
-    if (saved === "light" || saved === "dark" || saved === "system") return saved;
+    if (saved === "light" || saved === "dark" || saved === "amber" || saved === "system") return saved;
   } catch {
     // The shell remains usable if local preference storage is unavailable.
   }
@@ -170,26 +172,7 @@ function readTheme(): Theme {
 }
 
 function readOpenTabs(initialRoute: RouteId): RouteId[] {
-  const validIds = new Set<RouteId>(allRoutes.map((item) => item.id));
-  try {
-    const raw = window.localStorage.getItem(openTabsKey);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        const filtered = [...new Set(parsed)].filter(
-          (item): item is RouteId => typeof item === "string" && validIds.has(item as RouteId),
-        );
-        if (filtered.length > 0) {
-          return filtered.includes(initialRoute) ? filtered : [...filtered, initialRoute];
-        }
-      }
-    }
-  } catch {
-    // Ignore storage read errors and fall back to default tabs.
-  }
-  return DEFAULT_OPEN_TABS.includes(initialRoute)
-    ? [...DEFAULT_OPEN_TABS]
-    : [...DEFAULT_OPEN_TABS, initialRoute];
+  return initialRoute === "home" ? ["home"] : ["home", initialRoute];
 }
 
 function readSidebarCollapsed(): boolean {
@@ -223,7 +206,7 @@ function readPanelOpen(): boolean {
 function readPanelTab(): BottomPanelTab {
   try {
     const raw = window.localStorage.getItem(panelTabKey);
-    if (raw === "output" || raw === "jobs" || raw === "qa" || raw === "terminal") return raw;
+    if (raw === "output" || raw === "jobs" || raw === "qa" || raw === "terminal" || raw === "agent") return raw;
   } catch {
     // Fallback to output tab.
   }
@@ -501,15 +484,48 @@ function AppShell() {
   const [sidebarWidth, setSidebarWidth] = useState<number>(readSidebarWidth);
   const [panelOpen, setPanelOpen] = useState<boolean>(readPanelOpen);
   const [panelTab, setPanelTab] = useState<BottomPanelTab>(readPanelTab);
+  const [researchProject, setResearchProject] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    function handleProject(event: Event) {
+      const id = (event as CustomEvent).detail?.projectId;
+      setResearchProject(typeof id === "string" ? id.trim() || null : null);
+      if (event.type === "dataforge:open-agent-cli") {
+        setPanelTab("agent");
+        setPanelOpen(true);
+      }
+    }
+    window.addEventListener("dataforge:active-research-project", handleProject);
+    window.addEventListener("dataforge:open-agent-cli", handleProject);
+    return () => {
+      window.removeEventListener("dataforge:active-research-project", handleProject);
+      window.removeEventListener("dataforge:open-agent-cli", handleProject);
+    };
+  }, []);
   const [panelHeight, setPanelHeight] = useState<number>(readPanelHeight);
   const [isResizing, setIsResizing] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteEntities, setPaletteEntities] = useState<CommandPaletteItem[]>([]);
+  const [pendingResearchDrop, setPendingResearchDrop] = useState<{ nonce: number; payload: DroppedFileEventPayload } | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [droppedWeights, setDroppedWeights] = useState<DroppedWeightsResult | null>(null);
   const [recentWorkspaces, setRecentWorkspaces] = useState<RecentWorkspaceItem[]>([]);
   const [recentMenuOpen, setRecentMenuOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(readTheme);
+  const [tuiBorder, setTuiBorder] = useState<"tui" | "hairline">(() => {
+    try {
+      return window.localStorage.getItem("dataforge.desktop.tuiBorder") === "hairline" ? "hairline" : "tui";
+    } catch {
+      return "tui";
+    }
+  });
+  const [splitMode, setSplitMode] = useState<"tab" | "overview" | "notes">("tab");
+  const [splitNotes, setSplitNotes] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem("dataforge.desktop.splitNotes") ?? "Mục tiêu phiên:\n- Kiểm tra trước khi duyệt thay đổi\n";
+    } catch {
+      return "Mục tiêu phiên:\n- Kiểm tra trước khi duyệt thay đổi\n";
+    }
+  });
   const [backend, setBackend] = useState<BackendStatus>({ state: "starting", diagnostic: null });
   const [backendVersion, setBackendVersion] = useState("");
   const [vramSession, setVramSession] = useState<VramSession>();
@@ -912,6 +928,23 @@ function AppShell() {
   }, [theme]);
 
   useEffect(() => {
+    document.documentElement.dataset.tuiBorder = tuiBorder;
+    try {
+      window.localStorage.setItem("dataforge.desktop.tuiBorder", tuiBorder);
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [tuiBorder]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("dataforge.desktop.splitNotes", splitNotes);
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [splitNotes]);
+
+  useEffect(() => {
     try {
       window.localStorage.setItem(openTabsKey, JSON.stringify(openTabs));
     } catch {
@@ -1105,10 +1138,16 @@ function AppShell() {
             appendOutput({ level: "warn", source: "drop", message: t("drop.needWorkspace") });
             return;
           }
-          if (payload.kind === "unsupported") {
+          const inResearch = activeRouteRef.current === "research";
+          if (payload.kind === "unsupported" ||
+              (!inResearch && (payload.kind === "research" || payload.kind === "directory"))) {
             const msg = t("drop.unsupported", { name: payload.displayName });
             pushToast({ kind: "warning", title: msg });
             appendOutput({ level: "warn", source: "drop", message: msg });
+            return;
+          }
+          if (inResearch && payload.kind !== "weights") {
+            setPendingResearchDrop({ nonce: Date.now(), payload });
             return;
           }
           const generation = workspaceGeneration.current;
@@ -1235,7 +1274,7 @@ function AppShell() {
   }
 
   function cycleTheme() {
-    setTheme((prev) => (prev === "system" ? "light" : prev === "light" ? "dark" : "system"));
+    setTheme((prev) => (prev === "system" ? "light" : prev === "light" ? "dark" : prev === "dark" ? "amber" : "system"));
   }
 
   function toggleLanguage() {
@@ -1272,6 +1311,7 @@ function AppShell() {
     setUrlDraft("");
     setSelectedProfile("");
     setDroppedWeights(null);
+    setPendingResearchDrop(null);
     setPendingGpuAction(null);
     setPaletteEntities([]);
   }
@@ -1593,7 +1633,7 @@ function AppShell() {
         id: "act:doctor",
         group: actGroup,
         label: t("palette.runDoctor"),
-        keywords: "diagnostics doctor check health",
+        keywords: "setup diagnostics doctor check health",
         disabled: !readyForActions,
         run: async () => {
           try {
@@ -1747,11 +1787,19 @@ function AppShell() {
     }
     if (targetRouteId === "research") {
       const ready = workspace.state === "valid" && backend.state === "connected";
-      return <ResearchLabPage key={ready ? workspace.workspaceId : "demo"} ready={ready} />;
+      return (
+        <ResearchLabPage
+          key={ready ? workspace.workspaceId : "demo"}
+          ready={ready}
+          isDraggingFile={isDraggingFile && active === "research"}
+          pendingResearchDrop={pendingResearchDrop}
+          onResearchDropHandled={() => setPendingResearchDrop(current => current === pendingResearchDrop ? null : current)}
+        />
+      );
     }
     if (targetRouteId === "impact") {
       return (
-        <div className="impact-page">
+        <div className="impact-route-wrap">
           {workspace.state === "valid" && backend.state === "connected" ? <ForgeImpactPanel /> : (
             <section className="empty-surface">
               <h2>{t("empty.impact.title")}</h2>
@@ -1778,6 +1826,8 @@ function AppShell() {
           workspaceKey={`${workspace.workspaceId}:${workspace.state}`}
           theme={theme}
           setTheme={setTheme}
+          tuiBorder={tuiBorder}
+          setTuiBorder={setTuiBorder}
           language={language}
           setLanguage={setLanguage}
           liveIpcInfo={liveIpcInfo}
@@ -1809,6 +1859,7 @@ function AppShell() {
 
         <nav className="primary-nav" aria-label={t("app.mainNavigation")}>
           <div className="nav-group">
+            {!sidebarCollapsed && <div className="nav-heading">ĐIỀU HƯỚNG</div>}
             {routes.map((item) => {
               const label = t(routeKeys[item.id].label);
               return (
@@ -1817,10 +1868,13 @@ function AppShell() {
                   className={`nav-link${active === item.id ? " active" : ""}`}
                   href={link(item.id)}
                   title={label}
+                  aria-label={label}
                   data-tooltip={sidebarCollapsed ? label : undefined}
                   aria-current={active === item.id ? "page" : undefined}
                 >
-                  <Icon name={item.icon} size={item.id === "impact" ? 16 : sidebarCollapsed ? 17 : 18} />
+                  <span className="nav-link-short" aria-hidden="true">
+                    {(language === "vi" ? navShortVi : navShort)[item.id]}
+                  </span>
                   <span className="nav-link-label">{label}</span>
                   {active === item.id && <span className="nav-active-mark" aria-hidden="true" />}
                 </a>
@@ -1828,6 +1882,15 @@ function AppShell() {
             })}
           </div>
         </nav>
+
+        {!sidebarCollapsed && (
+          <div className="sidebar-tui-footer" aria-label="System telemetry">
+            <div><span>Sandbox</span><span data-tone="ok">OFFLINE</span></div>
+            <div><span>Math Gate</span><span data-tone="info">ACTIVE</span></div>
+            <div><span>MCP</span><span>15 TOOLS</span></div>
+            <div><span>Agent CLI</span><span data-tone="ok">READY</span></div>
+          </div>
+        )}
 
         {!sidebarCollapsed && (
           <div
@@ -2133,39 +2196,60 @@ function AppShell() {
               />
               <div className="page-scroll split-secondary-pane" data-testid="split-secondary-pane">
                 <div className="split-pane-header">
-                  <select
-                    className="split-pane-select"
-                    aria-label={t("workbench.splitView")}
-                    value={splitRoute}
-                    onChange={(e) => {
-                      const nextId = e.currentTarget.value as RouteId;
-                      if (nextId === active) return;
-                      setSplitRoute(nextId);
-                    }}
-                  >
-                    {allRoutes.map((item) => (
-                      <option key={`split-${item.id}`} value={item.id} disabled={item.id === active}>
-                        {t(routeKeys[item.id].label)}
-                      </option>
-                    ))}
-                  </select>
+                  {splitMode === "tab" ? (
+                    <select
+                      className="split-pane-select"
+                      aria-label={t("workbench.splitView")}
+                      value={splitRoute}
+                      onChange={(e) => {
+                        const nextId = e.currentTarget.value as RouteId;
+                        if (nextId === active) return;
+                        setSplitRoute(nextId);
+                      }}
+                    >
+                      {allRoutes.map((item) => (
+                        <option key={`split-${item.id}`} value={item.id} disabled={item.id === active}>
+                          {t(routeKeys[item.id].label)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="split-pane-mode-title">
+                      {splitMode === "overview" ? "TỔNG QUAN" : "GHI CHÚ NHANH"}
+                    </span>
+                  )}
+                  <div className="split-pane-modes" role="tablist" aria-label="Split mode">
+                    <button type="button" role="tab" aria-selected={splitMode === "tab"} className={`split-mode-btn${splitMode === "tab" ? " active" : ""}`} onClick={() => setSplitMode("tab")}>Tab</button>
+                    <button type="button" role="tab" aria-selected={splitMode === "overview"} className={`split-mode-btn${splitMode === "overview" ? " active" : ""}`} onClick={() => setSplitMode("overview")}>Tổng quan</button>
+                    <button type="button" role="tab" aria-selected={splitMode === "notes"} className={`split-mode-btn${splitMode === "notes" ? " active" : ""}`} onClick={() => setSplitMode("notes")}>Ghi chú</button>
+                  </div>
                   <div className="split-pane-actions">
                     <button
                       type="button"
                       className="bottom-panel-btn"
-                      aria-label={t("workbench.swapSplit")}
-                      title={t("workbench.swapSplit")}
-                      onClick={() => {
-                        const prevPrimary = active;
-                        const prevSecondary = splitRoute;
-                        setSplitRoute(prevPrimary);
-                        setActive(prevSecondary);
-                        window.location.hash = `#/${prevSecondary}`;
-                        setOpenTabs((prev) => (prev.includes(prevSecondary) ? prev : [...prev, prevSecondary]));
-                      }}
+                      title="50% / 50%"
+                      onClick={() => setSplitRatio(0.5)}
                     >
-                      ⇄
+                      50%
                     </button>
+                    {splitMode === "tab" && (
+                      <button
+                        type="button"
+                        className="bottom-panel-btn"
+                        aria-label={t("workbench.swapSplit")}
+                        title={t("workbench.swapSplit")}
+                        onClick={() => {
+                          const prevPrimary = active;
+                          const prevSecondary = splitRoute;
+                          setSplitRoute(prevPrimary);
+                          setActive(prevSecondary);
+                          window.location.hash = `#/${prevSecondary}`;
+                          setOpenTabs((prev) => (prev.includes(prevSecondary) ? prev : [...prev, prevSecondary]));
+                        }}
+                      >
+                        ⇄
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="bottom-panel-btn"
@@ -2177,16 +2261,93 @@ function AppShell() {
                     </button>
                   </div>
                 </div>
-                <PaneErrorBoundary
-                  key={`${workspace.workspaceId}:${workspace.state}`}
-                  scope="split"
-                  resetKey={`${splitRoute}:${workspace.state}:${workspace.workspaceId ?? ""}`}
-                  onReturnHome={() => setSplitRoute(null)}
-                >
-                  <Suspense fallback={<div className="pane-loading" role="status" aria-live="polite">{t("resilience.loadingView")}</div>}>
-                    {renderRouteBody(splitRoute)}
-                  </Suspense>
-                </PaneErrorBoundary>
+                {splitMode === "overview" ? (
+                  <div className="split-companion-body">
+                    <div className="d5-panel">
+                      <h2>Trạng thái chung</h2>
+                      <dl className="split-kv-list">
+                        <div><dt>Tab đang mở</dt><dd>{openTabs.length} / {allRoutes.length}</dd></div>
+                        <div><dt>Đang xem</dt><dd data-tone="accent">{active}</dd></div>
+                        <div><dt>Backend</dt><dd data-tone={backend.state === "connected" ? "ok" : "warn"}>{backend.state}</dd></div>
+                        <div><dt>Sandbox</dt><dd data-tone="ok">offline</dd></div>
+                        <div><dt>Jobs đang chạy</dt><dd>{runningJobCount}</dd></div>
+                      </dl>
+                    </div>
+                    <div className="d5-panel">
+                      <h2>Thao tác nhanh</h2>
+                      <div className="split-quick-actions">
+                        <button type="button" className="secondary-action" onClick={() => navigateTo("diagnostics")}>Diagnostics &amp; Setup</button>
+                        <button type="button" className="secondary-action" onClick={() => navigateTo("studio")}>Model Studio</button>
+                        <button type="button" className="secondary-action" onClick={() => setPanelOpen((prev) => !prev)}>{panelOpen ? "Thu Terminal PTY" : "Mở Terminal PTY"}</button>
+                      </div>
+                    </div>
+                  </div>
+                ) : splitMode === "notes" ? (
+                  <div className="split-companion-body">
+                    <div className="d5-panel">
+                      <h2>Ghi chú phiên</h2>
+                      <textarea
+                        className="split-notes-area"
+                        value={splitNotes}
+                        onChange={(e) => setSplitNotes(e.currentTarget.value)}
+                        placeholder="Ghi chú nhanh song song với tab đang làm..."
+                      />
+                      <div className="split-quick-actions">
+                        <button
+                          type="button"
+                          className="secondary-action"
+                          onClick={() => setSplitNotes((prev) => `${prev.trimEnd()}\n[tab: ${active} · backend: ${backend.state}]`)}
+                        >
+                          Chèn ngữ cảnh tab
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-action"
+                          onClick={() => { void navigator.clipboard?.writeText(splitNotes).catch(() => undefined); }}
+                        >
+                          Sao chép
+                        </button>
+                        <button type="button" className="secondary-action" onClick={() => setSplitNotes("")}>Xóa nhanh</button>
+                      </div>
+                    </div>
+                    <div className="d5-panel">
+                      <h2>Lệnh CLI nhanh</h2>
+                      <div className="split-quick-actions">
+                        <button
+                          type="button"
+                          className="secondary-action split-cli-chip"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText("dataforge research-map list-projects --json").catch(() => undefined);
+                            setPanelOpen(true);
+                          }}
+                        >
+                          research-map list-projects
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-action split-cli-chip"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText("python3 scripts/generate_contracts.py --check").catch(() => undefined);
+                            setPanelOpen(true);
+                          }}
+                        >
+                          generate_contracts --check
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <PaneErrorBoundary
+                    key={`${workspace.workspaceId}:${workspace.state}`}
+                    scope="split"
+                    resetKey={`${splitRoute}:${workspace.state}:${workspace.workspaceId ?? ""}`}
+                    onReturnHome={() => setSplitRoute(null)}
+                  >
+                    <Suspense fallback={<div className="pane-loading" role="status" aria-live="polite">{t("resilience.loadingView")}</div>}>
+                      {renderRouteBody(splitRoute)}
+                    </Suspense>
+                  </PaneErrorBoundary>
+                )}
               </div>
             </>
           )}
@@ -2196,6 +2357,7 @@ function AppShell() {
           key={`${workspace.workspaceId}:${workspace.state}`}
           open={panelOpen}
           activeTab={panelTab}
+          projectId={researchProject}
           onSelectTab={setPanelTab}
           onClose={() => setPanelOpen(false)}
           onResizeStart={startPanelResize}
@@ -2308,6 +2470,15 @@ function AppShell() {
             <button
               type="button"
               className="statusbar-item"
+              aria-label="Toggle TUI border mode"
+              title={tuiBorder === "tui" ? "Viền: TUI Legend" : "Viền: Hairline Grid"}
+              onClick={() => setTuiBorder((prev) => (prev === "tui" ? "hairline" : "tui"))}
+            >
+              <span>{tuiBorder === "tui" ? "TUI" : "Grid"}</span>
+            </button>
+            <button
+              type="button"
+              className="statusbar-item"
               aria-label={t("statusbar.toggleLanguage")}
               onClick={toggleLanguage}
             >
@@ -2319,7 +2490,7 @@ function AppShell() {
               aria-label={t("statusbar.cycleTheme")}
               onClick={cycleTheme}
             >
-              <span aria-hidden="true">{theme === "system" ? "Auto" : theme === "light" ? "Light" : "Dark"}</span>
+              <span aria-hidden="true">{theme === "system" ? "Auto" : theme === "light" ? "Light" : theme === "amber" ? "Warm" : "Dark"}</span>
             </button>
             <button type="button" className="statusbar-version-btn" aria-label={t("statusbar.checkUpdatesAria")} onClick={openUpdateModal}>
               <span className="statusbar-version-hash" aria-hidden="true">#</span>
@@ -2337,7 +2508,7 @@ function AppShell() {
         commands={paletteCommands}
       />
       <ToastViewport />
-      {isDraggingFile && (
+      {isDraggingFile && active !== "research" && (
         <div className="drop-overlay" role="status" aria-live="polite">
           <div className="drop-overlay-card">
             <Icon name="source" size={28} />

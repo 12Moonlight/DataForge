@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { type WorkspaceResult } from "../desktopIpc";
 import type { TranslationKey } from "../i18n";
 
-export type Theme = "system" | "light" | "dark";
+export type Theme = "system" | "light" | "dark" | "amber";
 export type OnboardingStep = "welcome" | "workspace" | "readiness" | null;
 export type RouteId =
   | "home"

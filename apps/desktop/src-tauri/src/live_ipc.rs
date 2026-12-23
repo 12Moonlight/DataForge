@@ -694,6 +694,16 @@ const P_SSH_CONFIGURE: &[ParamSpec] = &[
 const P_SSH_PROBE: &[ParamSpec] = &[
     p_opt("host_id", "string", Some(""), "Optional SSH host profile identifier"),
 ];
+const P_KAGGLE_CONFIGURE: &[ParamSpec] = &[
+    p_opt("username", "string", None, "Kaggle account username (non-secret)"),
+    p_opt("default_spec", "string", None, "Default Kaggle GPU spec (gpu_t4_x2|gpu_p100)"),
+    p_opt("dataset_slug", "string", None, "Private staging dataset slug"),
+    p_opt("kernel_slug", "string", None, "Private runner kernel slug"),
+    p_opt("enable_internet", "boolean", None, "Allow Kaggle kernel internet access for model weights"),
+    p_opt("max_wall_clock_seconds", "integer", None, "Soft wall-clock checkpoint flush limit (600..42300)"),
+    p_opt("poll_interval_seconds", "integer", None, "Status polling interval in seconds (5..120)"),
+    p_opt("set_as_default_mode", "boolean", None, "Switch Studio execution_mode to kaggle_api"),
+];
 const P_SECRETS_STATUS: &[ParamSpec] = &[
     p_opt("slot", "string", Some(""), "Optional secret slot name to inspect"),
 ];
@@ -794,6 +804,10 @@ pub const RPC_METHODS: &[MethodSpec] = &[
     spec("studio.hf.push", true, "eval", &["eval", "studio"], true, true, true, "Verify artifact, generate Model Card README.md, and push to Hugging Face Hub", P_HF_PUSH, r#"dforge --yes studio hf-push user/my-model --kind lora_adapter --run <run_id>"#),
     spec("studio.ssh.configure", true, "studio", &["studio", "eval"], false, true, false, "Configure SSH remote GPU host profile without storing secrets in config JSON", P_SSH_CONFIGURE, r#"dforge studio ssh-config --hostname gpu.example.com --user root --default"#),
     spec("studio.ssh.probe", true, "studio", &["studio"], false, false, false, "Probe configured SSH remote GPU host connectivity, CUDA, VRAM, and ML packages", P_SSH_PROBE, r#"dforge studio ssh-probe"#),
+    spec("studio.kaggle.configure", true, "studio", &["studio", "eval"], false, true, false, "Configure non-secret Kaggle Cloud GPU batch profile (credentials stay in OS Keychain)", P_KAGGLE_CONFIGURE, r#"dforge studio kaggle-config --username alice --spec gpu_t4_x2 --default"#),
+    spec("studio.kaggle.probe", true, "studio", &["studio"], false, false, false, "Verify Kaggle OS Keyring credentials and list available GPU specs", NO_PARAMS, r#"dforge studio kaggle-probe"#),
+    spec("studio.kaggle.poll_run", true, "studio", &["studio", "eval"], false, false, false, "Poll remote status of a Kaggle Cloud GPU batch run", P_RUN_ID, r#"dforge studio kaggle-poll <run_id>"#),
+    spec("studio.kaggle.reattach_run", true, "studio", &["studio", "eval"], true, true, false, "Re-attach to and download outputs from a Kaggle Cloud GPU batch run", P_RUN_ID, r#"dforge studio kaggle-reattach <run_id>"#),
     spec("secrets.status", true, "studio", &["studio"], false, false, false, "Check workspace secret presence across OS Keychain slots without reading plaintext", P_SECRETS_STATUS, r#"dforge secrets status"#),
     spec("secrets.set", true, "studio", &["studio"], false, true, false, "Store a workspace secret or SSH private key in OS Keychain without echoing value", P_SECRETS_SET, r#"dforge secrets set ssh_key:default --value-file ~/.ssh/id_ed25519"#),
     spec("secrets.delete", true, "studio", &["studio"], false, true, false, "Remove a workspace secret slot from OS Keychain", P_SECRETS_DELETE, r#"dforge secrets delete ssh_key:default"#),
@@ -1235,6 +1249,8 @@ impl<'a> RpcTarget<'a> {
                 } else if spec.canonical == "source.url.inspect"
                     || spec.canonical == "studio.local.probe"
                     || spec.canonical == "studio.ssh.probe"
+                    || spec.canonical == "studio.kaggle.probe"
+                    || spec.canonical == "studio.kaggle.poll_run"
                 {
                     crate::URL_INSPECT_TIMEOUT
                 } else {
@@ -3257,7 +3273,7 @@ pub fn normalize_rpc_payload(
         "studio.bundles.get" => {
             map.entry("verify").or_insert_with(|| Value::String("false".to_owned()));
         }
-        "studio.ssh.configure" | "studio.ssh.probe" | "studio.recipes.list" | "studio.bundles.register_asset" | "studio.bundles.build" | "studio.vlm.finetune.launch" | "secrets.status" | "secrets.set" | "secrets.delete" => {}
+        "studio.ssh.configure" | "studio.ssh.probe" | "studio.kaggle.configure" | "studio.kaggle.probe" | "studio.kaggle.poll_run" | "studio.kaggle.reattach_run" | "studio.recipes.list" | "studio.bundles.register_asset" | "studio.bundles.build" | "studio.vlm.finetune.launch" | "secrets.status" | "secrets.set" | "secrets.delete" => {}
         _ => {}
     }
 
@@ -4322,7 +4338,7 @@ mod tests {
         let doc = schema_document();
         let methods = doc["methods"].as_array().unwrap();
         assert_eq!(methods.len(), RPC_METHODS.len());
-        assert_eq!(methods.len(), 91);
+        assert_eq!(methods.len(), 95);
         assert!(is_valid_route("local-ai"));
         assert!(doc["routes"].as_array().unwrap().iter().any(|route| route == "impact"));
         let bake = find_method_spec("studio.weights.stream_bake").unwrap();
@@ -4339,15 +4355,25 @@ mod tests {
             "studio.export_training_preset",
             "studio.import_training_preset",
             "studio.whisper.finetune.launch",
+            "studio.kaggle.configure",
+            "studio.kaggle.probe",
+            "studio.kaggle.poll_run",
+            "studio.kaggle.reattach_run",
         ];
         for method in added {
-            let whisper = method == "studio.whisper.finetune.launch";
+            let is_kaggle = method.starts_with("studio.kaggle.");
+            let mutates = matches!(
+                method,
+                "studio.whisper.finetune.launch" | "studio.kaggle.configure" | "studio.kaggle.reattach_run"
+            );
             let spec = find_method_spec(method).unwrap();
             let schema = schema_document_filtered(Some(method), true).unwrap();
             assert_eq!(spec.route, "studio");
-            assert_eq!(spec.needs_workspace, whisper);
-            assert_eq!(schema["mutates"], whisper);
-            assert_eq!(schema["readOnly"], !whisper);
+            assert_eq!(spec.needs_workspace, is_kaggle || method == "studio.whisper.finetune.launch");
+            assert_eq!(schema["mutates"], mutates);
+            if !is_kaggle {
+                assert_eq!(schema["readOnly"], !mutates);
+            }
         }
 
         let full = schema_document_filtered(None, true).unwrap();

@@ -1,5 +1,5 @@
 {
-  "method_count": 92,
+  "method_count": 96,
   "methods": [
     {
       "internal_sidecar_only": false,
@@ -919,6 +919,61 @@
         "preset_json"
       ],
       "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.kaggle.configure",
+      "mutates": true,
+      "optional_keys": [
+        "dataset_slug",
+        "default_spec",
+        "enable_internet",
+        "kernel_slug",
+        "max_wall_clock_seconds",
+        "poll_interval_seconds",
+        "set_as_default_mode",
+        "username"
+      ],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.kaggle.poll_run",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "run_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.kaggle.probe",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.kaggle.reattach_run",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "run_id",
+        "workspace"
+      ],
+      "requires_workspace": true
     },
     {
       "internal_sidecar_only": false,

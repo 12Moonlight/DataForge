@@ -549,6 +549,10 @@ def test_holdout_with_missing_manifest_ancestors(tmp_path, lineage_source, indep
             options["bundle_store"] = store
         elif lineage_source == "missing_store_ancestor":
             with store.state_repo.transaction() as connection:
+                # The edge table can still resolve a parent after its asset row is gone.
+                connection.execute(
+                    "DELETE FROM asset_lineage_edges WHERE child_digest = ?", (intermediate.asset_digest,),
+                )
                 connection.execute(
                     "DELETE FROM multimodal_assets WHERE asset_digest = ?", (intermediate.asset_digest,),
                 )

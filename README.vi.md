@@ -181,9 +181,11 @@ Nếu bạn muốn cài mã nguồn hiện tại, thay lệnh cài gói bằng `
 
 Gói mở rộng tùy chọn (chỉ cài khi cần):
 
+Với gói đọc tài liệu, hãy chạy lệnh từ thư mục gốc của repo. Bản Pillow đã ghim có bản sửa CVE-2026-137940 và cần trình biên dịch C cùng bộ phát triển JPEG và zlib. Cài trực tiếp từ PyPI hoặc dùng môi trường cũ sẽ không tự nhận bản sửa này.
+
 ```bash
-python -m pip install "dataforge-workbench[docling]"        # Đọc PDF/DOCX/PPTX
-python -m pip install "dataforge-workbench[unstructured]"   # Bộ đọc tài liệu dự phòng
+python -m pip install -r requirements-pillow.txt "dataforge-workbench[docling]"        # Đọc PDF/DOCX/PPTX
+python -m pip install -r requirements-pillow.txt "dataforge-workbench[unstructured]"   # Bộ đọc tài liệu dự phòng
 python -m pip install "dataforge-workbench[asr]"            # Bóc băng Whisper cục bộ
 python -m pip install "dataforge-workbench[nllb]"           # Dịch NLLB cục bộ
 ```

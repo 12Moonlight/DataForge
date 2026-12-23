@@ -69,6 +69,15 @@ jobs:
           python3 -m venv /tmp/python-audit
           /tmp/python-audit/bin/python -m pip install pip-audit==2.10.1
 
+      - name: Build and verify the patched Pillow used by document extras
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libjpeg-dev zlib1g-dev
+          /tmp/python-audit/bin/python -m pip install -r requirements-pillow.txt
+          /tmp/python-audit/bin/python .github/scripts/check_pillow.py
+          # PyPI cannot audit an unreleased build. Check it against OSV as well.
+          /tmp/python-audit/bin/python -m pip_audit -s osv --strict -r requirements-pillow.txt
+
       - name: Audit pinned sidecar build dependencies for all platforms
         run: |
           status=0
@@ -90,7 +99,7 @@ jobs:
               dependencies.extend(extra)
           Path("/tmp/dataforge-audit-requirements.txt").write_text("\n".join(dependencies) + "\n")
           PY
-          /tmp/python-audit/bin/python -m pip_audit -r /tmp/dataforge-audit-requirements.txt
+          /tmp/python-audit/bin/python -m pip_audit -r requirements-pillow.txt -r /tmp/dataforge-audit-requirements.txt
 
   gitleaks:
     name: Secret Scan (Gitleaks)

@@ -181,9 +181,11 @@ To install your checkout instead, use `python -m pip install .` from the reposit
 
 Optional CLI extras (install only what you need):
 
+For document extras, run the commands from the repository root. The pinned Pillow source includes the fix for CVE-2026-137940 and requires a C compiler, JPEG and zlib development headers. Plain PyPI installs and existing environments do not automatically receive this patch.
+
 ```bash
-python -m pip install "dataforge-workbench[docling]"        # PDF/DOCX/PPTX parsing
-python -m pip install "dataforge-workbench[unstructured]"   # Fallback document parsing
+python -m pip install -r requirements-pillow.txt "dataforge-workbench[docling]"        # PDF/DOCX/PPTX parsing
+python -m pip install -r requirements-pillow.txt "dataforge-workbench[unstructured]"   # Fallback document parsing
 python -m pip install "dataforge-workbench[asr]"            # Local Whisper transcription
 python -m pip install "dataforge-workbench[nllb]"           # Local NLLB translation
 ```

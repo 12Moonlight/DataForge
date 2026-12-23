@@ -387,12 +387,9 @@ it("renders Phase 3 atomic approval, Phase 4 smoke-gated handoff, and background
   fireEvent.click(handoffBtn);
   expect(await screen.findByText("Handoff spec created for kaggle")).toBeTruthy();
 
-  expect(within(p3).getByText("formal_proved · verified")).toBeTruthy();
-  expect(within(p3).getByText("Background Math Verification")).toBeTruthy();
-  expect(within(p3).getByText("Exact Oracle (Stdlib)")).toBeTruthy();
-  expect(await within(p3).findByText(/1 signed ProofReceipt/)).toBeTruthy();
-  expect(within(p3).getByText("SymPy")).toBeTruthy();
-  expect(screen.queryByText(/Phase 5/)).toBeNull();
+  expect(screen.queryByText(/phase 5/i)).toBeNull();
+  expect(screen.queryByText(/Background [Mm]ath [Vv]erification/)).toBeNull();
+  expect(screen.queryByText(/Exact (Oracle|Fraction)/)).toBeNull();
   expect(screen.queryByLabelText(/Enable formal verification/)).toBeNull();
 });
 

@@ -629,7 +629,7 @@ export function ResearchLabPage({
               </section>
               {panel}
             </div>
-            <LandingSidebar ready={ready} />
+            <LandingSidebar />
           </div>
         </>
       ) : (
@@ -1022,21 +1022,8 @@ type CompileArtifactSummary = {
   verification_receipt_id?: string | null;
 };
 
-type FormalRuntimeEntry = { available: boolean; status: string; version?: string | null };
-type ProofReceiptSummary = {
-  id: string;
-  engine: string;
-  theorem_name: string;
-  proof_status: string;
-  numeric_domain_scope: string;
-  axioms?: string[];
-  implementation_binding?: { binding_status?: string };
-  broker_signature?: { key_id?: string };
-};
-
 type VerifyRunResponse = {
   verified?: boolean;
-  math_verification?: { tier: string; status: string } | null;
   reason_code?: string;
   stdout_sha256?: string;
   receipt?: { id?: string; verdict?: string; stdout_sha256?: string; checks?: Array<{ kind?: string; status?: string }> } | null;
@@ -1058,59 +1045,6 @@ function explainVerifyReason(reasonCode: string | undefined, vi: boolean): strin
   }
 }
 
-function useFormalStatus(ready: boolean, id: string, result?: VerifyRunResponse | null) {
-  const [runtimes, setRuntimes] = useState<Record<string, FormalRuntimeEntry>>({});
-  useEffect(() => {
-    if (!ready) return;
-    let live = true;
-    async function refresh() {
-      try {
-        const data = await desktopIpc.researchMap(id, { action: "formal_status" }) as unknown as {
-          formal_runtimes?: Record<string, FormalRuntimeEntry>;
-        };
-        if (live) setRuntimes(data?.formal_runtimes ?? {});
-      } catch {
-        if (live) setRuntimes({});
-      }
-    }
-    void refresh();
-    const dispose = subscribeResearchRefresh(refresh);
-    return () => { live = false; dispose(); };
-  }, [ready, id, result]);
-  return runtimes;
-}
-
-function MathStatus({ runtimes, proofs = [], result }: {
-  runtimes: Record<string, FormalRuntimeEntry>;
-  proofs?: ProofReceiptSummary[];
-  result?: VerifyRunResponse | null;
-}) {
-  const vi = useI18n().language === "vi";
-  const receipt = result?.receipt;
-  const stdout = receipt?.stdout_sha256 ?? result?.stdout_sha256;
-  return (
-    <section className="paper2exec-card">
-      <h3>PHASE 5 · {vi ? "Kiểm chứng toán học (nền)" : "Background math verification"}</h3>
-      <dl className="paper2exec-kv-list">
-        {Object.entries({ lean: "Lean 4 backend", sympy: "SymPy", z3: "Z3" }).map(([key, name]) =>
-          (key === "lean" || runtimes[key]) && <div key={key}>
-            <dt>{name}{key !== "lean" && " backend"}</dt>
-            <dd data-ok={!!runtimes[key]?.available}>{runtimes[key]?.available ? "ACTIVE" : "OPTIONAL"}</dd>
-          </div>
-        )}
-        <div><dt>Exact Fraction oracle</dt><dd data-ok="true">0 drift</dd></div>
-        <div><dt>Fail-closed guard</dt><dd data-ok="true">LOCKED</dd></div>
-        {proofs.map(proof => <div key={proof.id}>
-          <dt>{proof.engine} · {proof.theorem_name} · {proof.id}</dt><dd>{proof.proof_status}</dd>
-        </div>)}
-        {receipt?.id && <div><dt>Receipt ID</dt><dd>{receipt.id}</dd></div>}
-        {receipt?.verdict && <div><dt>Verdict</dt><dd data-ok={result?.verified}>{receipt.verdict}</dd></div>}
-        {stdout && <div><dt>SHA-256 stdout</dt><dd>{stdout}</dd></div>}
-      </dl>
-    </section>
-  );
-}
-
 function StudioLink() {
   const vi = useI18n().language === "vi";
   return <button type="button" className="secondary-action paper2exec-studio"
@@ -1119,9 +1053,8 @@ function StudioLink() {
   </button>;
 }
 
-function LandingSidebar({ ready }: { ready: boolean }) {
+function LandingSidebar() {
   const vi = useI18n().language === "vi";
-  const runtimes = useFormalStatus(ready, "");
   return (
     <div className="paper2exec-phase-panels">
       <section className="paper2exec-card">
@@ -1131,7 +1064,6 @@ function LandingSidebar({ ready }: { ready: boolean }) {
           : "Use Model Studio to train or benchmark on a real GPU."}</p>
         <StudioLink />
       </section>
-      <MathStatus runtimes={ready ? runtimes : {}} />
     </div>
   );
 }
@@ -1157,10 +1089,8 @@ function VerificationAndEvalPanels({
   const [target, setTarget] = useState<"local_mps" | "local_ssh" | "colab" | "kaggle">("local_mps");
   const [handoffStatus, setHandoffStatus] = useState("");
 
-  const [proofs, setProofs] = useState<ProofReceiptSummary[]>([]);
   const [approvalStatus, setApprovalStatus] = useState("");
   const [verifyDetail, setVerifyDetail] = useState<VerifyRunResponse | null>(null);
-  const runtimes = useFormalStatus(native, project.id, verifyDetail);
   const [workingArtifact, setWorkingArtifact] = useState<string | null>(null);
 
   async function refreshArtifacts(isLive = () => true) {
@@ -1195,18 +1125,6 @@ function VerificationAndEvalPanels({
       .catch(() => undefined);
     return () => { live = false; };
   }, [native, p4Open, project.id, project.map]);
-
-  useEffect(() => {
-    if (!native || !p3Open) return;
-    let live = true;
-    desktopIpc.researchMap(project.id, { action: "proof_list" })
-      .then((res) => {
-        const data = res as unknown as { proofs?: ProofReceiptSummary[] };
-        if (live && Array.isArray(data.proofs)) setProofs(data.proofs);
-      })
-      .catch(() => undefined);
-    return () => { live = false; };
-  }, [native, p3Open, project.id, project.map, verifyDetail]);
 
   async function runVerify(artifactId: string) {
     const res = await desktopIpc.researchMap(project.id, {
@@ -1272,7 +1190,6 @@ function VerificationAndEvalPanels({
     }
   }
 
-  const signedCount = proofs.filter(proof => proof.broker_signature?.key_id).length;
   const verifyChecks = verifyDetail?.receipt?.checks
     ?? (verifyDetail?.parsed_output?.checks
       ? Object.entries(verifyDetail.parsed_output.checks).map(([kind, status]) => ({ kind, status }))
@@ -1292,17 +1209,6 @@ function VerificationAndEvalPanels({
               ? "Mã nguồn do Agent biên dịch phải được bạn ký duyệt 1 lần trước khi chạy offline trong Sandbox cô lập (không có mạng)."
               : "Agent-compiled code requires your single approval signature before running strictly offline in the isolated Sandbox."}
           </p>
-          <div className="paper2exec-project-meta" role="status">
-            <strong>{vi ? "Kiểm chứng toán học chạy nền" : "Background Math Verification"}</strong>
-            <span className="paper2exec-status-pill" data-state="VERIFIED">Exact Oracle (Stdlib)</span>
-            {Object.entries({ sympy: "SymPy", z3: "Z3", lean: "Lean 4" }).map(([key, label]) =>
-              runtimes[key]?.available && <span className="paper2exec-status-pill" key={key}>{label}</span>
-            )}
-            {signedCount > 0 && <span>{signedCount} {vi ? "ProofReceipt đã ký" : "signed ProofReceipt(s)"}</span>}
-            {verifyDetail?.math_verification && (
-              <code>{verifyDetail.math_verification.tier} · {verifyDetail.math_verification.status}</code>
-            )}
-          </div>
           {artifacts.length === 0 ? (
             <p className="paper2exec-sub">{vi ? "Chưa có gói biên dịch chờ duyệt." : "No compiled bundle awaiting approval."}</p>
           ) : artifacts.map((art) => (
@@ -1413,7 +1319,6 @@ function VerificationAndEvalPanels({
             <ul>{negResults.map((nr) => <li key={nr.id}><strong>{nr.reason_code}</strong> · {nr.summary}</li>)}</ul>
           )}
         </details>
-        <MathStatus runtimes={runtimes} proofs={proofs} result={verifyDetail} />
       </div>
     </div>
   );

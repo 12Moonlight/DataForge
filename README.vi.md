@@ -25,7 +25,26 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 
 [Bản phát hành](https://github.com/rikkurea-boop/DataForge/releases) · [Lộ trình (`ROADMAP.md`)](docs/ROADMAP.md) · [Hướng dẫn MCP](docs/mcp.md) · [Thảo luận (`Discussions`)](https://github.com/rikkurea-boop/DataForge/discussions) · [Ổn định & Hợp đồng](docs/STABILITY.md) · [Ma trận hỗ trợ](docs/SUPPORT_MATRIX.md) · [Hướng dẫn build Desktop](docs/DESKTOP_RELEASE.md)
 
-![DataForge Desktop v1.4.0 — Paper2Exec, nhập bài báo và kết nối agent qua MCP hoặc CLI](docs/assets/paper2exec-vi.jpg)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-paper2exec-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-eval-light.png">
+    <img alt="DataForge Desktop — Giao diện Terminal-Hybrid (Paper2Exec, Model Studio, Local AI &amp; Forge Impact)" src="docs/assets/screenshot-paper2exec-dark.png" width="100%">
+  </picture>
+</p>
+
+<details open>
+<summary>Giao diện Desktop (`Terminal-Hybrid UI` · Paper2Exec, Model Studio, Local AI &amp; Forge Impact)</summary>
+
+| Paper2Exec · Nạp bài báo đa nguồn &amp; MCP/CLI (Dark) | Model Studio · LoRA/QLoRA &amp; Cloud GPU (Dark) |
+| :---: | :---: |
+| ![DataForge Paper2Exec Dark](docs/assets/screenshot-paper2exec-dark.png) | ![DataForge Model Studio Dark](docs/assets/screenshot-studio-dark.png) |
+
+| Local AI · Khung chat &amp; Model Rail (Dark) | Forge Impact · X-Ray &amp; Cổng hồi quy (Light) |
+| :---: | :---: |
+| ![DataForge Local AI Dark](docs/assets/screenshot-local-serve-dark.png) | ![DataForge Forge Impact Light](docs/assets/screenshot-eval-light.png) |
+
+</details>
 
 ---
 

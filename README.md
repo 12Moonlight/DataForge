@@ -25,7 +25,26 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 
 [Releases](https://github.com/rikkurea-boop/DataForge/releases) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Stability & Contracts](docs/STABILITY.md) · [Support Matrix](docs/SUPPORT_MATRIX.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md)
 
-![DataForge Desktop v1.4.0 — Paper2Exec paper import and MCP or CLI agent connection (Vietnamese UI)](docs/assets/paper2exec-vi.jpg)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-paper2exec-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-eval-light.png">
+    <img alt="DataForge Desktop — Terminal-Hybrid UI (Paper2Exec, Model Studio, Local AI &amp; Forge Impact)" src="docs/assets/screenshot-paper2exec-dark.png" width="100%">
+  </picture>
+</p>
+
+<details open>
+<summary>Desktop Showcase (`Terminal-Hybrid UI` · Paper2Exec, Model Studio, Local AI &amp; Forge Impact)</summary>
+
+| Paper2Exec · Multi-Source Import &amp; MCP/CLI (Dark) | Model Studio · LoRA/QLoRA &amp; Cloud GPU (Dark) |
+| :---: | :---: |
+| ![DataForge Paper2Exec Dark](docs/assets/screenshot-paper2exec-dark.png) | ![DataForge Model Studio Dark](docs/assets/screenshot-studio-dark.png) |
+
+| Local AI · Chat &amp; Model Rail (Dark) | Forge Impact · X-Ray &amp; Regression Gate (Light) |
+| :---: | :---: |
+| ![DataForge Local AI Dark](docs/assets/screenshot-local-serve-dark.png) | ![DataForge Forge Impact Light](docs/assets/screenshot-eval-light.png) |
+
+</details>
 
 ---
 

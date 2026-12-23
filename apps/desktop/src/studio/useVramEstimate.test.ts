@@ -46,6 +46,8 @@ describe("Desktop VRAM objective", () => {
     const page = (ready: boolean) => createElement(ModelStudioPage, { ready, vramSession: current });
     const { rerender } = render(page(false));
     rerender(page(true));
+    fireEvent.change(screen.getByRole("combobox", { name: "Open-weight base model" }), { target: { value: "__custom__" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Open-weight base model" }), { target: { value: "Qwen/Qwen2.5-3B-Instruct" } });
     fireEvent.click(screen.getByRole("button", { name: "Advanced (Pro)" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Quantization mode" }), { target: { value: "4bit" } });
     fireEvent.change(screen.getByRole("combobox", { name: "Gradient checkpointing" }), { target: { value: "standard" } });

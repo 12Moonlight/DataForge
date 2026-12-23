@@ -25,22 +25,7 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 
 [Bản phát hành](https://github.com/rikkurea-boop/DataForge/releases) · [Lộ trình (`ROADMAP.md`)](docs/ROADMAP.md) · [Hướng dẫn MCP](docs/mcp.md) · [Thảo luận (`Discussions`)](https://github.com/rikkurea-boop/DataForge/discussions) · [Ổn định & Hợp đồng](docs/STABILITY.md) · [Ma trận hỗ trợ](docs/SUPPORT_MATRIX.md) · [Hướng dẫn build Desktop](docs/DESKTOP_RELEASE.md)
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-studio-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-eval-light.png">
-    <img alt="DataForge v1.2.0 Desktop — Model Studio, Local Serving và Eval Lab" src="docs/assets/screenshot-studio-dark.png" width="100%">
-  </picture>
-</p>
-
-<details open>
-<summary>Giao diện Desktop `v1.2.0` (Model Studio · Local Serving · Eval Lab &amp; Forge Impact)</summary>
-
-| Model Studio · DPO &amp; Runtime cục bộ (Dark) | Model Hub · Xác minh GGUF &amp; Bộ nhớ (Dark) | Eval Lab · Cổng Forge Impact (Light) |
-| :---: | :---: | :---: |
-| ![DataForge Model Studio Dark](docs/assets/screenshot-studio-dark.png) | ![DataForge Local Serving Dark](docs/assets/screenshot-local-serve-dark.png) | ![DataForge Eval Lab Light](docs/assets/screenshot-eval-light.png) |
-
-</details>
+![DataForge Desktop v1.4.0 — Paper2Exec, nhập bài báo và kết nối agent qua MCP hoặc CLI](docs/assets/paper2exec-vi.jpg)
 
 ---
 

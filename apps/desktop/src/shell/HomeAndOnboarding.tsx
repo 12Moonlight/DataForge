@@ -93,7 +93,7 @@ export function HomePage({
 
       {workspace.state === "valid" && (
         <section className="df-tui-box recent-jobs" aria-labelledby="recent-jobs-title">
-          <div className="df-tui-legend" id="recent-jobs-title">{t("home.recentJobs")}</div>
+          <div className="df-tui-legend" id="recent-jobs-title" role="heading" aria-level={2}>{t("home.recentJobs")}</div>
           <div className="section-title-row">
             <span className="eyebrow">{t("home.processingActivity")}</span>
             <a className="banner-link" href="#/data?tab=import">{t("home.openList")} <Icon name="chevron" size={14} /></a>

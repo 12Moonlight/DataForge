@@ -25,22 +25,7 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 
 [Releases](https://github.com/rikkurea-boop/DataForge/releases) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Stability & Contracts](docs/STABILITY.md) · [Support Matrix](docs/SUPPORT_MATRIX.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md)
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-studio-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-eval-light.png">
-    <img alt="DataForge v1.2.0 Desktop — Model Studio, Local Serving and Eval Lab" src="docs/assets/screenshot-studio-dark.png" width="100%">
-  </picture>
-</p>
-
-<details open>
-<summary>Desktop Showcase (`v1.2.0` · Model Studio, Local GGUF Serving &amp; Forge Impact)</summary>
-
-| Model Studio · DPO &amp; Local Runtime (Dark) | Model Hub · Verified GGUF &amp; Fit (Dark) | Eval Lab · Forge Impact Gate (Light) |
-| :---: | :---: | :---: |
-| ![DataForge Model Studio Dark](docs/assets/screenshot-studio-dark.png) | ![DataForge Local Serving Dark](docs/assets/screenshot-local-serve-dark.png) | ![DataForge Eval Lab Light](docs/assets/screenshot-eval-light.png) |
-
-</details>
+![DataForge Desktop v1.4.0 — Paper2Exec paper import and MCP or CLI agent connection (Vietnamese UI)](docs/assets/paper2exec-vi.jpg)
 
 ---
 

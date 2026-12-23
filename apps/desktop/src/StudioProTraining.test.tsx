@@ -35,9 +35,15 @@ function mockStudio(mode: StudioExecutionMode = "notebook_fallback") {
   });
 }
 
+function selectBaseModel() {
+  fireEvent.change(screen.getByRole("combobox", { name: "Open-weight base model" }), { target: { value: "__custom__" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Open-weight base model" }), { target: { value: "Qwen/Qwen2.5-3B-Instruct" } });
+}
+
 async function renderStudio() {
   const view = render(<LanguageProvider><ModelStudioPage ready vramSession={{ id: "fixture", objective: true }} /></LanguageProvider>);
   await screen.findByRole("option", { name: "Demo text (4)" });
+  selectBaseModel();
   return view;
 }
 
@@ -209,7 +215,7 @@ describe("Studio Pro Training", () => {
     await renderStudio();
     fireEvent.click(button("Advanced (Pro)"));
     edit("Training objective", "orpo");
-    fireEvent.change(screen.getByRole("combobox", { name: "Open-weight base model" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Open-weight base model" }), {
       target: { value: "facebook/nllb-200-distilled-600M" },
     });
     await waitFor(() => expect(button("Estimate VRAM")).toBeEnabled());
@@ -220,6 +226,7 @@ describe("Studio Pro Training", () => {
   it("retains preference training but never estimates it through an older host", async () => {
     const legacy = { id: "legacy:1.0", objective: false };
     render(<LanguageProvider><ModelStudioPage ready vramSession={legacy} /></LanguageProvider>);
+    selectBaseModel();
     await screen.findByRole("option", { name: "Demo text (4)" });
     fireEvent.click(button("Advanced (Pro)"));
     for (const objective of ["dpo", "orpo"]) {

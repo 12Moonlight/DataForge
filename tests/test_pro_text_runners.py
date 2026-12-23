@@ -238,7 +238,7 @@ def test_staged_dataset_name_uses_original_source_for_digest(dataset, tmp_path, 
     assert exported == {**launch, "dataset_path": "dataset.jsonl"}
     settings = {key: value for key, value in launch.items() if key not in {
         "dataset_path", "output_name", "colab_gpu_fallback_order", "preference_source",
-        "pair_trait_filter", "effective_settings_digest", "dataset_sha256",
+        "pair_trait_filter", "resume_from_checkpoint", "effective_settings_digest", "dataset_sha256",
     }}
     assert exported["effective_settings_digest"] == compute_effective_settings_digest(
         {"target_family": family, "target_modules": "auto", **settings}, config.pro_config, dataset,

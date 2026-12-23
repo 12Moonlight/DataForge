@@ -63,7 +63,7 @@ class _CustomBackend:
 
 def test_compute_backend_protocol_and_registry(tmp_path: Path) -> None:
     svc = StudioService(tmp_path)
-    assert svc.compute_backends.modes() == ("local", "local_mlx", "colab_api", "ssh_remote")
+    assert svc.compute_backends.modes() == ("local", "local_mlx", "colab_api", "ssh_remote", "kaggle_api")
     assert isinstance(svc.compute_backends.get("local"), ComputeBackend)
     assert isinstance(svc.compute_backends.get("local_mlx"), ComputeBackend)
     assert isinstance(svc.compute_backends.get("colab_api"), ComputeBackend)

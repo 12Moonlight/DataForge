@@ -116,9 +116,9 @@ def test_checkpoint_manifest_and_store_verify_tamper_and_isolate_inodes(tmp_path
     manifest = verify_checkpoint_manifest(ckpt_src, require_local_verification=False)
     assert manifest.provenance_trust == "remote_self_reported"
 
-    # Local re-verification upgrades trust to local_verified after SHA-256 re-hash.
+    # Local re-verification upgrades remote_self_reported trust to remote_digest_verified after SHA-256 re-hash.
     locally_verified = verify_checkpoint_manifest(ckpt_src, require_local_verification=True)
-    assert locally_verified.provenance_trust == "local_verified"
+    assert locally_verified.provenance_trust == "remote_digest_verified"
 
     store = CheckpointStore(tmp_path / "ckpt_store")
     stored_dir = store.put(ckpt_src, manifest)

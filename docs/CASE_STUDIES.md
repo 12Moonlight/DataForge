@@ -33,4 +33,31 @@ External reports are recorded as `REPORT_ONLY_UNVERIFIED`. The examples explicit
 
 Each report includes artifact identity, provenance, the paired outcomes, and two ways to judge uncertainty. McNemar's p-value summarizes the imbalance between examples that improved and examples that regressed. The bootstrap confidence interval estimates a range for the change in pass rate by resampling whole pairs.
 
+### A/A noise band and coverage thresholds
+
+Pass `--aa-noise-band` (non-negative float, `>= 0`) and `--min-coverage-ratio` (float in `[0, 1]`) to `dforge impact compare`, `gate`, or `report` to guard against repeat-run noise and incomplete evaluation coverage. You can estimate an initial noise floor from a baseline evaluation with `dforge impact calibrate-aa`:
+
+```bash
+dforge impact calibrate-aa <baseline_eval_id> --workspace ./ws --json
+
+dforge impact compare <baseline_eval_id> <candidate_eval_id> \
+  --workspace ./ws \
+  --aa-noise-band 0.03 \
+  --min-coverage-ratio 0.8 \
+  --json
+
+dforge impact gate <comparison_id> \
+  --workspace ./ws \
+  --aa-noise-band 0.03 \
+  --min-coverage-ratio 0.8 \
+  --require-stat-sig-improvement \
+  --json
+
+dforge impact report <comparison_id> \
+  --workspace ./ws \
+  --aa-noise-band 0.03 \
+  --min-coverage-ratio 0.8 \
+  --json
+```
+
 [Run the case studies and find their output files](../examples/case_studies/README.md).
